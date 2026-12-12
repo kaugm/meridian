@@ -1,0 +1,164 @@
+import Foundation
+import Observation
+
+/// App-wide preferences, edited in the Settings window and stored in
+/// UserDefaults (`dev.meridian.app`).
+///
+/// The pattern is vtx's `Config`, moved to Observation: every property writes
+/// through to UserDefaults as it changes, and views that read a property
+/// re-render when it does, so edits apply live with no Save or Apply step.
+/// It is called `AppSettings`, not `Settings`, so it does not clash with
+/// SwiftUI's `Settings` scene in the app target.
+///
+/// Per-project choices (AWS profile, layout) are not here; they are in
+/// `ProjectState`.
+@MainActor
+@Observable
+public final class AppSettings {
+    /// UserDefaults keys. Existing keys must never be renamed, or users lose
+    /// their settings.
+    public enum Key {
+        public static let showMenuBarExtra = "ShowMenuBarExtra"
+        public static let notifyInBackground = "NotifyInBackground"
+        public static let editorFontName = "Editor.FontName"
+        public static let editorFontSize = "Editor.FontSize"
+        public static let tabWidth = "Editor.TabWidth"
+        public static let insertSpaces = "Editor.InsertSpaces"
+        public static let wrapLines = "Editor.WrapLines"
+        public static let showLineNumbers = "Editor.ShowLineNumbers"
+        public static let terminalShell = "Terminal.Shell"
+        public static let terminalFontName = "Terminal.FontName"
+        public static let terminalFontSize = "Terminal.FontSize"
+        /// Prefix for per-tool path overrides: `Tools.Path.git`.
+        public static let toolPathPrefix = "Tools.Path."
+    }
+
+    /// Defaults shared by `init` and the Restore Defaults buttons.
+    public enum Default {
+        public static let fontSize = 12.0
+        public static let tabWidth = 2
+        public static let fontSizeRange = 8.0...36.0
+        public static let tabWidthRange = 1...8
+    }
+
+    @ObservationIgnored private let defaults: UserDefaults
+
+    // MARK: General
+
+    /// Show the menu bar extra (AWS profile and SSO expiry from Phase 09).
+    public var showMenuBarExtra: Bool { didSet { defaults.set(showMenuBarExtra, forKey: Key.showMenuBarExtra) } }
+    /// Post a notification when a long operation finishes while Meridian is
+    /// in the background (plan, push, pull, fetch).
+    public var notifyInBackground: Bool { didSet { defaults.set(notifyInBackground, forKey: Key.notifyInBackground) } }
+
+    // MARK: Editor
+
+    /// Empty means the system monospaced font (SF Mono).
+    public var editorFontName: String { didSet { defaults.set(editorFontName, forKey: Key.editorFontName) } }
+    public var editorFontSize: Double {
+        didSet { clamp(\.editorFontSize, Default.fontSizeRange, key: Key.editorFontSize) }
+    }
+    public var tabWidth: Int {
+        didSet {
+            let clamped = min(max(tabWidth, Default.tabWidthRange.lowerBound), Default.tabWidthRange.upperBound)
+            if clamped != tabWidth { tabWidth = clamped } else { defaults.set(tabWidth, forKey: Key.tabWidth) }
+        }
+    }
+    public var insertSpaces: Bool { didSet { defaults.set(insertSpaces, forKey: Key.insertSpaces) } }
+    public var wrapLines: Bool { didSet { defaults.set(wrapLines, forKey: Key.wrapLines) } }
+    public var showLineNumbers: Bool { didSet { defaults.set(showLineNumbers, forKey: Key.showLineNumbers) } }
+
+    // MARK: Terminal
+
+    /// Empty means the user's login shell. Applies to new terminal tabs.
+    public var terminalShell: String { didSet { defaults.set(terminalShell, forKey: Key.terminalShell) } }
+    /// Empty means the system monospaced font.
+    public var terminalFontName: String { didSet { defaults.set(terminalFontName, forKey: Key.terminalFontName) } }
+    public var terminalFontSize: Double {
+        didSet { clamp(\.terminalFontSize, Default.fontSizeRange, key: Key.terminalFontSize) }
+    }
+
+    // MARK: Tools
+
+    /// Explicit paths for tools, keyed by `Tool.name`; a missing or empty
+    /// value means "find it on the search path". `Exec` follows these.
+    public private(set) var toolPaths: [String: String]
+
+    /// The override for `tool`, or "" when it is searched for.
+    public func toolPath(_ tool: Tool) -> String {
+        toolPaths[tool.name] ?? ""
+    }
+
+    /// Sets (or with "", clears) the override for `tool`.
+    public func setToolPath(_ path: String, for tool: Tool) {
+        let trimmed = path.trimmingCharacters(in: .whitespaces)
+        if trimmed.isEmpty {
+            toolPaths.removeValue(forKey: tool.name)
+            defaults.removeObject(forKey: Key.toolPathPrefix + tool.name)
+        } else {
+            toolPaths[tool.name] = trimmed
+            defaults.set(trimmed, forKey: Key.toolPathPrefix + tool.name)
+        }
+    }
+
+    // MARK: Lifecycle
+
+    /// Loads every value from `defaults`, falling back to the built-in default.
+    public init(defaults: UserDefaults = .standard) {
+        self.defaults = defaults
+        showMenuBarExtra = defaults.object(forKey: Key.showMenuBarExtra) as? Bool ?? true
+        notifyInBackground = defaults.object(forKey: Key.notifyInBackground) as? Bool ?? true
+        editorFontName = defaults.string(forKey: Key.editorFontName) ?? ""
+        editorFontSize = defaults.object(forKey: Key.editorFontSize) as? Double ?? Default.fontSize
+        tabWidth = defaults.object(forKey: Key.tabWidth) as? Int ?? Default.tabWidth
+        insertSpaces = defaults.object(forKey: Key.insertSpaces) as? Bool ?? true
+        wrapLines = defaults.object(forKey: Key.wrapLines) as? Bool ?? false
+        showLineNumbers = defaults.object(forKey: Key.showLineNumbers) as? Bool ?? true
+        terminalShell = defaults.string(forKey: Key.terminalShell) ?? ""
+        terminalFontName = defaults.string(forKey: Key.terminalFontName) ?? ""
+        terminalFontSize = defaults.object(forKey: Key.terminalFontSize) as? Double ?? Default.fontSize
+        var paths: [String: String] = [:]
+        for tool in Tool.all {
+            if let path = defaults.string(forKey: Key.toolPathPrefix + tool.name), !path.isEmpty {
+                paths[tool.name] = path
+            }
+        }
+        toolPaths = paths
+    }
+
+    /// Settings › Editor › Restore Defaults.
+    public func resetEditor() {
+        editorFontName = ""
+        editorFontSize = Default.fontSize
+        tabWidth = Default.tabWidth
+        insertSpaces = true
+        wrapLines = false
+        showLineNumbers = true
+    }
+
+    /// Settings › Terminal › Restore Defaults.
+    public func resetTerminal() {
+        terminalShell = ""
+        terminalFontName = ""
+        terminalFontSize = Default.fontSize
+    }
+
+    /// Settings › Tools › Restore Defaults: search the path for every tool.
+    public func resetTools() {
+        for tool in Tool.all { setToolPath("", for: tool) }
+    }
+
+    // MARK: Helpers
+
+    /// Keeps a size inside `range` and persists it. Re-assigning a clamped
+    /// value runs `didSet` again, which then saves it.
+    private func clamp(_ keyPath: ReferenceWritableKeyPath<AppSettings, Double>, _ range: ClosedRange<Double>, key: String) {
+        let value = self[keyPath: keyPath]
+        let clamped = min(max(value, range.lowerBound), range.upperBound)
+        if clamped != value {
+            self[keyPath: keyPath] = clamped
+        } else {
+            defaults.set(value, forKey: key)
+        }
+    }
+}

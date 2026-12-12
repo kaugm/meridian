@@ -1,0 +1,283 @@
+import AppKit
+import MeridianCore
+import SwiftUI
+
+/// Every action in the app, defined once (see `MeridianAction`), plus the
+/// menu bar built from them.
+///
+/// Shortcuts were checked against system-wide macOS shortcuts and against
+/// what the embedded terminal needs: the terminal gets every Control and
+/// Option combination (Control-C, Option-B…) and Command-K (clear), so app
+/// shortcuts use Command, with Option or Shift added where needed. See the
+/// README's shortcut table.
+@MainActor
+enum MeridianCommands {
+    // MARK: File
+
+    static let openFolder = MeridianAction("file.open", "Open Folder…", systemImage: "folder",
+                                           shortcut: .init("o")) { $0.app.showOpenPanel() }
+    static let save = MeridianAction("file.save", "Save", shortcut: .init("s"), phase: 3)
+    static let saveAll = MeridianAction("file.saveAll", "Save All", shortcut: .init("s", modifiers: [.command, .option]), phase: 3)
+    static let reloadConfig = MeridianAction(
+        "file.reloadConfig", "Reload Project Configuration",
+        isEnabled: { $0.project != nil }
+    ) { $0.project?.reloadConfig() }
+    static let revealInFinder = MeridianAction(
+        "file.reveal", "Reveal in Finder", systemImage: "folder",
+        isEnabled: { $0.project != nil }
+    ) { context in
+        guard let project = context.project else { return }
+        NSWorkspace.shared.activateFileViewerSelecting([project.ref.url])
+    }
+    static let copyPath = MeridianAction(
+        "file.copyPath", "Copy Path", systemImage: "doc.on.doc",
+        isEnabled: { $0.project != nil }
+    ) { context in
+        guard let project = context.project else { return }
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(project.ref.path, forType: .string)
+    }
+
+    // MARK: Edit
+
+    static let toggleComment = MeridianAction("edit.toggleComment", "Toggle Comment", shortcut: .init("/"), phase: 4)
+
+    // MARK: View
+
+    /// The sidebar mode items, Command-1…4 in mode order.
+    static let sidebarModes: [MeridianAction] = ProjectState.SidebarMode.allCases.enumerated().map { index, mode in
+        MeridianAction(
+            "view.mode.\(mode.rawValue)", mode.title,
+            systemImage: mode.systemImage,
+            shortcut: .init(KeyEquivalent(Character(String(index + 1)))),
+            isChecked: { $0.project?.state.sidebarMode == mode },
+            isEnabled: { $0.project != nil }
+        ) { $0.project?.show(mode) }
+    }
+    static let toggleBottomPanel = MeridianAction(
+        "view.bottomPanel",
+        title: { ($0.project?.state.bottomPanelVisible ?? false) ? "Hide Bottom Panel" : "Show Bottom Panel" },
+        systemImage: "rectangle.bottomthird.inset.filled",
+        shortcut: .init("j"),
+        isEnabled: { $0.project != nil }
+    ) { $0.project?.toggleBottomPanel() }
+    static let showHiddenFiles = MeridianAction("view.hiddenFiles", "Show Hidden Files", shortcut: .init(".", modifiers: [.command, .shift]), phase: 2)
+    static let newTerminal = MeridianAction("view.newTerminal", "New Terminal Tab", systemImage: "apple.terminal", phase: 5)
+
+    // MARK: Go
+
+    static let goToLine = MeridianAction("go.line", "Go to Line…", shortcut: .init("l"), phase: 3)
+    static let goToKey = MeridianAction("go.key", "Go to Key…", phase: 8)
+    static let nextProblem = MeridianAction("go.nextProblem", "Next Problem", shortcut: .init("'"), phase: 8)
+    static let previousProblem = MeridianAction("go.previousProblem", "Previous Problem", shortcut: .init("'", modifiers: [.command, .shift]), phase: 8)
+
+    // MARK: Git
+
+    static let commit = MeridianAction("git.commit", "Commit…", shortcut: .init("c", modifiers: [.command, .option]), phase: 6)
+    static let stageAll = MeridianAction("git.stageAll", "Stage All Changes", phase: 6)
+    static let unstageAll = MeridianAction("git.unstageAll", "Unstage All Changes", phase: 6)
+    static let discardAll = MeridianAction("git.discardAll", "Discard All Changes…", phase: 6)
+    static let fetch = MeridianAction("git.fetch", "Fetch", phase: 7)
+    static let pull = MeridianAction("git.pull", "Pull", shortcut: .init("x", modifiers: [.command, .option]), phase: 7)
+    static let push = MeridianAction("git.push", "Push", phase: 7)
+    static let switchBranch = MeridianAction("git.switchBranch", "Switch Branch…", systemImage: "arrow.triangle.branch", phase: 7)
+    static let newBranch = MeridianAction("git.newBranch", "New Branch…", phase: 7)
+    static let showHistory = MeridianAction("git.history", "Show History", phase: 7)
+
+    // MARK: Tofu
+
+    static let selectWorkspace = MeridianAction("tofu.workspace", "Select Workspace…", systemImage: "square.stack.3d.up", phase: 10)
+    static let refreshState = MeridianAction("tofu.refreshState", "Reload State", phase: 10)
+    static let validate = MeridianAction("tofu.validate", "Validate", shortcut: .init("v", modifiers: [.command, .option]), phase: 11)
+    static let format = MeridianAction("tofu.fmt", "Format…", phase: 11)
+    static let plan = MeridianAction("tofu.plan", "Plan…", shortcut: .init("p", modifiers: [.command, .option]), phase: 11)
+
+    // MARK: AWS
+
+    static let switchProfile = MeridianAction("aws.profile", "Switch Profile…", systemImage: "cloud",
+                                              shortcut: .init("a", modifiers: [.command, .option]), phase: 9)
+    static let verifyIdentity = MeridianAction("aws.verify", "Verify Identity", phase: 9)
+    static let ssoLogin = MeridianAction("aws.ssoLogin", "Log In with SSO…", phase: 9)
+
+    // MARK: Window and Help
+
+    static let welcome = MeridianAction("window.welcome", "Welcome to Meridian",
+                                        shortcut: .init("1", modifiers: [.command, .shift])) { $0.app.showWelcome() }
+    static let help = MeridianAction("help.help", "Meridian Help", phase: 13)
+
+    // MARK: Debug
+
+    static let postTestNotification = MeridianAction("debug.notification", "Post Test Notification") { _ in
+        Task { await SmokeTest.postNotification() }
+    }
+    static let runGitVersion = MeridianAction("debug.gitVersion", "Run git --version") { $0.app.runExecCheck() }
+}
+
+// MARK: - Menu bar
+
+/// The menu bar: File, Edit, View, Go, Git, Tofu, AWS, Window, Help, plus
+/// Debug, all built from `MeridianCommands`. Split into groups because a
+/// `Commands` body takes at most ten parts.
+struct MeridianMenus: Commands {
+    let app: AppModel
+
+    var body: some Commands {
+        StandardMenus(app: app)
+        FeatureMenus(app: app)
+    }
+}
+
+/// File, Edit, View, Window and Help: the system menus, extended.
+private struct StandardMenus: Commands {
+    let app: AppModel
+    @FocusedValue(\.project) private var project
+
+    var body: some Commands {
+        let context = ActionContext(app: app, project: project)
+
+        // File. Replaces New Window: a project window without a folder makes no sense.
+        CommandGroup(replacing: .newItem) {
+            ActionMenuItem(MeridianCommands.openFolder, context)
+            Menu("Open Recent") {
+                ForEach(app.recents.paths, id: \.self) { path in
+                    Button(ProjectRef.abbreviate(path)) { app.open(path: path) }
+                }
+                Divider()
+                Button("Clear Menu") { app.clearRecents() }
+                    .disabled(app.recents.paths.isEmpty)
+            }
+        }
+        CommandGroup(replacing: .saveItem) {
+            ActionMenuItem(MeridianCommands.save, context)
+            ActionMenuItem(MeridianCommands.saveAll, context)
+            Divider()
+            ActionMenuItem(MeridianCommands.revealInFinder, context)
+            ActionMenuItem(MeridianCommands.copyPath, context)
+            ActionMenuItem(MeridianCommands.reloadConfig, context)
+        }
+
+        // Edit: the system's items, plus editor commands.
+        CommandGroup(after: .textEditing) {
+            Divider()
+            ActionMenuItem(MeridianCommands.toggleComment, context)
+        }
+
+        // View: modes and panels, above the system's sidebar and toolbar items.
+        CommandGroup(before: .sidebar) {
+            ForEach(MeridianCommands.sidebarModes) { ActionMenuItem($0, context) }
+            Divider()
+            ActionMenuItem(MeridianCommands.toggleBottomPanel, context)
+            ActionMenuItem(MeridianCommands.newTerminal, context)
+            ActionMenuItem(MeridianCommands.showHiddenFiles, context)
+            Divider()
+        }
+        SidebarCommands()
+        ToolbarCommands()
+
+        CommandGroup(before: .windowList) {
+            ActionMenuItem(MeridianCommands.welcome, context)
+            Divider()
+        }
+        CommandGroup(replacing: .help) {
+            ActionMenuItem(MeridianCommands.help, context)
+        }
+    }
+}
+
+/// Go, Git, Tofu, AWS and Debug: Meridian's own menus.
+private struct FeatureMenus: Commands {
+    let app: AppModel
+    @FocusedValue(\.project) private var project
+
+    var body: some Commands {
+        let context = ActionContext(app: app, project: project)
+
+        CommandMenu("Go") {
+            ActionMenuItem(MeridianCommands.goToLine, context)
+            ActionMenuItem(MeridianCommands.goToKey, context)
+            Divider()
+            ActionMenuItem(MeridianCommands.nextProblem, context)
+            ActionMenuItem(MeridianCommands.previousProblem, context)
+        }
+
+        CommandMenu("Git") {
+            ActionMenuItem(MeridianCommands.commit, context)
+            Divider()
+            ActionMenuItem(MeridianCommands.stageAll, context)
+            ActionMenuItem(MeridianCommands.unstageAll, context)
+            ActionMenuItem(MeridianCommands.discardAll, context)
+            Divider()
+            ActionMenuItem(MeridianCommands.fetch, context)
+            ActionMenuItem(MeridianCommands.pull, context)
+            ActionMenuItem(MeridianCommands.push, context)
+            Divider()
+            ActionMenuItem(MeridianCommands.switchBranch, context)
+            ActionMenuItem(MeridianCommands.newBranch, context)
+            ActionMenuItem(MeridianCommands.showHistory, context)
+        }
+
+        CommandMenu("Tofu") {
+            ActionMenuItem(MeridianCommands.selectWorkspace, context)
+            ActionMenuItem(MeridianCommands.refreshState, context)
+            Divider()
+            ActionMenuItem(MeridianCommands.validate, context)
+            ActionMenuItem(MeridianCommands.format, context)
+            ActionMenuItem(MeridianCommands.plan, context)
+        }
+
+        CommandMenu("AWS") {
+            ActionMenuItem(MeridianCommands.switchProfile, context)
+            ActionMenuItem(MeridianCommands.verifyIdentity, context)
+            ActionMenuItem(MeridianCommands.ssoLogin, context)
+        }
+
+        CommandMenu("Debug") {
+            ActionMenuItem(MeridianCommands.postTestNotification, context)
+            ActionMenuItem(MeridianCommands.runGitVersion, context)
+        }
+    }
+}
+
+// MARK: - Sidebar mode presentation
+
+extension ProjectState.SidebarMode {
+    /// The mode's name in menus and the switcher's tooltips.
+    var title: String {
+        switch self {
+        case .files: "Files"
+        case .git: "Git"
+        case .tofu: "Tofu"
+        case .aws: "AWS"
+        }
+    }
+
+    /// The SF Symbol in the mode switcher.
+    var systemImage: String {
+        switch self {
+        case .files: "folder"
+        case .git: "arrow.triangle.branch"
+        case .tofu: "square.stack.3d.up"
+        case .aws: "cloud"
+        }
+    }
+
+    /// The tool the mode needs, if any.
+    var tool: Tool? {
+        switch self {
+        case .files: nil
+        case .git: .git
+        case .tofu: .tofu
+        case .aws: .aws
+        }
+    }
+
+    /// The phase that fills the mode in.
+    var phase: Int {
+        switch self {
+        case .files: 2
+        case .git: 6
+        case .tofu: 10
+        case .aws: 9
+        }
+    }
+}

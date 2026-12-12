@@ -19,39 +19,39 @@ state.
 
 ## Tasks
 
-- [ ] `ProjectModel` (`@MainActor @Observable`) created per window; holds
+- [x] `ProjectModel` (`@MainActor @Observable`) created per window; holds
       stores (empty) and the `ExecutionContext`.
-- [ ] Layout: sidebar mode switcher (segmented icons + Cmd-1…4 in the View
+- [x] Layout: sidebar mode switcher (segmented icons + Cmd-1…4 in the View
       menu), detail area, bottom panel toggle (Cmd-J), sizes persisted per
       project.
-- [ ] `MeridianCommands`: one definition per action (title, shortcut,
+- [x] `MeridianCommands`: one definition per action (title, shortcut,
       enabled-when) used by menus, context menus and buttons. Menus:
       File, Edit, View, Go, Git, Tofu, AWS, Window, Help (stubs disabled
       where not implemented).
-- [ ] Settings window (tabs: General, Editor, Terminal, Tools) backed by
+- [x] Settings window (tabs: General, Editor, Terminal, Tools) backed by
       an `@Observable` `Settings` model with UserDefaults write-through
       (the pattern of vtx's `Config`).
-- [ ] `.meridian.toml` loader (TOMLDecoder): schema v1 (`[aws] profile`,
+- [x] `.meridian.toml` loader (TOMLDecoder): schema v1 (`[aws] profile`,
       `[tofu] roots`, `[files] exclude`). Parse errors show a non-modal
       banner with line number.
-- [ ] `ProjectState` JSON in Application Support, keyed by canonical path
+- [x] `ProjectState` JSON in Application Support, keyed by canonical path
       hash; saved on change (debounced) and on window close.
-- [ ] `Exec` actor: `run`, `stream`, cancellation, timeout, stderr
+- [x] `Exec` actor: `run`, `stream`, cancellation, timeout, stderr
       capture, tool resolution with login-shell PATH, `ExecutionContext`
       env construction per ADR 0004, `os_signpost` intervals.
-- [ ] Error presentation: a reusable `CommandFailure` view (summary +
+- [x] Error presentation: a reusable `CommandFailure` view (summary +
       expandable stderr + Copy).
-- [ ] Unit tests: env construction (profile set, credential vars
+- [x] Unit tests: env construction (profile set, credential vars
       stripped, TF_WORKSPACE), TOML schema, PATH merge.
 
 ## Acceptance criteria
 
 - [ ] Switching sidebar modes by click and Cmd-1…4 works; the bottom panel
       toggles and keeps its height across relaunch.
-- [ ] Every menu item shows its shortcut; disabled items explain nothing
+- [x] Every menu item shows its shortcut; disabled items explain nothing
       silently. They are simply disabled until their phase.
 - [ ] Settings changes apply live and persist.
-- [ ] A malformed `.meridian.toml` shows a banner with the line, and the
+- [x] A malformed `.meridian.toml` shows a banner with the line, and the
       app still works.
 - [ ] A debug action running `git --version` through `Exec` works when the
       app is launched from Finder (proves PATH capture).

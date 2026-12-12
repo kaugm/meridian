@@ -13,4 +13,7 @@ public enum AppPaths {
 
     /// The recent-projects list (`RecentProjects`).
     public static var recentsFile: URL { support.appendingPathComponent("recents.json") }
+
+    /// Per-project state files (`ProjectStateStore`), one `<hash>.json` each.
+    public static var projectsDirectory: URL { support.appendingPathComponent("projects", isDirectory: true) }
 }

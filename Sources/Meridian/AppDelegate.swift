@@ -20,6 +20,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
         }
     }
 
+    /// Saves each open project's layout and choices before quitting; window
+    /// views don't get `onDisappear` when the app terminates.
+    func applicationWillTerminate(_ notification: Notification) {
+        model.saveAllProjects()
+    }
+
     /// Keeps the app running with no windows, like a document app: the Dock
     /// icon, `mrd` and the menu bar extra can all bring a window back.
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {

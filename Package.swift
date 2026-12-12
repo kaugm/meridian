@@ -21,6 +21,10 @@ let package = Package(
         .executable(name: "Meridian", targets: ["Meridian"]),
         .executable(name: "mrd", targets: ["mrd"]),
     ],
+    dependencies: [
+        // `.meridian.toml` (ARCHITECTURE §6): small, pure Swift, Codable.
+        .package(url: "https://github.com/dduan/TOMLDecoder.git", from: "0.4.5"),
+    ],
     targets: [
         .executableTarget(
             name: "Meridian",
@@ -31,7 +35,11 @@ let package = Package(
             dependencies: ["MeridianCore"]
         ),
     ]
-    + libraries.map { .target(name: $0) }
+    + libraries.map { name in
+        name == "MeridianCore"
+            ? .target(name: name, dependencies: ["TOMLDecoder"])
+            : .target(name: name)
+    }
     + libraries.map { .testTarget(name: "\($0)Tests", dependencies: [.target(name: $0)]) },
     swiftLanguageModes: [.v6]
 )

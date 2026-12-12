@@ -45,11 +45,13 @@ meridian/
 ├── build-app.sh                  release build → build/Meridian.app (+ --install)
 ├── Resources/                    AppIcon.svg/.icns, highlight themes, Markdown CSS
 ├── Sources/
-│   ├── Meridian/                 app target: @main App, scenes, commands, Settings, MenuBarExtra
-│   │   ├── Shell/                window, sidebar, toolbar, bottom panel, notifications
+│   ├── Meridian/                 app target: @main App, scenes, MenuBarExtra
+│   │   ├── Commands/             MeridianAction + MeridianCommands (every action, the menu bar)
+│   │   ├── Settings/             the Settings window over AppSettings
+│   │   ├── Shell/                ProjectModel, window, sidebar, toolbar, bottom panel, CommandFailure
 │   │   ├── Files/  Editor/  Git/  Tofu/  AWS/  Terminal/   feature UI (SwiftUI + representables)
 │   ├── mrd/                      CLI launcher (tiny, Foundation only)
-│   ├── MeridianCore/             Exec, ExecutionContext, Settings model, .meridian.toml,
+│   ├── MeridianCore/             Exec, ExecutionContext, SearchPath, AppSettings, ProjectConfig (.meridian.toml),
 │   │                             ProjectState persistence, FSEvents/FileWatcher, Notifier
 │   ├── MeridianSyntax/           SwiftTreeSitter wrapper, language registry, highlight/fold/outline queries
 │   ├── MeridianFormats/          JSON parser/DOM/formatter, YAML validation + re-indent, Markdown → HTML
@@ -70,19 +72,24 @@ editor at line:col) goes through `ProjectModel.open(_ location:)`.
 
 ### Exec
 
-`Exec` is an actor.
+`Exec` is an actor (`Exec.shared`).
 
-- `run(tool, args, cwd, context) async throws -> ExecResult` and
-  `stream(...) -> AsyncThrowingStream<OutputLine>`.
+- `run(tool, args, in:, context:, options:) async throws(ExecError) ->
+  ExecResult` and `stream(...) -> AsyncThrowingStream<OutputLine, Error>`.
+  `ExecError` carries a summary and details (stderr) for the shared
+  `CommandFailureView`.
 - It resolves the tool's path once. GUI apps don't inherit the shell
   `PATH`, so Meridian captures the **login-shell PATH** at launch
   (`$SHELL -l -c 'printf %s "$PATH"'`, as vtx's `CommandMenu` does) and
-  merges in the PATH passed by `mrd`.
+  merges in the PATH passed by `mrd` (`SearchPath.merge`: login shell, then
+  `mrd`'s caller, then Homebrew and system fallbacks). Settings › Tools can
+  set an explicit path per tool, which wins over the search.
 - It applies the `ExecutionContext` (ADR 0004). For git it also sets
   `GIT_OPTIONAL_LOCKS=0` on background reads and `GIT_TERMINAL_PROMPT=0`.
-- It supports cancellation (SIGTERM, then SIGKILL), timeouts and stderr
-  capture. A missing tool shows a friendly empty state with an install
-  hint.
+- It supports cancellation (SIGTERM, then SIGKILL after 2 s), timeouts and
+  stderr capture, with an `os_signpost` interval per command. A missing tool
+  shows a friendly empty state (`ToolMissingView`) with an install hint;
+  the app-wide `ToolStatusStore` caches lookups.
 - **Interactive commands** (`aws sso login`, git credential or passphrase
   prompts, `tofu init` with prompts) run in a **new embedded terminal tab**
   so the user sees and answers them.
@@ -93,9 +100,11 @@ There is no palette. Every action lives in the **menu bar**, with its
 shortcut, in `File/Edit/View/Go/Git/Tofu/AWS/Window` menus defined with
 `CommandMenu`. Actions are also reachable from **toolbar items**, **context
 menus** and **inline buttons** in each view. One `MeridianCommands` type
-defines each action once, with its title, shortcut and enablement, and the
-menu, context menu and button all use that definition, so labels and
-shortcuts can't drift. Help › Search finds any menu item for free.
+defines each action once (a `MeridianAction`: title, shortcut, enablement,
+optional checkmark, and the phase it arrives in), and `ActionMenuItem` and
+`ActionButton` render it in menus, context menus and buttons, so labels and
+shortcuts can't drift. Menus reach the key window's `ProjectModel` through
+the `project` focused value. Help › Search finds any menu item for free.
 
 ### Confirmations
 
@@ -115,9 +124,9 @@ to dirty buffers.
 
 | What | Where |
 |---|---|
-| App settings | UserDefaults (`dev.meridian.app`), edited in the Settings window |
+| App settings | `AppSettings` (`@Observable`, writes through to UserDefaults `dev.meridian.app`), edited in the Settings window |
 | Per-project overrides (default profile, tofu roots, excluded dirs) | `.meridian.toml` in the repo, read-only to the app |
-| Per-project state (AWS profile, tofu workspace view, favorites, open tabs, panel sizes) | `Application Support/Meridian/projects/<hash>.json` |
+| Per-project state (AWS profile, tofu workspace view, favorites, open tabs, panel sizes) | `ProjectState` in `Application Support/Meridian/projects/<hash>.json` (hash: first 16 bytes of SHA-256 of the canonical path), saved 0.5 s after a change and when the window closes |
 | Recent projects | `NSDocumentController` recents + Application Support |
 | Unsaved-buffer recovery | `Application Support/Meridian/recovery/` |
 

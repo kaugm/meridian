@@ -35,6 +35,11 @@ open build/Meridian.app      # run the bundled app
 - With only the Command Line Tools, bare `swift test` compiles without Swift
   Testing and "passes" having run nothing. `test.sh` adds the framework
   path and fails if no test ran.
+- The Command Line Tools don't ship SwiftUI's macro plugins: `@Entry` and
+  `#Preview` don't compile. Write `FocusedValueKey`/`EnvironmentKey`
+  conformances by hand. The 6.2 compiler also crashes on
+  `Observations { @MainActor in … }` in the app target; use
+  `withObservationTracking` instead.
 - `build-app.sh` writes `Info.plist` inline and reads the version from
   `Sources/MeridianCore/Version.swift`; bump it there.
 
@@ -63,11 +68,14 @@ open build/Meridian.app      # run the bundled app
 ```
 Package.swift            targets: Meridian (app), mrd (CLI), 7 libraries + a test target each
 Sources/
-  Meridian/              @main App, scenes, AppDelegate, AppModel, commands
-    Shell/               project window, welcome window
-    Debug/               notification / menu bar smoke test
+  Meridian/              @main App, scenes, AppDelegate, AppModel
+    Commands/            MeridianAction, MeridianCommands (every action + the menu bar)
+    Settings/            Settings window (General, Editor, Terminal, Tools)
+    Shell/               ProjectModel, project window, feature stores, CommandFailure, welcome
+    Debug/               notification / menu bar smoke test, exec check
   mrd/                   CLI launcher
-  MeridianCore/          ProjectRef, LaunchRequest, MrdArguments, RecentProjects, AppPaths, Version
+  MeridianCore/          Exec, ExecutionContext, SearchPath, AppSettings, ProjectConfig,
+                         ProjectState, ProjectRef, LaunchRequest, MrdArguments, RecentProjects
   MeridianSyntax/ MeridianFormats/ MeridianEditor/
   MeridianGit/ MeridianAWS/ MeridianTofu/      stubs until their phases
 Tests/                   one target per library (Swift Testing)
@@ -83,6 +91,13 @@ Runtime files: `~/Library/Application Support/Meridian/` (e.g.
 - **Phases.** Work follows `docs/phases/`. Tick task and acceptance boxes in
   the phase file as they are done. If a phase changes a decision, update
   `REQUIREMENTS.md`, `ARCHITECTURE.md` or add an ADR in the same change.
+- **Running tools** always goes through `Exec` with the window's
+  `ExecutionContext` (ADR 0004), never `Process` directly (only `Exec`, the
+  login-shell PATH probe and `mrd` use it). Failures show
+  `CommandFailureView`; a missing tool shows `ToolMissingView`.
+- **Actions** are defined once in `MeridianCommands` and rendered with
+  `ActionMenuItem` / `ActionButton`; don't hand-write a menu item or button
+  for an action that has a definition.
 - **Opening projects** always goes through `LaunchRequest` →
   `AppModel.open(_:)`, whether it came from `mrd`, a Dock drop, Open Recent
   or launch arguments. Every scene declares `handlesExternalEvents(matching:

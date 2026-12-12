@@ -1,8 +1,8 @@
 import SwiftUI
 import MeridianCore
 
-/// The app's scenes: the welcome window, one window per project folder, and
-/// the menu bar extra.
+/// The app's scenes: the welcome window, one window per project folder, the
+/// Settings window, the exec check window and the menu bar extra.
 ///
 /// The welcome window is the first scene and always presented at launch, so
 /// there is a SwiftUI view to lend `AppModel` its `openWindow` action before
@@ -15,29 +15,49 @@ import MeridianCore
 @main
 struct MeridianApp: App {
     @NSApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
-    @AppStorage(DefaultsKey.showMenuBarExtra) private var showMenuBarExtra = true
+
+    private var model: AppModel { appDelegate.model }
 
     var body: some Scene {
         Window("Welcome to Meridian", id: WindowID.welcome) {
-            WelcomeView(model: appDelegate.model)
-                .registeringWindowActions(with: appDelegate.model)
+            WelcomeView(model: model)
+                .registeringWindowActions(with: model)
         }
         .windowResizability(.contentSize)
         .windowStyle(.hiddenTitleBar)
         .defaultLaunchBehavior(.presented)
         .restorationBehavior(.disabled)
         .handlesExternalEvents(matching: [])
+        // Window › Welcome to Meridian (with its shortcut) comes from MeridianCommands.
+        .commandsRemoved()
 
         WindowGroup(for: ProjectRef.self) { $ref in
-            ProjectWindow(ref: ref, model: appDelegate.model)
-                .registeringWindowActions(with: appDelegate.model)
+            ProjectWindow(ref: ref, app: model)
+                .registeringWindowActions(with: model)
         }
         .defaultSize(width: 1100, height: 720)
         .handlesExternalEvents(matching: [])
-        .commands { AppCommands(model: appDelegate.model) }
+        .commands { MeridianMenus(app: model) }
 
-        MenuBarExtra(isInserted: $showMenuBarExtra) {
-            MenuBarContent(model: appDelegate.model)
+        Window("Exec Check", id: WindowID.execCheck) {
+            ExecCheckView(model: model)
+        }
+        .windowResizability(.contentSize)
+        .restorationBehavior(.disabled)
+        .handlesExternalEvents(matching: [])
+        // Opened from Debug › Run git --version, not the Window menu.
+        .commandsRemoved()
+
+        Settings {
+            SettingsView(app: model)
+        }
+        .handlesExternalEvents(matching: [])
+
+        MenuBarExtra(isInserted: Binding(
+            get: { model.settings.showMenuBarExtra },
+            set: { model.settings.showMenuBarExtra = $0 }
+        )) {
+            MenuBarContent(model: model)
         } label: {
             Label("Meridian", systemImage: "globe.americas")
         }
@@ -47,9 +67,5 @@ struct MeridianApp: App {
 /// Identifiers of single-instance scenes.
 enum WindowID {
     static let welcome = "welcome"
-}
-
-/// UserDefaults keys used by more than one view.
-enum DefaultsKey {
-    static let showMenuBarExtra = "ShowMenuBarExtra"
+    static let execCheck = "exec-check"
 }

@@ -1,10 +1,11 @@
 import AppKit
 import MeridianCore
+import os
 import SwiftUI
 
-/// App-wide state shared by every window: the open project windows, the
-/// recent-projects list, and the bridge from AppKit events to SwiftUI's
-/// window actions.
+/// App-wide state shared by every window: settings, the open project windows
+/// and their `ProjectModel`s, the recent-projects list, tool lookup, and the
+/// bridge from AppKit events to SwiftUI's window actions.
 ///
 /// SwiftUI only hands out `openWindow` and `dismissWindow` inside views, but
 /// `mrd` requests and Dock drops arrive at the app delegate. Every scene view
@@ -13,20 +14,80 @@ import SwiftUI
 @MainActor
 @Observable
 final class AppModel {
+    private static let log = Logger(subsystem: "dev.meridian.app", category: "app")
+
+    /// Preferences from the Settings window.
+    let settings = AppSettings()
+    /// Where git, tofu and aws are, for empty states and Settings › Tools.
+    let tools = ToolStatusStore()
+
     /// Folders opened recently, newest first.
     private(set) var recents: RecentProjects
     /// Project windows currently on screen.
     private(set) var openProjects: [ProjectRef] = []
-    /// The `PATH` of the shell that last ran `mrd`; Phase 01's `Exec` merges
-    /// it into the tool search path.
-    private(set) var callerPATH: String?
+    /// Names (never values) of AWS credential variables set in the shell that
+    /// last ran `mrd`. They would override a chosen profile, so the toolbar
+    /// warns about them; `Exec` strips them once a profile is chosen (ADR 0004).
+    private(set) var environmentCredentialNames: [String] = []
+    /// The outcome of Debug › Run git --version, shown in its own window.
+    private(set) var execCheck: ExecCheck?
 
+    @ObservationIgnored private var projectModels: [ProjectRef: ProjectModel] = [:]
     @ObservationIgnored private var openWindowAction: OpenWindowAction?
     @ObservationIgnored private var dismissWindowAction: DismissWindowAction?
     @ObservationIgnored private var pending: [LaunchRequest] = []
 
     init() {
         recents = RecentProjects.load(from: AppPaths.recentsFile)
+        environmentCredentialNames = ExecutionContext.credentialVariableNames(
+            in: ProcessInfo.processInfo.environment.keys
+        )
+        startExec()
+    }
+
+    // MARK: Exec
+
+    /// Starts the login-shell `PATH` capture and keeps `Exec`'s tool
+    /// overrides in step with Settings › Tools.
+    private func startExec() {
+        Task { await Exec.shared.warmUp() }
+        applyToolPaths()
+    }
+
+    /// Pushes the current tool paths to `Exec`, then re-arms itself to run
+    /// again the next time they change. (`withObservationTracking` rather than
+    /// `Observations`, whose isolated closure crashes the 6.2 compiler here.)
+    private func applyToolPaths() {
+        let paths = withObservationTracking {
+            settings.toolPaths
+        } onChange: { [weak self] in
+            Task { @MainActor in self?.applyToolPaths() }
+        }
+        Task {
+            await Exec.shared.setOverrides(paths)
+            await tools.invalidate()
+        }
+    }
+
+    /// Debug › Run git --version: runs git through `Exec` and shows the
+    /// outcome, which proves the login-shell `PATH` capture when the app was
+    /// started from Finder (Phase 01 acceptance).
+    func runExecCheck() {
+        execCheck = ExecCheck(state: .running, searchPath: [])
+        openWindowAction?(id: WindowID.execCheck)
+        Task {
+            let state = await Self.gitVersionState()
+            execCheck = ExecCheck(state: state, searchPath: await Exec.shared.searchPath())
+        }
+    }
+
+    /// Runs `git --version` and wraps the outcome for `ExecCheckView`.
+    private nonisolated static func gitVersionState() async -> ExecCheck.State {
+        do {
+            return .succeeded(try await Exec.shared.run("git", ["--version"]))
+        } catch {
+            return .failed(error)
+        }
     }
 
     // MARK: Window actions
@@ -50,7 +111,14 @@ final class AppModel {
             pending.append(request)
             return
         }
-        if let path = request.callerPATH { callerPATH = path }
+        if let path = request.callerPATH {
+            Task {
+                await Exec.shared.setCallerPATH(path)
+                await tools.invalidate()
+            }
+        }
+        let credentials = ExecutionContext.credentialVariableNames(in: request.awsVariableNames)
+        if !credentials.isEmpty { environmentCredentialNames = credentials }
 
         let path = ProjectRef.canonicalPath(request.path)
         guard ProjectRef.isDirectory(path) else {
@@ -109,21 +177,40 @@ final class AppModel {
 
     // MARK: Window bookkeeping
 
+    /// The model for `ref`'s window, created on first use. Window views ask
+    /// for it while building their body, so it exists before `onAppear`.
+    func projectModel(for ref: ProjectRef) -> ProjectModel {
+        if let model = projectModels[ref] { return model }
+        let model = ProjectModel(ref: ref)
+        projectModels[ref] = model
+        return model
+    }
+
     /// A project window appeared: track it and get the welcome window out of the way.
     func projectWindowAppeared(_ ref: ProjectRef) {
         if !openProjects.contains(ref) { openProjects.append(ref) }
         dismissWindowAction?(id: WindowID.welcome)
     }
 
-    /// A project window closed.
+    /// A project window closed: save its state and let its model go.
     func projectWindowDisappeared(_ ref: ProjectRef) {
         openProjects.removeAll { $0 == ref }
+        projectModels.removeValue(forKey: ref)?.saveNow()
+    }
+
+    /// Saves every open project's state; the app is quitting.
+    func saveAllProjects() {
+        projectModels.values.forEach { $0.saveNow() }
     }
 
     // MARK: Helpers
 
     private func saveRecents() {
-        try? recents.save(to: AppPaths.recentsFile)
+        do {
+            try recents.save(to: AppPaths.recentsFile)
+        } catch {
+            Self.log.error("could not save recents: \(error.localizedDescription, privacy: .public)")
+        }
     }
 
     private func showError(_ message: String) {
