@@ -1,0 +1,111 @@
+# Meridian
+
+A native macOS workspace for infrastructure repos: files, editor, terminal,
+Git, OpenTofu and AWS profiles in one window per project. Opened from a
+terminal with `mrd .`.
+
+Read `docs/REQUIREMENTS.md` (settled decisions; it wins over
+`ops-devops-workspace-prompt.md`), `docs/ARCHITECTURE.md`, `docs/decisions/`
+and the current phase file in `docs/phases/` before starting work.
+
+## Tech Stack
+
+- **Swift 6.2** tools, **Swift 6 language mode**, SwiftPM only: no
+  `.xcodeproj`. Builds with the Command Line Tools; Xcode is not required.
+- **Target: macOS 26+.**
+- **SwiftUI** for windows, sidebar, toolbar, menus, Settings and
+  `MenuBarExtra`; **AppKit** through `NSViewRepresentable` where SwiftUI
+  falls short (editor, terminal, diff view, very large lists). State uses
+  **Observation** (`@Observable`); no TCA or other architecture framework.
+- Services are **actors**; views talk to `@MainActor` stores that call them.
+- Dependencies are listed and justified in ARCHITECTURE §6. Don't add one
+  without asking.
+
+## Commands
+
+```sh
+swift build                  # debug build
+./test.sh                    # run the tests (use this, not bare `swift test`)
+./build-app.sh               # release build, bundle, ad-hoc sign -> build/Meridian.app
+./build-app.sh --install     # also copy to /Applications and link ~/.local/bin/mrd
+open build/Meridian.app      # run the bundled app
+./make-icon.sh               # regenerate Resources/AppIcon.icns (needs: brew install librsvg)
+```
+
+- With only the Command Line Tools, bare `swift test` compiles without Swift
+  Testing and "passes" having run nothing. `test.sh` adds the framework
+  path and fails if no test ran.
+- `build-app.sh` writes `Info.plist` inline and reads the version from
+  `Sources/MeridianCore/Version.swift`; bump it there.
+
+## Code Style
+
+- Follow the existing code; there is no SwiftLint or swift-format config.
+  4-space indentation.
+- Classes are `final` unless they must be subclassed. Use caseless `enum`s as
+  namespaces for stateless helpers (`AppPaths`, `SmokeTest`, `WindowID`).
+- Group members with `// MARK: Section` comments (no dash, except
+  `// MARK: - ` before an extension).
+- Every type and non-trivial function gets a `///` doc comment that explains
+  *why* and how it fits the app, not just what it does. Plain, concise prose.
+- Library targets have **no SwiftUI dependency** (`MeridianEditor` is AppKit
+  only), and feature libraries never import each other; the `Meridian` app
+  target composes them (ARCHITECTURE §2). Put testable logic in a library,
+  not the app target (e.g. `MrdArguments` lives in MeridianCore, not `mrd`).
+- Keep `mrd` tiny and Foundation-only.
+- No `print` debugging left in committed code; use `os.Logger` with
+  subsystem `dev.meridian.app`.
+- Never log or pass the *values* of credential environment variables; only
+  their names (ADR 0004).
+
+## Project Structure
+
+```
+Package.swift            targets: Meridian (app), mrd (CLI), 7 libraries + a test target each
+Sources/
+  Meridian/              @main App, scenes, AppDelegate, AppModel, commands
+    Shell/               project window, welcome window
+    Debug/               notification / menu bar smoke test
+  mrd/                   CLI launcher
+  MeridianCore/          ProjectRef, LaunchRequest, MrdArguments, RecentProjects, AppPaths, Version
+  MeridianSyntax/ MeridianFormats/ MeridianEditor/
+  MeridianGit/ MeridianAWS/ MeridianTofu/      stubs until their phases
+Tests/                   one target per library (Swift Testing)
+Resources/               AppIcon.svg (source) and AppIcon.icns (generated)
+docs/                    REQUIREMENTS, ARCHITECTURE, decisions/ (ADRs), phases/
+```
+
+Runtime files: `~/Library/Application Support/Meridian/` (e.g.
+`recents.json`); settings in `UserDefaults` (`dev.meridian.app`).
+
+## Important Rules
+
+- **Phases.** Work follows `docs/phases/`. Tick task and acceptance boxes in
+  the phase file as they are done. If a phase changes a decision, update
+  `REQUIREMENTS.md`, `ARCHITECTURE.md` or add an ADR in the same change.
+- **Opening projects** always goes through `LaunchRequest` →
+  `AppModel.open(_:)`, whether it came from `mrd`, a Dock drop, Open Recent
+  or launch arguments. Every scene declares `handlesExternalEvents(matching:
+  [])` so SwiftUI doesn't open stray windows for incoming URLs.
+- **Keyboard shortcuts:** show them in menus, and check for collisions with
+  system-wide macOS shortcuts and the embedded terminal's needs.
+- **Keep `README.md` in sync** with user-visible changes: features,
+  shortcuts, `mrd` usage.
+
+## Testing
+
+- `swift build` must have no warnings, and `./test.sh` must pass.
+- Unit tests use **Swift Testing** (`import Testing`, `@Test`, `#expect`).
+- Verify UI changes by running the bundled app (`./build-app.sh && open
+  build/Meridian.app`, or `--install` to test `mrd`) and give the user a
+  manual checklist for what can't be automated.
+
+## Git Workflow
+
+- `main` is the primary branch; one branch per phase (`phase/NN-name`).
+- **Commit only when asked.** One logical change per commit.
+- Commit messages: a short imperative subject with no trailing period, a
+  blank line, then a plain-prose body explaining what changed and why,
+  wrapped at ~72 columns. Spell out key names (Command-O, Control-Option).
+- Don't commit build output (`.build/`, `build/`, `*.app`), `.swiftpm/` or
+  `.DS_Store`; they are in `.gitignore`.

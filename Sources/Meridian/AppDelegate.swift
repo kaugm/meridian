@@ -1,0 +1,55 @@
+import AppKit
+import MeridianCore
+import UserNotifications
+
+/// Receives the AppKit events SwiftUI has no scene API for: `meridian://`
+/// URLs from `mrd`, folders dropped on the Dock icon, `--project` launch
+/// arguments and Dock-icon clicks with no window open. Each becomes a call on
+/// the shared `AppModel`.
+@MainActor
+final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCenterDelegate {
+    /// The app-wide model; scenes reach it through the delegate adaptor.
+    let model = AppModel()
+
+    // MARK: Lifecycle
+
+    func applicationDidFinishLaunching(_ notification: Notification) {
+        UNUserNotificationCenter.current().delegate = self
+        if let request = LaunchRequest(arguments: CommandLine.arguments) {
+            model.open(request)
+        }
+    }
+
+    /// Keeps the app running with no windows, like a document app: the Dock
+    /// icon, `mrd` and the menu bar extra can all bring a window back.
+    func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {
+        false
+    }
+
+    /// A Dock-icon click with no visible window shows the welcome window.
+    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows: Bool) -> Bool {
+        if !hasVisibleWindows { model.showWelcome() }
+        return true
+    }
+
+    // MARK: Opening
+
+    /// `mrd` URLs and file URLs (Dock drop, Finder "Open With") both land here.
+    func application(_ application: NSApplication, open urls: [URL]) {
+        for url in urls {
+            if let request = LaunchRequest(url: url) { model.open(request) }
+        }
+    }
+
+    // MARK: Notifications
+
+    /// Shows banners even while Meridian is frontmost. Later phases only post
+    /// when the window is in the background, but the smoke test needs to see
+    /// the banner immediately.
+    nonisolated func userNotificationCenter(
+        _ center: UNUserNotificationCenter,
+        willPresent notification: UNNotification
+    ) async -> UNNotificationPresentationOptions {
+        [.banner, .list, .sound]
+    }
+}

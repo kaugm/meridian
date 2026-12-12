@@ -1,0 +1,22 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
+  <!-- Placeholder Meridian icon: a globe with its meridians on a deep blue squircle. -->
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#1F4E8C"/>
+      <stop offset="1" stop-color="#0B1E3B"/>
+    </linearGradient>
+    <linearGradient id="line" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#7FE3D4"/>
+      <stop offset="1" stop-color="#3FA7F5"/>
+    </linearGradient>
+  </defs>
+  <rect x="100" y="100" width="824" height="824" rx="185" fill="url(#bg)"/>
+  <g fill="none" stroke="url(#line)" stroke-linecap="round">
+    <circle cx="512" cy="512" r="270" stroke-width="30"/>
+    <ellipse cx="512" cy="512" rx="135" ry="270" stroke-width="22" opacity="0.75"/>
+    <line x1="242" y1="512" x2="782" y2="512" stroke-width="18" opacity="0.45"/>
+    <path d="M272 392 H752 M272 632 H752" stroke-width="14" opacity="0.3"/>
+  </g>
+  <!-- The prime meridian, drawn bold. -->
+  <line x1="512" y1="210" x2="512" y2="814" stroke="#FFFFFF" stroke-width="34" stroke-linecap="round"/>
+</svg>
