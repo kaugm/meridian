@@ -26,7 +26,7 @@ try. Phases are ordered by dependency. Run them in order unless a phase's
 
 ## How to run a phase
 
-1. Open Claude Code in this repo (`~/dev/vrc`).
+1. Open Claude Code in this repo (`~/dev/meridian`).
 2. Paste the phase file's **Kickoff prompt**.
 3. Claude reads `CLAUDE.md`, `docs/REQUIREMENTS.md`,
    `docs/ARCHITECTURE.md` and the phase file, proposes a short plan for the
