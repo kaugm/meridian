@@ -32,10 +32,11 @@ try. Phases are ordered by dependency. Run them in order unless a phase's
    `docs/ARCHITECTURE.md` and the phase file, proposes a short plan for the
    phase, then implements it.
 4. The phase is done when every **Acceptance criteria** box is checked,
-   `swift build` has no warnings, and `swift test` passes. Tick the boxes in
+   `swift build` has no warnings, and `./test.sh` passes. Tick the boxes in
    the phase file as part of the work.
-5. Ask Claude to commit. One branch per phase (`phase/NN-name`), merged to
-   `main` when accepted.
+5. Ask Claude to commit. Phases 00–05 (the base app) are committed
+   straight to `main`. From Phase 06 on, each phase gets its own branch
+   (`phase/NN-name`), merged to `main` when accepted.
 
 If a phase changes a decision, Claude updates `REQUIREMENTS.md`,
 `ARCHITECTURE.md` or adds an ADR in `docs/decisions/` in the same phase, so

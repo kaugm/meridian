@@ -117,7 +117,9 @@ Runtime files: `~/Library/Application Support/Meridian/` (e.g.
 
 ## Git Workflow
 
-- `main` is the primary branch; one branch per phase (`phase/NN-name`).
+- `main` is the primary branch. Phases 00–05 build the base app and are
+  committed straight to `main`. From Phase 06 on, each phase gets its own
+  branch (`phase/NN-name`), merged to `main` when accepted.
 - **Commit only when asked.** One logical change per commit.
 - Commit messages: a short imperative subject with no trailing period, a
   blank line, then a plain-prose body explaining what changed and why,
