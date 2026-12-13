@@ -3,7 +3,7 @@ import Foundation
 
 /// What Meridian remembers about one project between launches: layout, the
 /// chosen AWS profile, the tofu workspace being viewed, favorites and the
-/// file tree's toggles. Later phases add open tabs (ARCHITECTURE §3,
+/// file tree's toggles, and the editor's open tabs (ARCHITECTURE §3,
 /// Persistence).
 ///
 /// It is per user and per machine, so it lives in Application Support, not
@@ -43,6 +43,11 @@ public struct ProjectState: Codable, Equatable, Sendable {
     public var favorites: [String]
     /// View › Show Ignored Files.
     public var showIgnored: Bool
+    /// The editor's tabs, in order (paths relative to the project, absolute
+    /// outside it), so they reopen on the next launch.
+    public var openFiles: [String]
+    /// The frontmost tab's path, one of `openFiles`.
+    public var selectedFile: String?
 
     public init(
         path: String,
@@ -53,7 +58,9 @@ public struct ProjectState: Codable, Equatable, Sendable {
         awsProfile: String? = nil,
         tofuWorkspace: String? = nil,
         favorites: [String] = [],
-        showIgnored: Bool = false
+        showIgnored: Bool = false,
+        openFiles: [String] = [],
+        selectedFile: String? = nil
     ) {
         self.path = path
         self.sidebarMode = sidebarMode
@@ -64,6 +71,8 @@ public struct ProjectState: Codable, Equatable, Sendable {
         self.tofuWorkspace = tofuWorkspace
         self.favorites = favorites
         self.showIgnored = showIgnored
+        self.openFiles = openFiles
+        self.selectedFile = selectedFile
     }
 
     public init(from decoder: any Decoder) throws {
@@ -91,6 +100,8 @@ public struct ProjectState: Codable, Equatable, Sendable {
         tofuWorkspace = try c.decodeIfPresent(String.self, forKey: .tofuWorkspace)
         favorites = try c.decodeIfPresent([String].self, forKey: .favorites) ?? []
         showIgnored = try c.decodeIfPresent(Bool.self, forKey: .showIgnored) ?? defaults.showIgnored
+        openFiles = try c.decodeIfPresent([String].self, forKey: .openFiles) ?? []
+        selectedFile = try c.decodeIfPresent(String.self, forKey: .selectedFile)
     }
 
     /// Keys only older files have.

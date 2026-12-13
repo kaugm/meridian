@@ -25,6 +25,8 @@ import Testing
         state.terminalVisible = true
         state.paneWidth = 333
         state.awsProfile = "dev"
+        state.openFiles = ["main.tf", "/etc/hosts"]
+        state.selectedFile = "main.tf"
         try store.save(state)
         #expect(store.load(for: path) == state)
     }
@@ -42,6 +44,8 @@ import Testing
         #expect(state.paneWidth == 150)
         #expect(state.sidebarVisible)
         #expect(state.awsProfile == nil)
+        #expect(state.openFiles.isEmpty)
+        #expect(state.selectedFile == nil)
     }
 
     @Test func bottomPanelVisibilityCarriesOverToTerminal() throws {

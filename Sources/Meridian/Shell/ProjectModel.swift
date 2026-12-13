@@ -63,6 +63,7 @@ final class ProjectModel {
         self.state = state
         files = FilesStore(root: ref.url)
         editor = EditorStore(root: ref.url, settings: settings)
+        editor.restoreTabs(state.openFiles, selected: state.selectedFile)
         terminal = TerminalStore(root: ref.path, settings: settings)
         reloadConfig()
         git.start(root: ref.url)
@@ -78,6 +79,7 @@ final class ProjectModel {
             ),
             context: { [weak self] in self?.executionContext ?? ExecutionContext() }
         )
+        trackOpenTabs()
     }
 
     /// Stops background work (file watchers, recovery) when the window closes.
@@ -305,6 +307,21 @@ final class ProjectModel {
         } catch {
             Self.log.error("could not save project state: \(error.localizedDescription, privacy: .public)")
         }
+    }
+
+    /// Copies the editor's tabs (paths, order, selection) into `state`, so
+    /// they reopen on the next launch, then re-arms itself for the next
+    /// change. Renames are followed because `Buffer.path` is observed.
+    /// (`withObservationTracking` rather than `Observations`, whose isolated
+    /// closure crashes the 6.2 compiler.)
+    private func trackOpenTabs() {
+        let (paths, selected) = withObservationTracking {
+            (editor.tabs.map(\.path), editor.selected?.path)
+        } onChange: { [weak self] in
+            Task { @MainActor in self?.trackOpenTabs() }
+        }
+        state.openFiles = paths
+        state.selectedFile = selected
     }
 
     private func scheduleSave() {

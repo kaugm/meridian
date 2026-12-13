@@ -135,6 +135,8 @@ off.
   after they open; files over 8 MB stay plain.
 - **Tabs**: a dot marks unsaved changes. Drag tabs to reorder them; ⇧⌘[ and
   ⇧⌘] move between them, ⌘W closes one, ⇧⌘T reopens the last closed tab.
+  The open tabs and the selected one are remembered per project and come
+  back the next time you open it.
 - **Saving** is atomic and keeps the file's encoding (UTF-8, UTF-16 or
   Windows-1252, with or without a byte-order mark), line endings (LF, CRLF
   or CR) and permissions. The status bar shows line and

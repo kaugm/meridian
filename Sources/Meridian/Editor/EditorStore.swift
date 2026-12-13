@@ -117,6 +117,20 @@ final class EditorStore {
         buffer.load()
     }
 
+    /// Reopens the tabs saved in `ProjectState` when the window opens, as
+    /// permanent tabs in their old order. Files deleted since are skipped;
+    /// each loads lazily like any other tab. Focus is left alone, since the
+    /// window is still appearing.
+    func restoreTabs(_ paths: [String], selected: String?) {
+        for path in paths where buffer(for: path) == nil
+            && FileManager.default.fileExists(atPath: url(for: path).path) {
+            let buffer = makeBuffer(path, isPreview: false)
+            tabs.append(buffer)
+            buffer.load()
+        }
+        selectedID = selected.flatMap { buffer(for: $0)?.id } ?? tabs.first?.id
+    }
+
     /// Makes `buffer` frontmost with keyboard focus.
     func select(_ buffer: Buffer) {
         selectedID = buffer.id
