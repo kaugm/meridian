@@ -35,12 +35,15 @@ thin status bar.
   between editor and pane runs up through the title bar (drawn as a
   hairline at first; invisible since ADR 0010). One editor shows
   one file at a time; there are no split editors.
-- **A thin status bar for controls** (`StatusBar`, 24 points, full
+- **A thin status bar for controls** (`StatusBar`, 28 points since
+  ADR 0010, full
   width). Left: the Git branch (read from `HEAD` by `GitHead` and reread
   when the git folder changes; clicking it shows the Git pane), the AWS
   profile the window uses ("default" when none is chosen; clicking it
   shows the AWS pane), the selected file's path relative to the project
-  folder, then line, column and selection. Right: language, indentation, encoding and line
+  folder, then line, column and selection, then who last edited the
+  caret's line (`git blame` of the buffer's text, kept per file and
+  rerun after edits or a change in the git folder). Right: language, indentation, encoding and line
   endings of the selected file, then the four mode icons and the terminal
   toggle, each fitted to the same 13-point square (`StatusBar.iconSize`). Choosing the mode that is
   already showing hides the pane's top section, as VS Code's activity

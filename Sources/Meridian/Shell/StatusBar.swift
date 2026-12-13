@@ -5,7 +5,8 @@ import SwiftUI
 
 /// The thin bar along the bottom of the window, and the one place for
 /// controls that change what the window shows (ADR 0007). On the left the
-/// Git branch, the AWS profile, the selected file's path and the caret; on
+/// Git branch, the AWS profile, the selected file's path, the caret and
+/// who last edited the caret's line; on
 /// the right the selected file's language and
 /// format menus, then the side pane's controls: the mode icons (Files,
 /// Git, Tofu, AWS) and the terminal toggle, all drawn at `iconSize`. The
@@ -14,7 +15,7 @@ struct StatusBar: View {
     let project: ProjectModel
     let app: AppModel
 
-    static let height: CGFloat = 24
+    static let height: CGFloat = 28
     /// Every icon-only control here (and the Explorer's magnifying glass)
     /// fits this square, so SF Symbols and drawn glyphs match in size.
     static let iconSize: CGFloat = 13
@@ -37,6 +38,9 @@ struct StatusBar: View {
             }
             if let buffer = textBuffer {
                 CaretStatus(buffer: buffer)
+                if project.git.isRepository && !buffer.isLargeFile {
+                    BlameStatus(buffer: buffer, git: project.git, context: project.executionContext)
+                }
             }
             Spacer(minLength: 8)
             if let buffer = textBuffer {
@@ -44,7 +48,7 @@ struct StatusBar: View {
             }
             paneControls
         }
-        .font(PaneStyle.chromeFont(size: 10))
+        .font(PaneStyle.chromeFont(size: 11))
         .foregroundStyle(.secondary)
         .menuStyle(.borderlessButton)
         .menuIndicator(.hidden)
@@ -140,6 +144,111 @@ private struct CaretStatus: View {
             }
         }
         .lineLimit(1)
+    }
+}
+
+/// Who last changed the caret's line and when, VS Code's "last edited by"
+/// item: "Ada Lovelace (3 weeks ago)" beside a commit glyph, with the
+/// commit's address, date, hash and summary in the tooltip.
+///
+/// The whole file is blamed once and kept, so moving the caret costs a
+/// lookup. It is blamed again, after a short pause, when the caret moves
+/// in a buffer edited since (git blames the unsaved text, so line numbers
+/// match and edited lines read "Not committed yet") or when the git folder
+/// changes (a commit in the terminal, say). Untracked files show nothing.
+private struct BlameStatus: View {
+    let buffer: Buffer
+    let git: GitStore
+    let context: ExecutionContext
+
+    /// What a blame was taken of; a different key means it is out of date.
+    private struct Key: Equatable {
+        let buffer: UUID
+        let url: URL
+        let generation: Int
+        let revision: Int
+    }
+
+    /// A blame and what it was taken of. `blame` is nil when git had none
+    /// (an untracked file), so that answer is kept too and not asked again.
+    private struct Blamed {
+        let key: Key
+        let blame: GitBlame?
+    }
+
+    /// Restarts `refresh` when the caret, the file or the repository moves.
+    private struct TaskID: Equatable {
+        let buffer: UUID
+        let url: URL
+        let cursor: Buffer.Cursor
+        let isDirty: Bool
+        let revision: Int
+    }
+
+    @State private var blamed: Blamed?
+
+    var body: some View {
+        Group {
+            if blamed?.key.buffer == buffer.id, let commit = blamed?.blame?.commit(atLine: buffer.cursor.line) {
+                HStack(spacing: 4) {
+                    CommitGlyph()
+                        .stroke(style: StrokeStyle(lineWidth: 1.25 * StatusBar.iconSize / 16, lineCap: .round))
+                        .frame(width: StatusBar.iconSize, height: StatusBar.iconSize)
+                    Text(Self.label(commit)).lineLimit(1)
+                }
+                .help(Self.help(commit))
+            } else {
+                // `.task` needs a view to hang on: an empty `Group` never starts it.
+                Color.clear.frame(width: 0, height: 0)
+            }
+        }
+        .task(id: TaskID(buffer: buffer.id, url: buffer.url, cursor: buffer.cursor,
+                         isDirty: buffer.isDirty, revision: git.revision)) {
+            await refresh()
+        }
+    }
+
+    /// Blames the file again if the kept blame is out of date: at once for
+    /// a newly selected file, after a pause for edits (so typing doesn't run
+    /// git on every key; the next caret move cancels the wait).
+    private func refresh() async {
+        let key = Key(buffer: buffer.id, url: buffer.url, generation: buffer.generation, revision: git.revision)
+        guard blamed?.key != key else { return }
+        if blamed?.key.buffer == key.buffer && blamed?.key.url == key.url {
+            try? await Task.sleep(for: .milliseconds(400))
+            if Task.isCancelled { return }
+        }
+        let contents = buffer.isDirty ? buffer.text.flatMap { try? TextFile.encode($0, format: buffer.format) } : nil
+        let blame = await git.blame(buffer.url, contents: contents, context: context)
+        if Task.isCancelled { return }
+        blamed = Blamed(key: key, blame: blame)
+    }
+
+    static func label(_ commit: GitBlame.Commit) -> String {
+        if commit.isUncommitted { return "Not committed yet" }
+        return "\(commit.author) (\(commit.authorTime.formatted(.relative(presentation: .numeric))))"
+    }
+
+    static func help(_ commit: GitBlame.Commit) -> String {
+        if commit.isUncommitted { return "This line has changes that are not committed yet." }
+        let date = commit.authorTime.formatted(date: .long, time: .shortened)
+        return "\(commit.author) <\(commit.authorMail)>, \(date)\n\n\(commit.summary)\n\n\(commit.shortHash)"
+    }
+}
+
+/// VS Code's commit icon: a ring on a horizontal line, drawn on the 16-point
+/// grid the other glyphs use (`ModeGlyph`).
+private struct CommitGlyph: Shape {
+    func path(in rect: CGRect) -> Path {
+        let s = min(rect.width, rect.height) / 16
+        var path = Path()
+        let center = CGPoint(x: rect.midX, y: rect.midY)
+        path.addEllipse(in: CGRect(x: center.x - 3.25 * s, y: center.y - 3.25 * s, width: 6.5 * s, height: 6.5 * s))
+        path.move(to: CGPoint(x: rect.minX + 1 * s, y: center.y))
+        path.addLine(to: CGPoint(x: center.x - 3.25 * s, y: center.y))
+        path.move(to: CGPoint(x: center.x + 3.25 * s, y: center.y))
+        path.addLine(to: CGPoint(x: rect.minX + 15 * s, y: center.y))
+        return path
     }
 }
 

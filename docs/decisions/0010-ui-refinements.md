@@ -31,6 +31,8 @@ tabs to come back on relaunch; that is an ARCHITECTURE §3 item
   font they replace. Pane titles, banners, dialogs, Settings and the
   welcome window keep SF Pro, so the window reads as technical without
   being a wall of monospace.
+- **A roomier status bar.** 28 points tall (was 24) with 11-point text
+  (was 10), so it reads at a glance.
 - **Tab inset.** The title bar leaves 92 points for the traffic lights
   (was 78).
 

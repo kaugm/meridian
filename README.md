@@ -73,8 +73,10 @@ No line separates it from the editor.
 The thin status bar along the bottom holds every control that changes the
 window. On the left: the Git branch (click it for the Git pane), the AWS
 profile the window uses, or *default* when none is chosen (click it for
-the AWS pane), the selected file's path within the project folder, and the
-caret position. On the right: the file's language, indentation, encoding
+the AWS pane), the selected file's path within the project folder, the
+caret position, and who last edited the caret's line and when (from `git
+blame`, like VS Code; hover for the commit's date, summary and hash;
+edited lines read *Not committed yet*). On the right: the file's language, indentation, encoding
 and line endings, then the Files, Git, Tofu and AWS mode icons (click the showing mode to hide it; ⌘1–⌘4 do the same) and the
 terminal toggle (⌘J). Git, Tofu and AWS live in their panes: right-click a
 pane for its actions (the same as its menu in the menu bar). If AWS

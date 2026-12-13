@@ -72,7 +72,7 @@ it disagrees with the brief, **this file wins**.
   switch the side pane (mode icons and terminal toggle, all drawn the same
   size) and the status
   (Git branch, AWS profile or "default", the file's path in the project,
-  caret, file format). Each feature's own actions live in its
+  caret, who last edited the caret's line, file format). Each feature's own actions live in its
   pane, whose context menu matches its menu-bar menu.
 - No inspector panel. Details show in the main area or in popovers.
 - **Launch** reopens the most recently opened folder (after restoring any
