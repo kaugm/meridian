@@ -1,15 +1,10 @@
 import Observation
 
-// The per-window feature stores (ARCHITECTURE §1). They are empty in Phase 01:
+// The per-window feature stores (ARCHITECTURE §1) that are still empty:
 // `ProjectModel` already owns one of each so the window's shape is fixed, and
 // each phase fills in its store (and moves it into its feature folder) without
 // touching the shell. Each calls its actor service, never `Process` directly.
-
-/// The file tree, filter and favorites (Phase 02).
-@MainActor @Observable final class FilesStore {}
-
-/// Open tabs and buffers (Phase 03).
-@MainActor @Observable final class EditorStore {}
+// `FilesStore` and `EditorStore` live in Files/ and Editor/.
 
 /// Status, staging, history and branches (Phases 06, 07, 12).
 @MainActor @Observable final class GitStore {}

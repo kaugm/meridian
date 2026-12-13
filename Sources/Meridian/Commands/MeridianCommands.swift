@@ -61,7 +61,27 @@ enum MeridianCommands {
         shortcut: .init("j"),
         isEnabled: { $0.project != nil }
     ) { $0.project?.toggleBottomPanel() }
-    static let showHiddenFiles = MeridianAction("view.hiddenFiles", "Show Hidden Files", shortcut: .init(".", modifiers: [.command, .shift]), phase: 2)
+    static let showHiddenFiles = MeridianAction(
+        "view.hiddenFiles", "Show Hidden Files",
+        shortcut: .init(".", modifiers: [.command, .shift]),
+        isChecked: { $0.project?.state.showHidden == true },
+        isEnabled: { $0.project != nil }
+    ) { $0.project?.state.showHidden.toggle() }
+    static let showIgnoredFiles = MeridianAction(
+        "view.ignoredFiles", "Show Ignored Files",
+        isChecked: { $0.project?.state.showIgnored == true },
+        isEnabled: { $0.project != nil }
+    ) { $0.project?.state.showIgnored.toggle() }
+    static let filterFiles = MeridianAction(
+        "view.filterFiles", "Filter Files",
+        shortcut: .init("f", modifiers: [.command, .option]),
+        isEnabled: { $0.project != nil }
+    ) { context in
+        guard let project = context.project else { return }
+        project.show(.files)
+        project.files.focusFilter()
+    }
+    static let openInTerminalHere = MeridianAction("view.terminalHere", "Open in Terminal Here", phase: 5)
     static let newTerminal = MeridianAction("view.newTerminal", "New Terminal Tab", systemImage: "apple.terminal", phase: 5)
 
     // MARK: Go
@@ -168,7 +188,9 @@ private struct StandardMenus: Commands {
             Divider()
             ActionMenuItem(MeridianCommands.toggleBottomPanel, context)
             ActionMenuItem(MeridianCommands.newTerminal, context)
+            ActionMenuItem(MeridianCommands.filterFiles, context)
             ActionMenuItem(MeridianCommands.showHiddenFiles, context)
+            ActionMenuItem(MeridianCommands.showIgnoredFiles, context)
             Divider()
         }
         SidebarCommands()

@@ -5,13 +5,15 @@ editor for YAML, JSON and HCL, an embedded terminal, Git, OpenTofu and AWS
 profiles, in one window per project. Built with SwiftUI and AppKit; no
 Electron.
 
-Meridian is being built in phases (`docs/phases/`). Right now (Phase 01) a
+Meridian is being built in phases (`docs/phases/`). Right now (Phase 02) a
 project window has its final shape: a sidebar with Files, Git, Tofu and AWS
 modes, an editor area, a collapsible bottom panel, a toolbar and the full
-menu bar. The modes, editor and terminal are placeholders until their
-phases; menu items for later phases are shown but disabled. Layout is
-remembered per project, a project's `.meridian.toml` is read, and Settings
-(⌘,) has General, Editor, Terminal and Tools tabs.
+menu bar. The Files mode works: a fast file tree with filter, favorites and
+file operations, and read-only previews in tabs. Git, Tofu, AWS, editing
+and the terminal are placeholders until their phases; menu items for later
+phases are shown but disabled. Layout is remembered per project, a
+project's `.meridian.toml` is read, and Settings (⌘,) has General, Editor,
+Terminal and Tools tabs.
 
 ## Install
 
@@ -51,6 +53,39 @@ Meridian too.
 When the last window closes, Meridian keeps running; clicking the Dock icon
 shows the welcome window.
 
+## Files
+
+The Files sidebar shows the project as a tree that loads each folder when
+you expand it, so even a 10k-file repository opens instantly. It follows
+the disk: files created, renamed or deleted elsewhere (a terminal, git)
+appear within about 200 ms, keeping what you had expanded.
+
+- **Ignored and hidden files**: inside a git repository, git-ignored files
+  are hidden, as are `.terraform`, `node_modules` and anything in
+  `.meridian.toml`'s `[files] exclude`. View › Show Ignored Files shows them
+  dimmed; View › Show Hidden Files (⇧⌘.) shows dotfiles. Both are
+  remembered per project, and also sit in the sidebar's footer.
+- **Filter** (⌥⌘F): type part of a name; letters only need to appear in
+  order (`vlyml` finds `values.yaml`). It searches the whole project, not
+  just the open folders, and shows matches with their folders. Esc clears it.
+- **Favorites**: right-click › Add to Favorites. Favorites sit above the
+  tree; drag to reorder, click to reveal in the tree.
+- **Context menu**: Open, Open in Preview, Reveal in Finder, Copy Path, Copy
+  Relative Path, New File…, New Folder…, Rename…, Move to Trash…. New,
+  rename and trash can be undone with ⌘Z.
+- **Preview**: clicking a file previews it in an italic *preview tab*, which
+  the next click replaces; double-click or Return keeps it open. Previews
+  are read-only for now, show the first 1 MB of large files (with Open Full
+  File), and offer Quick Look for binary files.
+
+| In the tree | |
+|---|---|
+| ↑ ↓ | Move the selection (previews files) |
+| → ← | Expand / collapse a folder (← on a file goes to its folder) |
+| Return or ⌘↓ | Open the file, or toggle the folder |
+| ⌘↑ | Select the parent folder |
+| Space | Quick Look |
+
 ## Shortcuts
 
 | | |
@@ -58,11 +93,12 @@ shows the welcome window.
 | ⌘1 ⌘2 ⌘3 ⌘4 | Sidebar: Files, Git, Tofu, AWS |
 | ⌃⌘S | Show or hide the sidebar |
 | ⌘J | Show or hide the bottom panel |
+| ⌥⌘F | Filter files |
+| ⇧⌘. | Show or hide hidden files |
 | ⌘, | Settings |
 
 Shortcuts already reserved for later phases appear in the menus: ⌘S and ⌥⌘S
-(save, save all), ⌘/ (toggle comment), ⇧⌘. (hidden files), ⌘L (go to
-line), ⌘' and ⇧⌘' (next/previous problem), ⌥⌘C (commit), ⌥⌘X (pull),
+(save, save all), ⌘/ (toggle comment), ⌘L (go to line), ⌘' and ⇧⌘' (next/previous problem), ⌥⌘C (commit), ⌥⌘X (pull),
 ⌥⌘V (validate), ⌥⌘P (plan) and ⌥⌘A (switch AWS profile). Control and
 Option combinations, and ⌘K, are left to the embedded terminal.
 
@@ -81,7 +117,7 @@ profile = "prod-admin"                    # default AWS profile for this project
 roots = ["envs/prod", "envs/staging"]     # root modules (used from Phase 10)
 
 [files]
-exclude = ["node_modules", ".terraform"]  # hidden from the file tree (Phase 02)
+exclude = ["dist", "*.tfstate.backup"]    # hidden from the file tree, like git-ignored files
 ```
 
 If the file has an error, a banner names the line and the window carries on
@@ -105,6 +141,8 @@ the commands Meridian runs, never to your other shells.
 ```sh
 swift build     # debug build
 ./test.sh       # run the tests
+./build-app.sh && build/Meridian.app/Contents/MacOS/Meridian --benchmark-file-tree /tmp/bench.json
+                # file tree benchmark (ADR 0005): writes timings, then quits
 ```
 
 See `CLAUDE.md` for conventions and `docs/` for requirements, architecture

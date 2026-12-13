@@ -15,7 +15,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         UNUserNotificationCenter.current().delegate = self
-        if let request = LaunchRequest(arguments: CommandLine.arguments) {
+        let arguments = CommandLine.arguments
+        if let index = arguments.firstIndex(of: FileTreeBenchmark.argument), arguments.indices.contains(index + 1) {
+            FileTreeBenchmark.run(output: URL(fileURLWithPath: arguments[index + 1]), app: model)
+        } else if let request = LaunchRequest(arguments: arguments) {
             model.open(request)
         }
     }

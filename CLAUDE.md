@@ -29,6 +29,7 @@ swift build                  # debug build
 ./build-app.sh               # release build, bundle, ad-hoc sign -> build/Meridian.app
 ./build-app.sh --install     # also copy to /Applications and link ~/.local/bin/mrd
 open build/Meridian.app      # run the bundled app
+build/Meridian.app/Contents/MacOS/Meridian --benchmark-file-tree out.json   # ADR 0005 numbers
 ./make-icon.sh               # regenerate Resources/AppIcon.icns (needs: brew install librsvg)
 ```
 
@@ -39,7 +40,10 @@ open build/Meridian.app      # run the bundled app
   `#Preview` don't compile. Write `FocusedValueKey`/`EnvironmentKey`
   conformances by hand. The 6.2 compiler also crashes on
   `Observations { @MainActor in … }` in the app target; use
-  `withObservationTracking` instead.
+  `withObservationTracking` instead. `test.sh` builds with cross-import
+  overlays off, so overlay APIs (SwiftUI's `quickLookPreview`, for one)
+  break the test build even though `swift build` accepts them: run
+  `./test.sh` before calling a change done.
 - `build-app.sh` writes `Info.plist` inline and reads the version from
   `Sources/MeridianCore/Version.swift`; bump it there.
 
@@ -72,10 +76,14 @@ Sources/
     Commands/            MeridianAction, MeridianCommands (every action + the menu bar)
     Settings/            Settings window (General, Editor, Terminal, Tools)
     Shell/               ProjectModel, project window, feature stores, CommandFailure, welcome
-    Debug/               notification / menu bar smoke test, exec check
+    Files/               FilesStore, Files sidebar, FileTreeTable (NSTableView)
+    Editor/              EditorStore, tabs, read-only preview (editing from Phase 03)
+    Debug/               notification / menu bar smoke test, exec check, file tree benchmark
   mrd/                   CLI launcher
   MeridianCore/          Exec, ExecutionContext, SearchPath, AppSettings, ProjectConfig,
-                         ProjectState, ProjectRef, LaunchRequest, MrdArguments, RecentProjects
+                         ProjectState, ProjectRef, LaunchRequest, MrdArguments, RecentProjects,
+                         FileTree, DirectoryReader, DirectoryWatcher, FileWatcher, FileVisibility,
+                         FuzzyMatch, FilePreview, FileIndex
   MeridianSyntax/ MeridianFormats/ MeridianEditor/
   MeridianGit/ MeridianAWS/ MeridianTofu/      stubs until their phases
 Tests/                   one target per library (Swift Testing)
@@ -102,6 +110,8 @@ Runtime files: `~/Library/Application Support/Meridian/` (e.g.
   `AppModel.open(_:)`, whether it came from `mrd`, a Dock drop, Open Recent
   or launch arguments. Every scene declares `handlesExternalEvents(matching:
   [])` so SwiftUI doesn't open stray windows for incoming URLs.
+- **Long lists** (10k rows) use flat rows in an AppKit table updated by
+  changed span, not a SwiftUI `List` (ADR 0005).
 - **Keyboard shortcuts:** show them in menus, and check for collisions with
   system-wide macOS shortcuts and the embedded terminal's needs.
 - **Keep `README.md` in sync** with user-visible changes: features,

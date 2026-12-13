@@ -1,0 +1,363 @@
+import Foundation
+import MeridianCore
+import os
+
+/// The Files sidebar's state for one window: the lazily loaded tree, the
+/// selection, the filter, and the plumbing that keeps them current (an
+/// FSEvents stream and git's ignore rules).
+///
+/// The tree logic lives in `MeridianCore.FileTree`; this store does the I/O
+/// around it. Folder listings run off the main actor and land back here;
+/// git calls go through `Exec`. `rows` is the only array the list diffs.
+@MainActor
+@Observable
+final class FilesStore {
+    private static let log = Logger(subsystem: "dev.meridian.app", category: "files")
+    private static let signposter = OSSignposter(subsystem: "dev.meridian.app", category: "files")
+    /// Filter matches shown at most; more would only slow the list down.
+    nonisolated static let filterLimit = 500
+
+    /// The project folder.
+    let root: URL
+
+    /// Visible tree rows, depth first.
+    private(set) var rows: [FileRow] = []
+    /// Rows for the current filter, or nil when there is no filter.
+    private(set) var filterRows: [FileRow]?
+    /// What the list shows: the filter's rows while filtering, else the tree.
+    var displayedRows: [FileRow] { filterRows ?? rows }
+
+    /// The selected row's path.
+    var selection: String?
+    /// The filter field's text; changing it re-filters after a short pause.
+    var query = "" {
+        didSet { if query != oldValue { scheduleFilter() } }
+    }
+    /// Building the filter's index (the first filter in a big project).
+    private(set) var isIndexing = false
+    /// Why the root folder couldn't be listed, if it couldn't.
+    private(set) var rootError: String?
+    /// Whether the project is inside a git work tree; nil until known.
+    private(set) var isGitRepository: Bool?
+    /// Incremented by View › Filter Files; the view focuses the field.
+    private(set) var filterFocusRequest = 0
+
+    @ObservationIgnored private var tree = FileTree()
+    @ObservationIgnored private var loads: [String: Task<Void, Never>] = [:]
+    @ObservationIgnored private var watcher: DirectoryWatcher?
+    @ObservationIgnored private var index: FileIndex?
+    @ObservationIgnored private var indexTask: Task<FileIndex, Never>?
+    @ObservationIgnored private var filterTask: Task<Void, Never>?
+    @ObservationIgnored private var ignoreRefresh: Task<Void, Never>?
+    @ObservationIgnored private var ignoreRefreshPending = false
+    @ObservationIgnored private var contextProvider: @MainActor () -> ExecutionContext = { ExecutionContext() }
+    @ObservationIgnored private var started = false
+
+    init(root: URL) {
+        self.root = root
+    }
+
+    // MARK: Lifecycle
+
+    /// Lists the root, finds git's ignore rules and starts watching. Called
+    /// once when the window's model is created. The first rows are published
+    /// only once both the listing and the ignore rules are in, so ignored
+    /// folders don't flash up and disappear.
+    func start(visibility: FileVisibility, context: @escaping @MainActor () -> ExecutionContext) {
+        guard !started else { return }
+        started = true
+        contextProvider = context
+        tree.visibility = visibility
+
+        let root = root
+        let path = ProjectRef.canonicalPath(root.path)
+        watcher = DirectoryWatcher(root: path) { [weak self] batch in
+            Task { @MainActor in self?.apply(batch) }
+        }
+
+        Task {
+            async let listing = Self.list(root, "")
+            async let repo = detectRepository()
+            let isRepo = await repo
+            isGitRepository = isRepo
+            if isRepo { tree.visibility.ignored = await fetchIgnored() }
+            switch await listing {
+            case .success(let entries):
+                tree.setChildren(entries, of: "")
+                rootError = nil
+            case .failure(let error):
+                rootError = error.localizedDescription
+            }
+            publish()
+        }
+    }
+
+    /// Stops the FSEvents stream and any work in flight; the window closed.
+    func stop() {
+        watcher?.stop()
+        watcher = nil
+        loads.values.forEach { $0.cancel() }
+        loads.removeAll()
+        filterTask?.cancel()
+        indexTask?.cancel()
+        ignoreRefresh?.cancel()
+    }
+
+    // MARK: Visibility
+
+    /// Applies View › Show Hidden / Show Ignored Files and `.meridian.toml`
+    /// excludes.
+    func updateVisibility(showHidden: Bool, showIgnored: Bool, excludes: [String]) {
+        let allExcludes = FileVisibility.builtInExcludes + excludes
+        guard tree.visibility.showHidden != showHidden || tree.visibility.showIgnored != showIgnored
+                || tree.visibility.excludes != allExcludes else { return }
+        tree.visibility.showHidden = showHidden
+        tree.visibility.showIgnored = showIgnored
+        if tree.visibility.excludes != allExcludes {
+            tree.visibility.excludes = allExcludes
+            index = nil
+        }
+        publish()
+        if filterRows != nil { scheduleFilter(immediately: true) }
+    }
+
+    // MARK: Expansion
+
+    /// Whether `path` is an expanded folder.
+    func isExpanded(_ path: String) -> Bool { tree.isExpanded(path) }
+
+    /// The entry at `path`, if loaded.
+    func entry(at path: String) -> FileEntry? { tree.entry(at: path) }
+
+    /// Whether `path` is a folder, whether it is loaded in the tree or only
+    /// shown as a filter result.
+    func isDirectory(_ path: String) -> Bool {
+        if let entry = tree.entry(at: path) { return entry.isDirectory }
+        return filterRows?.first { $0.path == path }?.isDirectory ?? false
+    }
+
+    /// Expands or collapses a folder, listing it on first expansion.
+    /// Collapsing cancels a listing still in flight.
+    func setExpanded(_ path: String, _ expanded: Bool) {
+        guard tree.entry(at: path)?.isDirectory == true else { return }
+        tree.setExpanded(path, expanded)
+        if expanded, tree.needsListing(path) {
+            loads[path] = Task { await load(path) }
+        } else if !expanded, let task = loads.removeValue(forKey: path) {
+            task.cancel()
+            tree.invalidate(path)
+        }
+        publish()
+    }
+
+    /// Flips a folder's expansion.
+    func toggle(_ path: String) {
+        setExpanded(path, !tree.isExpanded(path))
+    }
+
+    /// Expands every folder above `path`, listing them as needed, then
+    /// selects it (favorites, "reveal in tree").
+    func reveal(_ path: String) async {
+        query = ""
+        var ancestors: [String] = []
+        var parent = FileEntry.parent(of: path)
+        while !parent.isEmpty {
+            ancestors.insert(parent, at: 0)
+            parent = FileEntry.parent(of: parent)
+        }
+        for folder in ancestors {
+            guard tree.contains(folder) else { break }
+            tree.setExpanded(folder, true)
+            if tree.needsListing(folder) { await load(folder) }
+        }
+        publish()
+        if tree.contains(path) { selection = path }
+    }
+
+    /// Lists `path` and records the result.
+    private func load(_ path: String) async {
+        let state = Self.signposter.beginInterval("list", id: Self.signposter.makeSignpostID(), "\(path, privacy: .private)")
+        let result = await Self.list(root, path)
+        Self.signposter.endInterval("list", state)
+        loads.removeValue(forKey: path)
+        guard !Task.isCancelled, tree.contains(path) else { return }
+        switch result {
+        case .success(let entries): tree.setChildren(entries, of: path)
+        case .failure(let error):
+            Self.log.error("listing failed: \(error.localizedDescription, privacy: .public)")
+            tree.listingFailed(path)
+        }
+        publish()
+    }
+
+    /// Reads a folder off the main actor.
+    nonisolated private static func list(_ root: URL, _ path: String) async -> Result<[FileEntry], any Error> {
+        await Task.detached(priority: .userInitiated) {
+            Result { try DirectoryReader.list(root: root, relativePath: path) }
+        }.value
+    }
+
+    /// Recomputes the rows from the tree.
+    private func publish() {
+        rows = tree.rows()
+    }
+
+    // MARK: File system changes
+
+    /// Lists again the loaded folders that changed (keeping expansion and
+    /// selection, which are by path), then refreshes git's ignore rules and
+    /// forgets the filter index.
+    private func apply(_ batch: DirectoryWatcher.Batch) {
+        var folders = Set(batch.directories.filter { !tree.needsListing($0) && tree.contains($0) })
+        for subtree in batch.subtrees { folders.formUnion(tree.listedFolders(under: subtree)) }
+        for folder in folders where loads[folder] == nil {
+            loads[folder] = Task { await load(folder) }
+        }
+        index = nil
+        if isGitRepository == true { refreshIgnored() }
+        if filterRows != nil { scheduleFilter(immediately: true) }
+    }
+
+    /// Re-runs the ignore query after changes, at most one at a time (a
+    /// burst of changes leads to one more run, not one per batch).
+    func refreshIgnored() {
+        if ignoreRefresh != nil {
+            ignoreRefreshPending = true
+            return
+        }
+        ignoreRefresh = Task {
+            let ignored = await fetchIgnored()
+            if tree.visibility.ignored != ignored {
+                tree.visibility.ignored = ignored
+                publish()
+            }
+            ignoreRefresh = nil
+            if ignoreRefreshPending {
+                ignoreRefreshPending = false
+                refreshIgnored()
+            }
+        }
+    }
+
+    // MARK: Git
+
+    private func detectRepository() async -> Bool {
+        let result = try? await Exec.shared.run(
+            "git", ["rev-parse", "--is-inside-work-tree"], in: root, context: contextProvider(),
+            options: ExecOptions(timeout: .seconds(10), purpose: .gitBackgroundRead, throwsOnFailure: false))
+        return result?.succeeded == true && result?.output.hasPrefix("true") == true
+    }
+
+    private func fetchIgnored() async -> IgnoredPaths {
+        do {
+            let result = try await Exec.shared.run(
+                "git", IgnoredPaths.gitArguments, in: root, context: contextProvider(),
+                options: ExecOptions(timeout: .seconds(30), purpose: .gitBackgroundRead))
+            return IgnoredPaths(gitOutput: result.output)
+        } catch {
+            Self.log.error("git ignore query failed: \(error.summary, privacy: .public)")
+            return tree.visibility.ignored
+        }
+    }
+
+    // MARK: Filter
+
+    /// View › Filter Files (Command-Option-F).
+    func focusFilter() {
+        filterFocusRequest += 1
+    }
+
+    private func scheduleFilter(immediately: Bool = false) {
+        filterTask?.cancel()
+        let query = query.trimmingCharacters(in: .whitespaces)
+        guard !query.isEmpty else {
+            filterRows = nil
+            return
+        }
+        filterTask = Task {
+            if !immediately { try? await Task.sleep(for: .milliseconds(80)) }
+            guard !Task.isCancelled else { return }
+            let index = await currentIndex()
+            guard !Task.isCancelled else { return }
+            let visibility = tree.visibility
+            let rows = await Task.detached(priority: .userInitiated) {
+                Self.filter(index, query: query, visibility: visibility)
+            }.value
+            guard !Task.isCancelled else { return }
+            filterRows = rows
+            selection = rows.first { !$0.matches.isEmpty && !$0.isDirectory }?.path ?? rows.first?.path
+        }
+    }
+
+    /// The whole-project index, built on first use: git's file list in a
+    /// repo, a walk of the folder otherwise.
+    private func currentIndex() async -> FileIndex {
+        if let index { return index }
+        if let indexTask { return await indexTask.value }
+        isIndexing = true
+        let root = root
+        let visibility = tree.visibility
+        let isRepo = isGitRepository == true
+        let context = contextProvider()
+        let task = Task<FileIndex, Never> {
+            if isRepo, let result = try? await Exec.shared.run(
+                "git", FileIndex.gitArguments, in: root, context: context,
+                options: ExecOptions(timeout: .seconds(60), purpose: .gitBackgroundRead)) {
+                return await Task.detached { FileIndex(gitOutput: result.output) }.value
+            }
+            return await Task.detached { FileIndex.walk(root: root, visibility: visibility) }.value
+        }
+        indexTask = task
+        let built = await task.value
+        index = built
+        indexTask = nil
+        isIndexing = false
+        return built
+    }
+
+    /// Matches names in the index, keeps the best `filterLimit`, and lays
+    /// them out as a tree.
+    nonisolated private static func filter(_ index: FileIndex, query: String, visibility: FileVisibility) -> [FileRow] {
+        var scored: [(path: String, score: Int, positions: [Int])] = []
+        func consider(_ path: String) {
+            let name = path.split(separator: "/").last.map(String.init) ?? path
+            guard let match = FuzzyMatch.match(query, in: name), isShown(path, visibility) else { return }
+            scored.append((path, match.score, match.positions))
+        }
+        index.files.forEach(consider)
+        index.folders.forEach(consider)
+        scored.sort { $0.score != $1.score ? $0.score > $1.score : $0.path < $1.path }
+        var matches: [String: [Int]] = [:]
+        for item in scored.prefix(filterLimit) { matches[item.path] = item.positions }
+        return FileTree.filteredRows(matches: matches, folders: index.folders)
+    }
+
+    /// Applies hidden and exclude rules to an index path, component by
+    /// component (git's index already leaves out what git ignores).
+    nonisolated private static func isShown(_ path: String, _ visibility: FileVisibility) -> Bool {
+        var prefix = ""
+        var ignored = false
+        let components = path.split(separator: "/")
+        for (offset, component) in components.enumerated() {
+            prefix = FileEntry.join(prefix, String(component))
+            let entry = FileEntry(name: String(component), path: prefix, isDirectory: offset < components.count - 1)
+            ignored = visibility.isIgnored(entry, parentIgnored: ignored)
+            if !visibility.isVisible(entry, ignored: ignored) { return false }
+        }
+        return true
+    }
+
+    /// Selects the parent folder of the selection (Command-Up).
+    func selectParent() {
+        guard let selection else { return }
+        let parent = FileEntry.parent(of: selection)
+        if !parent.isEmpty { self.selection = parent }
+    }
+
+    /// Lists `folder` again now, after a file operation, without waiting for
+    /// FSEvents.
+    func refresh(_ folder: String) {
+        guard tree.contains(folder), !tree.needsListing(folder) else { return }
+        loads[folder] = Task { await load(folder) }
+    }
+}

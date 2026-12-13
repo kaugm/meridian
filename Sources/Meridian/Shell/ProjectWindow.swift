@@ -91,8 +91,12 @@ private struct ProjectSidebar: View {
             .padding(.horizontal, 10)
             .padding(.vertical, 8)
 
-            SidebarModeContent(mode: project.state.sidebarMode, app: app)
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            if project.state.sidebarMode == .files {
+                FilesSidebar(project: project, app: app)
+            } else {
+                SidebarModeContent(mode: project.state.sidebarMode, app: app)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+            }
         }
         .onGeometryChange(for: Double.self) { $0.size.width } action: { width in
             // A collapsed sidebar reports 0; keep the last real width.
@@ -101,8 +105,8 @@ private struct ProjectSidebar: View {
     }
 }
 
-/// A mode's content. Placeholders in Phase 01, except that a mode whose tool
-/// is missing already shows the install hint.
+/// A non-Files mode's content: a placeholder until its phase, or the install
+/// hint when its tool is missing.
 private struct SidebarModeContent: View {
     let mode: ProjectState.SidebarMode
     let app: AppModel
@@ -154,7 +158,7 @@ private struct ProjectDetail: View {
             GeometryReader { geometry in
                 let maxPanel = max(ProjectState.minPanelHeight, geometry.size.height - Self.minEditorHeight)
                 VStack(spacing: 0) {
-                    EditorPlaceholder(settings: app.settings)
+                    EditorArea(project: project, settings: app.settings)
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                     if project.state.bottomPanelVisible {
                         PanelDivider(height: $project.state.bottomPanelHeight, range: ProjectState.minPanelHeight...maxPanel)
@@ -163,23 +167,6 @@ private struct ProjectDetail: View {
                     }
                 }
             }
-        }
-    }
-}
-
-/// Where the editor goes (Phase 03). It already renders in the editor font
-/// so Settings › Editor visibly applies live.
-private struct EditorPlaceholder: View {
-    let settings: AppSettings
-
-    var body: some View {
-        VStack(spacing: 12) {
-            ContentUnavailableView("No File Open", systemImage: "doc.text",
-                                   description: Text("The editor arrives in Phase 03."))
-                .fixedSize()
-            Text("\(settings.editorFontDisplayName) \(Int(settings.editorFontSize)) pt · tab width \(settings.tabWidth)")
-                .font(Font(settings.editorFont))
-                .foregroundStyle(.secondary)
         }
     }
 }

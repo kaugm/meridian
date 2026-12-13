@@ -23,7 +23,13 @@ final class ProjectModel {
 
     /// Remembered per-project state. Every change schedules a debounced save.
     var state: ProjectState {
-        didSet { if state != oldValue { scheduleSave() } }
+        didSet {
+            guard state != oldValue else { return }
+            scheduleSave()
+            if state.showHidden != oldValue.showHidden || state.showIgnored != oldValue.showIgnored {
+                updateFileVisibility()
+            }
+        }
     }
 
     /// The parsed `.meridian.toml`, or `.empty` when absent or broken.
@@ -41,9 +47,9 @@ final class ProjectModel {
 
     // MARK: Feature stores
 
+    let files: FilesStore
+    let editor: EditorStore
     // Empty until their phases; created here so the window's structure is final.
-    let files = FilesStore()
-    let editor = EditorStore()
     let git = GitStore()
     let tofu = TofuStore()
     let aws = AWSStore()
@@ -58,7 +64,23 @@ final class ProjectModel {
         let state = stateStore.load(for: ref.path)
         self.state = state
         self.initialSidebarWidth = state.sidebarWidth
+        files = FilesStore(root: ref.url)
+        editor = EditorStore(root: ref.url)
         reloadConfig()
+        files.start(
+            visibility: FileVisibility(
+                showHidden: state.showHidden,
+                showIgnored: state.showIgnored,
+                excludes: FileVisibility.builtInExcludes + config.filesExclude
+            ),
+            context: { [weak self] in self?.executionContext ?? ExecutionContext() }
+        )
+    }
+
+    /// Stops background work (the file watcher) when the window closes.
+    func close() {
+        files.stop()
+        saveNow()
     }
 
     // MARK: Execution
@@ -86,6 +108,42 @@ final class ProjectModel {
         state.bottomPanelVisible.toggle()
     }
 
+    /// Pushes the hidden/ignored toggles and `[files] exclude` to the tree.
+    private func updateFileVisibility() {
+        files.updateVisibility(showHidden: state.showHidden, showIgnored: state.showIgnored,
+                               excludes: config.filesExclude)
+    }
+
+    // MARK: Files
+
+    /// Shows a file in the preview tab (single click).
+    func preview(_ path: String) {
+        guard !files.isDirectory(path) else { return }
+        editor.preview(path)
+    }
+
+    /// Opens a file as a permanent tab, or toggles a folder (double click,
+    /// Return, Command-Down).
+    func open(_ path: String) {
+        if files.isDirectory(path) {
+            files.toggle(path)
+        } else {
+            editor.open(path)
+        }
+    }
+
+    /// Whether `path` is a favorite.
+    func isFavorite(_ path: String) -> Bool { state.favorites.contains(path) }
+
+    /// Adds or removes a favorite.
+    func toggleFavorite(_ path: String) {
+        if let index = state.favorites.firstIndex(of: path) {
+            state.favorites.remove(at: index)
+        } else {
+            state.favorites.append(path)
+        }
+    }
+
     // MARK: Configuration
 
     /// Reads `.meridian.toml` again. Called when the window opens, when it
@@ -96,6 +154,7 @@ final class ProjectModel {
         if loaded.problems != configProblems { configBannerDismissed = false }
         config = loaded.config
         configProblems = loaded.problems
+        updateFileVisibility()
         for problem in loaded.problems {
             Self.log.notice(".meridian.toml: \(problem.description, privacy: .public)")
         }

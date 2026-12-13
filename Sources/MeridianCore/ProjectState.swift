@@ -2,8 +2,9 @@ import CryptoKit
 import Foundation
 
 /// What Meridian remembers about one project between launches: layout, the
-/// chosen AWS profile and the tofu workspace being viewed. Later phases add
-/// favorites and open tabs (ARCHITECTURE §3, Persistence).
+/// chosen AWS profile, the tofu workspace being viewed, favorites and the
+/// file tree's toggles. Later phases add open tabs (ARCHITECTURE §3,
+/// Persistence).
 ///
 /// It is per user and per machine, so it lives in Application Support, not
 /// in the repo (that is `.meridian.toml`). Every field is optional in the
@@ -34,6 +35,12 @@ public struct ProjectState: Codable, Equatable, Sendable {
     public var awsProfile: String?
     /// The tofu workspace being viewed (`TF_WORKSPACE`), per ADR 0004.
     public var tofuWorkspace: String?
+    /// Favorite files and folders (relative paths), in the user's order.
+    public var favorites: [String]
+    /// View › Show Hidden Files.
+    public var showHidden: Bool
+    /// View › Show Ignored Files.
+    public var showIgnored: Bool
 
     public init(
         path: String,
@@ -43,7 +50,10 @@ public struct ProjectState: Codable, Equatable, Sendable {
         bottomPanelVisible: Bool = false,
         bottomPanelHeight: Double = ProjectState.defaultPanelHeight,
         awsProfile: String? = nil,
-        tofuWorkspace: String? = nil
+        tofuWorkspace: String? = nil,
+        favorites: [String] = [],
+        showHidden: Bool = false,
+        showIgnored: Bool = false
     ) {
         self.path = path
         self.sidebarMode = sidebarMode
@@ -53,6 +63,9 @@ public struct ProjectState: Codable, Equatable, Sendable {
         self.bottomPanelHeight = bottomPanelHeight
         self.awsProfile = awsProfile
         self.tofuWorkspace = tofuWorkspace
+        self.favorites = favorites
+        self.showHidden = showHidden
+        self.showIgnored = showIgnored
     }
 
     public init(from decoder: any Decoder) throws {
@@ -67,6 +80,9 @@ public struct ProjectState: Codable, Equatable, Sendable {
         bottomPanelHeight = try c.decodeIfPresent(Double.self, forKey: .bottomPanelHeight) ?? defaults.bottomPanelHeight
         awsProfile = try c.decodeIfPresent(String.self, forKey: .awsProfile)
         tofuWorkspace = try c.decodeIfPresent(String.self, forKey: .tofuWorkspace)
+        favorites = try c.decodeIfPresent([String].self, forKey: .favorites) ?? []
+        showHidden = try c.decodeIfPresent(Bool.self, forKey: .showHidden) ?? defaults.showHidden
+        showIgnored = try c.decodeIfPresent(Bool.self, forKey: .showIgnored) ?? defaults.showIgnored
     }
 }
 

@@ -19,7 +19,8 @@ embedded terminal, and SwiftPM with no Xcode project.
   - the terminal (SwiftTerm's `LocalProcessTerminalView`, as in vtx),
   - the diff view (a TextKit 2 view sharing the editor's highlighting),
   - any tree or list that measures too slow in SwiftUI at monorepo scale
-    (fall back to `NSOutlineView`; decided by measurement in Phase 02).
+    (fall back to `NSOutlineView`; decided by measurement in Phase 02:
+    the file tree is an `NSTableView` of flat rows, ADR 0005).
 - **Services are actors** (`Exec`, `GitService`, `TofuService`,
   `AWSService`). Views talk to `@MainActor` stores, which call the
   services.

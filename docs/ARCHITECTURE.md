@@ -50,8 +50,10 @@ meridian/
 │   │   ├── Settings/             the Settings window over AppSettings
 │   │   ├── Shell/                ProjectModel, window, sidebar, toolbar, bottom panel, CommandFailure
 │   │   ├── Files/  Editor/  Git/  Tofu/  AWS/  Terminal/   feature UI (SwiftUI + representables)
+│   │   ├── Debug/                smoke test, exec check, file tree benchmark
 │   ├── mrd/                      CLI launcher (tiny, Foundation only)
 │   ├── MeridianCore/             Exec, ExecutionContext, SearchPath, AppSettings, ProjectConfig (.meridian.toml),
+│   │                             FileTree, DirectoryReader, FileVisibility, FuzzyMatch, FilePreview, FileIndex,
 │   │                             ProjectState persistence, FSEvents/FileWatcher, Notifier
 │   ├── MeridianSyntax/           SwiftTreeSitter wrapper, language registry, highlight/fold/outline queries
 │   ├── MeridianFormats/          JSON parser/DOM/formatter, YAML validation + re-indent, Markdown → HTML
@@ -115,8 +117,10 @@ the `project` focused value. Help › Search finds any menu item for free.
 
 ### File watching
 
-One **FSEvents** stream per project, debounced at 150 ms, drives the file
-tree, git status refresh and reloads of unmodified open buffers. A single
+One **FSEvents** stream per project (`DirectoryWatcher`), with a 150 ms
+latency as its debounce, reports changed *directories* (not files; `.git`
+is skipped) and drives the file tree (each changed folder that is listed is
+read again, keeping expansion and selection), git status refresh and reloads of unmodified open buffers. A single
 `FileWatcher` (from vtx) watches each open file, to detect on-disk changes
 to dirty buffers.
 
@@ -134,19 +138,29 @@ to dirty buffers.
 
 ### Files
 
-- **Tree**: a SwiftUI `List` with lazily loaded children, so each directory
-  is read only when expanded. Phase 02 benchmarks expanding a 10k-entry
-  directory. If scrolling or expanding is under 60 fps, it switches to
-  `NSOutlineView` behind the same `FilesStore` API.
-- Inside a repo, the listing respects `.gitignore` (`git ls-files -co
-  --exclude-standard --directory`), with a toggle to show ignored and hidden
-  files.
-- A filter field narrows the tree by fuzzy-matching names. Favorites appear
-  as a sidebar section, saved per project.
+- **Tree**: `MeridianCore.FileTree` keeps lazily listed folders (each is
+  read with `readdir` only when first expanded) and flattens them into
+  `FileRow`s. An `NSTableView` (`FileTreeTable`) shows the rows and applies
+  each change as one inserted/removed span. The Phase 02 benchmark measured
+  SwiftUI `List` at 240–390 ms to show a 10k folder and the table at
+  ~65 ms (ADR 0005).
+- Inside a repo, one cached `git ls-files -o -i --exclude-standard
+  --directory` call lists the *ignored* paths (an ignored folder is one
+  line, never descended into), refreshed after file changes. The built-in
+  excludes (`.terraform`, `node_modules`) and `.meridian.toml`'s `[files]
+  exclude` count as ignored too; `.git` and `.DS_Store` are never shown.
+  View › Show Hidden Files and Show Ignored Files (dimmed) are per project.
+- A filter field (Option-Command-F) fuzzy-matches names across the whole
+  project, from an index built on first use (`git ls-files -co
+  --exclude-standard`, or a walk outside a repo), and shows matches with
+  their folders. Favorites appear as a section above the tree, saved per
+  project and reordered by dragging.
 - Git badges (M/A/D/R/U and conflicted) come from the cached status
   snapshot, and roll up to parent folders.
 - **Preview**: single-click opens a preview tab (italic title) in the
-  editor, read-only until edited. Markdown has a rendered/source toggle.
+  editor, read-only until edited; it reads the first 1 MB, with *Open Full
+  File* for the rest, and detects binary files (a NUL in the first 8000
+  bytes). Markdown has a rendered/source toggle (Phase 04).
 
 ### Editor
 

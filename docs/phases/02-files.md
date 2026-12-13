@@ -15,42 +15,42 @@ performance benchmark and the SwiftUI-vs-NSOutlineView decision.
 
 ## Tasks
 
-- [ ] `FilesStore`: directory nodes load on expand, sorted (folders first,
+- [x] `FilesStore`: directory nodes load on expand, sorted (folders first,
       natural sort), cancellable loads.
-- [ ] Ignore handling: in a git repo use `git ls-files -co
+- [x] Ignore handling: in a git repo use `git ls-files -co
       --exclude-standard --directory` per expanded folder (or once, cached);
       outside a repo, built-in excludes (`.git`, `.terraform`,
       `node_modules`) plus `.meridian.toml` `[files] exclude`. "Show
       ignored" and "Show hidden" toggles (View menu + sidebar footer).
-- [ ] FSEvents stream per project (`MeridianCore`), debounced at 150 ms;
+- [x] FSEvents stream per project (`MeridianCore`), debounced at 150 ms;
       updates only the affected loaded nodes and keeps selection and
       expansion.
-- [ ] Filter field (Cmd-Option-F focus): fuzzy match on names across the
+- [x] Filter field (Cmd-Option-F focus): fuzzy match on names across the
       loaded and indexed tree; matches highlighted; Esc clears.
-- [ ] Favorites section above the tree: add/remove from context menu,
+- [x] Favorites section above the tree: add/remove from context menu,
       reorder by drag, persisted in `ProjectState`.
-- [ ] Context menu: Open, Open in Preview, Reveal in Finder, Copy Path,
+- [x] Context menu: Open, Open in Preview, Reveal in Finder, Copy Path,
       Copy Relative Path, Open in Terminal Here (enabled in 05), New
       File/Folder, Rename, Move to Trash (confirm). Undo for rename/new.
-- [ ] Preview: single-click opens a *preview tab* (read-only text view
+- [x] Preview: single-click opens a *preview tab* (read-only text view
       for now, first 1 MB with "Open full file"); binary and large-file
       detection.
-- [ ] Keyboard: arrows, Return opens, Cmd-Down opens, Cmd-Up selects
+- [x] Keyboard: arrows, Return opens, Cmd-Down opens, Cmd-Up selects
       parent, Space shows Quick Look.
-- [ ] Benchmark: a generated fixture with 10k files in one directory and
+- [x] Benchmark: a generated fixture with 10k files in one directory and
       a deep tree. Record expansion and scroll results in
       `docs/decisions/0005-file-tree-view.md`, and switch to
       `NSOutlineView` if under target.
 
 ## Acceptance criteria
 
-- [ ] Opening a 10k+ file repo shows the tree immediately, and expanding
+- [x] Opening a 10k+ file repo shows the tree immediately, and expanding
       the largest folder is within budget (ARCHITECTURE §5).
-- [ ] Creating, renaming and deleting files in a terminal updates the tree
+- [x] Creating, renaming and deleting files in a terminal updates the tree
       within ~200 ms without losing expansion.
 - [ ] Filter, favorites, hidden/ignored toggles and the context menu work
       with mouse and keyboard.
-- [ ] ADR 0005 records the tree view decision with numbers.
+- [x] ADR 0005 records the tree view decision with numbers.
 
 ## Kickoff prompt
 

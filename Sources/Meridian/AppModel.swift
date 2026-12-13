@@ -186,6 +186,11 @@ final class AppModel {
         return model
     }
 
+    /// The model for `ref` if its window is open (the benchmark's hook).
+    func existingProjectModel(for ref: ProjectRef) -> ProjectModel? {
+        projectModels[ref]
+    }
+
     /// A project window appeared: track it and get the welcome window out of the way.
     func projectWindowAppeared(_ ref: ProjectRef) {
         if !openProjects.contains(ref) { openProjects.append(ref) }
@@ -195,7 +200,7 @@ final class AppModel {
     /// A project window closed: save its state and let its model go.
     func projectWindowDisappeared(_ ref: ProjectRef) {
         openProjects.removeAll { $0 == ref }
-        projectModels.removeValue(forKey: ref)?.saveNow()
+        projectModels.removeValue(forKey: ref)?.close()
     }
 
     /// Saves every open project's state; the app is quitting.

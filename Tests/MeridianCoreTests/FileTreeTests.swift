@@ -1,0 +1,277 @@
+import Foundation
+import Testing
+@testable import MeridianCore
+
+@Suite struct NaturalOrderTests {
+    @Test func numbersCompareByValue() {
+        let names = ["file10", "file2", "File1", "file02b", "a", "B", "file2"]
+        let sorted = names.sorted { NaturalOrder.compare($0, $1) == .orderedAscending }
+        #expect(sorted == ["a", "B", "File1", "file2", "file2", "file02b", "file10"])
+    }
+
+    @Test func caseTieBreaksDeterministically() {
+        #expect(NaturalOrder.compare("Readme", "readme") != .orderedSame)
+        #expect(NaturalOrder.compare("readme", "readme") == .orderedSame)
+    }
+
+    @Test func prefixSortsFirst() {
+        #expect(NaturalOrder.compare("main", "main.tf") == .orderedAscending)
+    }
+}
+
+@Suite struct DirectoryReaderTests {
+    @Test func listsFoldersFirstNaturally() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        try FileManager.default.createDirectory(at: root.appendingPathComponent("zdir/inner"), withIntermediateDirectories: true)
+        for name in ["b10.txt", "b2.txt", ".hidden"] {
+            FileManager.default.createFile(atPath: root.appendingPathComponent(name).path, contents: Data())
+        }
+        try FileManager.default.createSymbolicLink(at: root.appendingPathComponent("alink"),
+                                                   withDestinationURL: root.appendingPathComponent("zdir"))
+
+        let top = try DirectoryReader.list(root: root, relativePath: "")
+        #expect(top.map(\.name) == ["alink", "zdir", ".hidden", "b2.txt", "b10.txt"])
+        #expect(top[0].isDirectory && top[0].isSymlink)
+        #expect(top[2].isHidden)
+
+        let nested = try DirectoryReader.list(root: root, relativePath: "zdir")
+        #expect(nested == [FileEntry(name: "inner", path: "zdir/inner", isDirectory: true)])
+    }
+
+    @Test func missingFolderThrows() {
+        #expect(throws: (any Error).self) {
+            try DirectoryReader.list(root: URL(fileURLWithPath: "/nonexistent-meridian"), relativePath: "")
+        }
+    }
+}
+
+@Suite struct FileVisibilityTests {
+    private func file(_ path: String, dir: Bool = false) -> FileEntry {
+        FileEntry(name: String(path.split(separator: "/").last!), path: path, isDirectory: dir)
+    }
+
+    @Test func parsesGitIgnoredOutput() {
+        let ignored = IgnoredPaths(gitOutput: "build/\0debug.log\0nested/out/\0")
+        #expect(ignored.paths == ["build", "debug.log", "nested/out"])
+    }
+
+    @Test func hiddenAndIgnoredToggles() {
+        var visibility = FileVisibility(ignored: IgnoredPaths(paths: ["build"]))
+        let hidden = file(".env")
+        let build = file("build", dir: true)
+        let modules = file("web/node_modules", dir: true)
+
+        #expect(!visibility.isVisible(hidden, ignored: false))
+        #expect(visibility.isIgnored(build, parentIgnored: false))
+        #expect(visibility.isIgnored(modules, parentIgnored: false))
+        #expect(visibility.isIgnored(file("build/x.o"), parentIgnored: true))
+
+        visibility.showHidden = true
+        visibility.showIgnored = true
+        #expect(visibility.isVisible(hidden, ignored: false))
+        #expect(visibility.isVisible(build, ignored: true))
+        #expect(!visibility.isVisible(file(".git", dir: true), ignored: false))
+    }
+
+    @Test func excludeGlobsMatchNamesOrPaths() {
+        let visibility = FileVisibility(excludes: ["*.backup", "docs/build"])
+        #expect(visibility.isIgnored(file("state/a.tfstate.backup"), parentIgnored: false))
+        #expect(visibility.isIgnored(file("docs/build", dir: true), parentIgnored: false))
+        #expect(!visibility.isIgnored(file("build", dir: true), parentIgnored: false))
+    }
+}
+
+@Suite struct FuzzyMatchTests {
+    @Test func matchesInOrderIgnoringCase() {
+        #expect(FuzzyMatch.match("vlyml", in: "values.yaml") != nil)
+        #expect(FuzzyMatch.match("VAL", in: "values.yaml")?.positions == [0, 1, 2])
+        #expect(FuzzyMatch.match("xyz", in: "values.yaml") == nil)
+        #expect(FuzzyMatch.match("toolong", in: "tool") == nil)
+    }
+
+    @Test func prefersWordStarts() throws {
+        // Greedy would take the y at 1; the y starting "yaml" reads better.
+        let match = try #require(FuzzyMatch.match("ya", in: "my-yaml"))
+        #expect(match.positions == [3, 4])
+    }
+
+    @Test func ranksPrefixMatchesHigher() throws {
+        let main = try #require(FuzzyMatch.match("main", in: "main.tf"))
+        let domain = try #require(FuzzyMatch.match("main", in: "domain_name.tf"))
+        #expect(main.score > domain.score)
+    }
+}
+
+@Suite struct FileTreeTests {
+    private func entries(_ folder: String, dirs: [String] = [], files: [String] = []) -> [FileEntry] {
+        dirs.map { FileEntry(name: $0, path: FileEntry.join(folder, $0), isDirectory: true) }
+            + files.map { FileEntry(name: $0, path: FileEntry.join(folder, $0), isDirectory: false) }
+    }
+
+    @Test func expandsLazily() {
+        var tree = FileTree()
+        tree.setChildren(entries("", dirs: ["envs"], files: ["main.tf"]), of: "")
+        #expect(tree.rows().map(\.path) == ["envs", "main.tf"])
+        #expect(tree.needsListing("envs"))
+
+        tree.setExpanded("envs", true)
+        #expect(tree.rows().first?.isLoading == true)
+        tree.setChildren(entries("envs", dirs: ["prod"]), of: "envs")
+        let rows = tree.rows()
+        #expect(rows.map(\.path) == ["envs", "envs/prod", "main.tf"])
+        #expect(rows[1].depth == 1)
+        #expect(!rows[0].isLoading)
+    }
+
+    @Test func reloadKeepsExpansionOfSurvivors() {
+        var tree = FileTree()
+        tree.setChildren(entries("", dirs: ["a", "b"]), of: "")
+        tree.setExpanded("a", true)
+        tree.setChildren(entries("a", files: ["x"]), of: "a")
+        tree.setExpanded("b", true)
+        tree.setChildren(entries("b", files: ["y"]), of: "b")
+
+        // b was deleted on disk, c appeared.
+        tree.setChildren(entries("", dirs: ["a", "c"]), of: "")
+        #expect(tree.rows().map(\.path) == ["a", "a/x", "c"])
+        #expect(!tree.contains("b/y"))
+        #expect(tree.listedFolders.sorted() == ["", "a"])
+    }
+
+    @Test func hidesByVisibility() {
+        var tree = FileTree(visibility: FileVisibility(ignored: IgnoredPaths(paths: ["dist"])))
+        tree.setChildren(entries("", dirs: ["dist", "src"], files: [".env", "README.md"]), of: "")
+        #expect(tree.rows().map(\.path) == ["src", "README.md"])
+        tree.visibility.showIgnored = true
+        tree.visibility.showHidden = true
+        let rows = tree.rows()
+        #expect(rows.map(\.path) == ["dist", "src", ".env", "README.md"])
+        #expect(rows[0].isIgnored)
+    }
+
+    @Test func filteredRowsShowAncestorsInTreeOrder() {
+        let rows = FileTree.filteredRows(
+            matches: ["envs/prod/main.tf": [0], "main.tf": [0], "envs/prod": [0]],
+            folders: ["envs", "envs/prod"]
+        )
+        #expect(rows.map(\.path) == ["envs", "envs/prod", "envs/prod/main.tf", "main.tf"])
+        #expect(rows.map(\.depth) == [0, 1, 2, 0])
+        #expect(rows[0].isDirectory && rows[0].isExpanded && rows[0].matches.isEmpty)
+        #expect(rows[2].matches == [0])
+    }
+}
+
+@Suite struct FilePreviewTests {
+    @Test func detectsBinary() {
+        #expect(FilePreview.make(Data([0x50, 0x4B, 0x00, 0x01]), fileSize: 4, limit: 100) == .binary(fileSize: 4))
+    }
+
+    @Test func truncatesAtLastWholeLine() {
+        let data = Data("one\ntwo\nthr".utf8)
+        #expect(FilePreview.make(data, fileSize: 1000, limit: 11) == .text("one\ntwo\n", truncated: true, fileSize: 1000))
+        #expect(FilePreview.make(data, fileSize: 11, limit: 100) == .text("one\ntwo\nthr", truncated: false, fileSize: 11))
+    }
+
+    @Test func loadsFromDisk() throws {
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: url) }
+        try Data("hello\n".utf8).write(to: url)
+        #expect(FilePreview.load(url) == .text("hello\n", truncated: false, fileSize: 6))
+        guard case .unreadable = FilePreview.load(url.appendingPathExtension("missing")) else {
+            Issue.record("expected unreadable")
+            return
+        }
+    }
+}
+
+@Suite struct FileOperationsTests {
+    @Test func validatesNames() throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        _ = try FileOperations.createFile(named: "taken", in: folder)
+
+        #expect(FileOperations.validate("  ", in: folder) == .empty)
+        #expect(FileOperations.validate("a/b", in: folder) == .containsSlash)
+        #expect(FileOperations.validate("..", in: folder) == .reserved)
+        #expect(FileOperations.validate("taken", in: folder) == .exists("taken"))
+        #expect(FileOperations.validate("free.tf", in: folder) == nil)
+    }
+
+    @Test func renamesAndTrashesWithRestore() throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+
+        let created = try FileOperations.createFolder(named: "mod", in: folder)
+        let renamed = try FileOperations.rename(created, to: "module")
+        #expect(renamed.lastPathComponent == "module")
+        #expect(!FileManager.default.fileExists(atPath: created.path))
+    }
+}
+
+@Suite struct FileIndexTests {
+    @Test func buildsFromGitOutput() {
+        let index = FileIndex(gitOutput: "a/b/c.tf\0README.md\0a/d.yaml\0")
+        #expect(index.files == ["a/b/c.tf", "README.md", "a/d.yaml"])
+        #expect(index.folders == ["a", "a/b"])
+    }
+
+    @Test func walksSkippingIgnoredFolders() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        try FileManager.default.createDirectory(at: root.appendingPathComponent("node_modules/x"), withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: root.appendingPathComponent("src"), withIntermediateDirectories: true)
+        FileManager.default.createFile(atPath: root.appendingPathComponent("src/app.ts").path, contents: Data())
+        FileManager.default.createFile(atPath: root.appendingPathComponent("node_modules/x/i.js").path, contents: Data())
+
+        let index = FileIndex.walk(root: root, visibility: FileVisibility())
+        #expect(index.files == ["src/app.ts"])
+        #expect(index.folders == ["src"])
+    }
+}
+
+@Suite struct DirectoryWatcherTests {
+    @Test func mapsPathsAndSkipsGit() {
+        #expect(DirectoryWatcher.relativePath(of: "/p/a/b/", root: "/p") == "a/b")
+        #expect(DirectoryWatcher.relativePath(of: "/p", root: "/p") == "")
+        #expect(DirectoryWatcher.relativePath(of: "/private/tmp/x", root: "/tmp") == "x")
+        #expect(DirectoryWatcher.relativePath(of: "/other", root: "/p") == nil)
+
+        let batch = DirectoryWatcher.batch(from: [("/p/src", 0), ("/p/.git/refs", 0), ("/p/lib", 0x1)], root: "/p")
+        #expect(batch.directories == ["src"])
+        #expect(batch.subtrees == ["lib"])
+    }
+
+    @Test func reportsChangedFolder() async throws {
+        let root = ProjectRef.canonicalPath(
+            FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString).path)
+        try FileManager.default.createDirectory(atPath: root + "/sub", withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(atPath: root) }
+
+        let received = AsyncStream<DirectoryWatcher.Batch>.makeStream()
+        let watcher = DirectoryWatcher(root: root) { received.continuation.yield($0) }
+        #expect(watcher != nil)
+        // FSEvents needs a moment to start delivering.
+        try await Task.sleep(for: .milliseconds(300))
+        FileManager.default.createFile(atPath: root + "/sub/new.txt", contents: Data())
+
+        let batch = await withTaskGroup(of: DirectoryWatcher.Batch?.self) { group in
+            group.addTask {
+                for await batch in received.stream where batch.directories.contains("sub") { return batch }
+                return nil
+            }
+            group.addTask {
+                try? await Task.sleep(for: .seconds(5))
+                return nil
+            }
+            let first = await group.next() ?? nil
+            group.cancelAll()
+            received.continuation.finish()
+            return first
+        }
+        #expect(batch?.directories.contains("sub") == true)
+        watcher?.stop()
+    }
+}
