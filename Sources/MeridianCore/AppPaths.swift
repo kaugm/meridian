@@ -16,4 +16,7 @@ public enum AppPaths {
 
     /// Per-project state files (`ProjectStateStore`), one `<hash>.json` each.
     public static var projectsDirectory: URL { support.appendingPathComponent("projects", isDirectory: true) }
+
+    /// Unsaved editor text (`RecoveryStore`), a folder per project.
+    public static var recoveryDirectory: URL { support.appendingPathComponent("recovery", isDirectory: true) }
 }

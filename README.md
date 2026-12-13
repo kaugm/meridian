@@ -5,12 +5,13 @@ editor for YAML, JSON and HCL, an embedded terminal, Git, OpenTofu and AWS
 profiles, in one window per project. Built with SwiftUI and AppKit; no
 Electron.
 
-Meridian is being built in phases (`docs/phases/`). Right now (Phase 02) a
+Meridian is being built in phases (`docs/phases/`). Right now (Phase 03) a
 project window has its final shape: a sidebar with Files, Git, Tofu and AWS
 modes, an editor area, a collapsible bottom panel, a toolbar and the full
-menu bar. The Files mode works: a fast file tree with filter, favorites and
-file operations, and read-only previews in tabs. Git, Tofu, AWS, editing
-and the terminal are placeholders until their phases; menu items for later
+menu bar. The Files mode and the plain-text editor work: a fast file tree
+with filter, favorites and file operations, and tabs with saving, crash
+recovery and outside-change detection. Syntax highlighting comes in Phase
+04. Git, Tofu, AWS and the terminal are placeholders until their phases; menu items for later
 phases are shown but disabled. Layout is remembered per project, a
 project's `.meridian.toml` is read, and Settings (⌘,) has General, Editor,
 Terminal and Tools tabs.
@@ -65,7 +66,7 @@ appear within about 200 ms, keeping what you had expanded.
   `.meridian.toml`'s `[files] exclude`. View › Show Ignored Files shows them
   dimmed; View › Show Hidden Files (⇧⌘.) shows dotfiles. Both are
   remembered per project, and also sit in the sidebar's footer.
-- **Filter** (⌥⌘F): type part of a name; letters only need to appear in
+- **Filter** (⇧⌘O): type part of a name; letters only need to appear in
   order (`vlyml` finds `values.yaml`). It searches the whole project, not
   just the open folders, and shows matches with their folders. Esc clears it.
 - **Favorites**: right-click › Add to Favorites. Favorites sit above the
@@ -73,10 +74,9 @@ appear within about 200 ms, keeping what you had expanded.
 - **Context menu**: Open, Open in Preview, Reveal in Finder, Copy Path, Copy
   Relative Path, New File…, New Folder…, Rename…, Move to Trash…. New,
   rename and trash can be undone with ⌘Z.
-- **Preview**: clicking a file previews it in an italic *preview tab*, which
-  the next click replaces; double-click or Return keeps it open. Previews
-  are read-only for now, show the first 1 MB of large files (with Open Full
-  File), and offer Quick Look for binary files.
+- **Preview**: clicking a file shows it in an italic *preview tab*, which
+  the next click replaces; double-click, Return, or editing it keeps it
+  open. Binary files offer Open with Default App.
 
 | In the tree | |
 |---|---|
@@ -86,6 +86,37 @@ appear within about 200 ms, keeping what you had expanded.
 | ⌘↑ | Select the parent folder |
 | Space | Quick Look |
 
+## Editor
+
+A native macOS text editor (TextKit 2): undo, find and replace, input
+methods, Services, spelling-free typing and the standard Mac key bindings
+all work as in TextEdit. Smart quotes, dashes and other substitutions are
+off.
+
+- **Tabs**: a dot marks unsaved changes. Drag tabs to reorder them; ⇧⌘[ and
+  ⇧⌘] move between them, ⌘W closes one, ⇧⌘T reopens the last closed tab.
+- **Saving** is atomic and keeps the file's encoding (UTF-8, UTF-16 or
+  Windows-1252, with or without a byte-order mark), line endings (LF, CRLF
+  or CR) and permissions. The status strip under the editor shows line and
+  column, selection, language, indentation, encoding and line endings; the
+  last three are menus that change the current file.
+- **Outside changes**: when a file changes on disk (git checkout, a
+  formatter, another editor), an open tab without unsaved changes reloads
+  by itself. With unsaved changes, a banner offers *Keep Mine* or *Reload*
+  (*Compare* arrives with the diff view in Phase 06).
+- **Nothing is lost**: unsaved text is copied to
+  `~/Library/Application Support/Meridian/recovery/` a moment after you
+  stop typing. If Meridian crashes or is killed, reopening the project
+  offers to restore it. Closing a tab, a window or the app with unsaved
+  changes asks first.
+- **Editing**: Return keeps the indentation (one level more after `:`,
+  `{`, `[` or `(`), Tab inserts spaces or a tab per Settings › Editor (the
+  status strip overrides it per file), ⌘] and ⌘[ shift lines right and
+  left, ⌘/ toggles line comments in the file's language.
+- **Large files**: files over 8 MB open in large-file mode (no wrapping or
+  current-line highlight; undoing back to the saved text doesn't clear the
+  dot, only saving does). Files over 128 MB open in their default app.
+
 ## Shortcuts
 
 | | |
@@ -93,12 +124,20 @@ appear within about 200 ms, keeping what you had expanded.
 | ⌘1 ⌘2 ⌘3 ⌘4 | Sidebar: Files, Git, Tofu, AWS |
 | ⌃⌘S | Show or hide the sidebar |
 | ⌘J | Show or hide the bottom panel |
-| ⌥⌘F | Filter files |
+| ⇧⌘O | Filter files |
 | ⇧⌘. | Show or hide hidden files |
+| ⌘S ⇧⌘S ⌥⌘S | Save, Save As, Save All |
+| ⌘W ⇧⌘W | Close tab, close window |
+| ⇧⌘T | Reopen closed tab |
+| ⇧⌘[ ⇧⌘] | Previous / next tab |
+| ⌘F ⌥⌘F | Find, Find and Replace |
+| ⌘G ⇧⌘G ⌘E | Find next / previous, use selection for find |
+| ⌘L | Go to line (`12` or `12:5`) |
+| ⌘/ | Toggle comment |
+| ⌘] ⌘[ | Shift lines right / left |
 | ⌘, | Settings |
 
-Shortcuts already reserved for later phases appear in the menus: ⌘S and ⌥⌘S
-(save, save all), ⌘/ (toggle comment), ⌘L (go to line), ⌘' and ⇧⌘' (next/previous problem), ⌥⌘C (commit), ⌥⌘X (pull),
+Shortcuts already reserved for later phases appear in the menus: ⌘' and ⇧⌘' (next/previous problem), ⌥⌘C (commit), ⌥⌘X (pull),
 ⌥⌘V (validate), ⌥⌘P (plan) and ⌥⌘A (switch AWS profile). Control and
 Option combinations, and ⌘K, are left to the embedded terminal.
 
@@ -143,6 +182,8 @@ swift build     # debug build
 ./test.sh       # run the tests
 ./build-app.sh && build/Meridian.app/Contents/MacOS/Meridian --benchmark-file-tree /tmp/bench.json
                 # file tree benchmark (ADR 0005): writes timings, then quits
+build/Meridian.app/Contents/MacOS/Meridian --benchmark-editor /tmp/editor.json
+                # editor checks (Phase 03): 5 MB typing, 50 MB file, disk changes, recovery
 ```
 
 See `CLAUDE.md` for conventions and `docs/` for requirements, architecture

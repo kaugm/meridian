@@ -233,7 +233,7 @@ enum FileTreeBenchmark {
         return (ms * 100).rounded() / 100
     }
 
-    private static func waitFor<T>(seconds: Double, pollMilliseconds: Int = 50, _ check: @MainActor () -> T?) async -> T? {
+    static func waitFor<T>(seconds: Double, pollMilliseconds: Int = 50, _ check: @MainActor () -> T?) async -> T? {
         let deadline = Date().addingTimeInterval(seconds)
         while Date() < deadline {
             if let value = check() { return value }
@@ -286,8 +286,19 @@ private final class ScrollDriver: NSObject {
             let link = window.displayLink(target: self, selector: #selector(frame(_:)))
             link.add(to: .main, forMode: .common)
             self.link = link
+            // With the display asleep the link never fires; don't wait forever.
+            DispatchQueue.main.asyncAfter(deadline: .now() + seconds + 5) { [weak self] in
+                MainActor.assumeIsolated { self?.finish() }
+            }
         }
         return summary()
+    }
+
+    private func finish() {
+        link?.invalidate()
+        link = nil
+        continuation?.resume()
+        continuation = nil
     }
 
     @objc private func frame(_ link: CADisplayLink) {
@@ -300,10 +311,7 @@ private final class ScrollDriver: NSObject {
         clip.scroll(to: origin)
         scrollView.reflectScrolledClipView(clip)
         if link.timestamp >= end {
-            link.invalidate()
-            self.link = nil
-            continuation?.resume()
-            continuation = nil
+            finish()
         }
     }
 

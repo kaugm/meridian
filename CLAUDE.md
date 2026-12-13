@@ -30,6 +30,7 @@ swift build                  # debug build
 ./build-app.sh --install     # also copy to /Applications and link ~/.local/bin/mrd
 open build/Meridian.app      # run the bundled app
 build/Meridian.app/Contents/MacOS/Meridian --benchmark-file-tree out.json   # ADR 0005 numbers
+build/Meridian.app/Contents/MacOS/Meridian --benchmark-editor out.json      # ADR 0002 numbers
 ./make-icon.sh               # regenerate Resources/AppIcon.icns (needs: brew install librsvg)
 ```
 
@@ -44,6 +45,8 @@ build/Meridian.app/Contents/MacOS/Meridian --benchmark-file-tree out.json   # AD
   overlays off, so overlay APIs (SwiftUI's `quickLookPreview`, for one)
   break the test build even though `swift build` accepts them: run
   `./test.sh` before calling a change done.
+- Never ask an `NSTextView` for `layoutManager`: it silently rebuilds the
+  view on TextKit 1. `CodeTextView` asserts on that switch in debug builds.
 - `build-app.sh` writes `Info.plist` inline and reads the version from
   `Sources/MeridianCore/Version.swift`; bump it there.
 
@@ -77,14 +80,15 @@ Sources/
     Settings/            Settings window (General, Editor, Terminal, Tools)
     Shell/               ProjectModel, project window, feature stores, CommandFailure, welcome
     Files/               FilesStore, Files sidebar, FileTreeTable (NSTableView)
-    Editor/              EditorStore, tabs, read-only preview (editing from Phase 03)
-    Debug/               notification / menu bar smoke test, exec check, file tree benchmark
+    Editor/              EditorStore (tabs, saving, recovery), Buffer, editor area, status strip
+    Debug/               notification / menu bar smoke test, exec check, file tree and editor benchmarks
   mrd/                   CLI launcher
   MeridianCore/          Exec, ExecutionContext, SearchPath, AppSettings, ProjectConfig,
                          ProjectState, ProjectRef, LaunchRequest, MrdArguments, RecentProjects,
                          FileTree, DirectoryReader, DirectoryWatcher, FileWatcher, FileVisibility,
-                         FuzzyMatch, FilePreview, FileIndex
-  MeridianSyntax/ MeridianFormats/ MeridianEditor/
+                         FuzzyMatch, FileOperations, FileIndex, TextFile, RecoveryStore
+  MeridianEditor/        CodeEditorView (TextKit 2 NSTextView + gutter), LineIndex, TextEditing
+  MeridianSyntax/ MeridianFormats/
   MeridianGit/ MeridianAWS/ MeridianTofu/      stubs until their phases
 Tests/                   one target per library (Swift Testing)
 Resources/               AppIcon.svg (source) and AppIcon.icns (generated)

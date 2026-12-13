@@ -1,4 +1,4 @@
-import Foundation
+import AppKit
 import MeridianCore
 import os
 import SwiftUI
@@ -57,15 +57,18 @@ final class ProjectModel {
 
     @ObservationIgnored private let stateStore: ProjectStateStore
     @ObservationIgnored private var saveTask: Task<Void, Never>?
+    /// The window, once its views are in it; for sheets and the close guard.
+    @ObservationIgnored private(set) weak var window: NSWindow?
+    @ObservationIgnored private var closeGuard: WindowCloseGuard?
 
-    init(ref: ProjectRef, stateStore: ProjectStateStore = ProjectStateStore()) {
+    init(ref: ProjectRef, settings: AppSettings, stateStore: ProjectStateStore = ProjectStateStore()) {
         self.ref = ref
         self.stateStore = stateStore
         let state = stateStore.load(for: ref.path)
         self.state = state
         self.initialSidebarWidth = state.sidebarWidth
         files = FilesStore(root: ref.url)
-        editor = EditorStore(root: ref.url)
+        editor = EditorStore(root: ref.url, settings: settings)
         reloadConfig()
         files.start(
             visibility: FileVisibility(
@@ -77,10 +80,50 @@ final class ProjectModel {
         )
     }
 
-    /// Stops background work (the file watcher) when the window closes.
+    /// Stops background work (file watchers, recovery) when the window closes.
     func close() {
         files.stop()
+        editor.shutdown()
         saveNow()
+    }
+
+    // MARK: Window
+
+    /// Called once the window exists: sheets go on it, and closing it asks
+    /// about unsaved changes first.
+    func attach(_ window: NSWindow) {
+        guard self.window !== window else { return }
+        self.window = window
+        editor.window = window
+        closeGuard = WindowCloseGuard.install(on: window) { [weak self] window in
+            self?.shouldClose(window) ?? true
+        }
+    }
+
+    /// The window's close button or Close Window: with unsaved changes,
+    /// asks (as a sheet) and closes once they are saved or discarded.
+    private func shouldClose(_ window: NSWindow) -> Bool {
+        let dirty = editor.dirtyBuffers
+        guard !dirty.isEmpty else { return true }
+        let single = dirty.count == 1
+        SavePrompt.ask(
+            single ? "Do you want to save the changes you made to “\(dirty[0].name)”?"
+                   : "You have unsaved changes in \(dirty.count) files.",
+            detail: (single ? "" : SavePrompt.list(dirty) + ". ") + "Your changes will be lost if you don’t save them.",
+            saveTitle: single ? "Save" : "Save All", in: window
+        ) { [weak self, weak window] choice in
+            guard let self, let window else { return }
+            switch choice {
+            case .save:
+                if self.editor.saveAll() { window.close() }
+            case .discard:
+                self.editor.discardChanges()
+                window.close()
+            case .cancel:
+                break
+            }
+        }
+        return false
     }
 
     // MARK: Execution

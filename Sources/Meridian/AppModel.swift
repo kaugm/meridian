@@ -181,7 +181,7 @@ final class AppModel {
     /// for it while building their body, so it exists before `onAppear`.
     func projectModel(for ref: ProjectRef) -> ProjectModel {
         if let model = projectModels[ref] { return model }
-        let model = ProjectModel(ref: ref)
+        let model = ProjectModel(ref: ref, settings: settings)
         projectModels[ref] = model
         return model
     }
@@ -201,6 +201,29 @@ final class AppModel {
     func projectWindowDisappeared(_ ref: ProjectRef) {
         openProjects.removeAll { $0 == ref }
         projectModels.removeValue(forKey: ref)?.close()
+    }
+
+    /// Before quitting: with unsaved changes anywhere, asks once for all
+    /// windows whether to save them.
+    func reviewChangesBeforeQuit() -> NSApplication.TerminateReply {
+        let models = Array(projectModels.values)
+        let dirty = models.flatMap { $0.editor.dirtyBuffers }
+        guard !dirty.isEmpty else { return .terminateNow }
+        let single = dirty.count == 1
+        let alert = SavePrompt.alert(
+            single ? "Do you want to save the changes you made to “\(dirty[0].name)”?"
+                   : "You have unsaved changes in \(dirty.count) files.",
+            detail: (single ? "" : SavePrompt.list(dirty) + ". ") + "Your changes will be lost if you don’t save them.",
+            saveTitle: single ? "Save" : "Save All")
+        switch SavePrompt.choice(for: alert.runModal()) {
+        case .save:
+            return models.allSatisfy { $0.editor.saveAll() } ? .terminateNow : .terminateCancel
+        case .discard:
+            models.forEach { $0.editor.discardChanges() }
+            return .terminateNow
+        case .cancel:
+            return .terminateCancel
+        }
     }
 
     /// Saves every open project's state; the app is quitting.

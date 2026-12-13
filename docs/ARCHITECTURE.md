@@ -53,7 +53,8 @@ meridian/
 │   │   ├── Debug/                smoke test, exec check, file tree benchmark
 │   ├── mrd/                      CLI launcher (tiny, Foundation only)
 │   ├── MeridianCore/             Exec, ExecutionContext, SearchPath, AppSettings, ProjectConfig (.meridian.toml),
-│   │                             FileTree, DirectoryReader, FileVisibility, FuzzyMatch, FilePreview, FileIndex,
+│   │                             FileTree, DirectoryReader, FileVisibility, FuzzyMatch, FileOperations, FileIndex,
+│   │                             TextFile (encodings, line endings, atomic save), RecoveryStore,
 │   │                             ProjectState persistence, FSEvents/FileWatcher, Notifier
 │   ├── MeridianSyntax/           SwiftTreeSitter wrapper, language registry, highlight/fold/outline queries
 │   ├── MeridianFormats/          JSON parser/DOM/formatter, YAML validation + re-indent, Markdown → HTML
@@ -150,7 +151,7 @@ to dirty buffers.
   excludes (`.terraform`, `node_modules`) and `.meridian.toml`'s `[files]
   exclude` count as ignored too; `.git` and `.DS_Store` are never shown.
   View › Show Hidden Files and Show Ignored Files (dimmed) are per project.
-- A filter field (Option-Command-F) fuzzy-matches names across the whole
+- A filter field (Shift-Command-O) fuzzy-matches names across the whole
   project, from an index built on first use (`git ls-files -co
   --exclude-standard`, or a walk outside a repo), and shows matches with
   their folders. Favorites appear as a section above the tree, saved per
@@ -158,16 +159,31 @@ to dirty buffers.
 - Git badges (M/A/D/R/U and conflicted) come from the cached status
   snapshot, and roll up to parent folders.
 - **Preview**: single-click opens a preview tab (italic title) in the
-  editor, read-only until edited; it reads the first 1 MB, with *Open Full
-  File* for the rest, and detects binary files (a NUL in the first 8000
-  bytes). Markdown has a rendered/source toggle (Phase 04).
+  editor; editing it or double-clicking makes it permanent. Binary files
+  (a NUL in the first 8000 bytes) get a notice instead of text. Markdown
+  has a rendered/source toggle (Phase 04).
 
 ### Editor
 
-See ADR 0002. Tabs show a dirty dot. Saving is atomic, with on-disk
-conflict detection (*Keep mine / Reload / Compare*, where Compare opens the
-diff view). Dirty buffers get recovery snapshots every 30 s. Closing a
-window with unsaved changes asks first.
+See ADR 0002. `MeridianEditor.CodeEditorView` is the editor (a TextKit 2
+`CodeTextView`, a line-number gutter beside it, and a `LineIndex` updated
+per edit); the app's `Buffer` owns one per open tab, with its own undo
+manager, so switching tabs keeps caret, scroll and undo. `EditorStore`
+holds the tabs. Files are read and written by `MeridianCore.TextFile`:
+encoding (UTF-8, UTF-16 with BOM, Windows-1252 fallback), BOM and line
+endings are detected, the buffer works with `\n`, and saving converts back
+and replaces the file atomically, keeping permissions and following
+symlinks.
+
+Tabs show a dirty dot (cleared again when undo returns to the saved
+text). A `FileWatcher` per buffer follows the file: a clean buffer reloads,
+a dirty one shows *Keep mine / Reload / Compare* (Compare opens the diff
+view from Phase 06). Dirty buffers are snapshotted to `RecoveryStore` 2 s
+after typing stops and at least every 30 s; a project opening with
+snapshots left over offers to restore them. Closing a tab, a window
+(`WindowCloseGuard`) or the app with unsaved changes asks first. Editing
+commands (Toggle Comment, Shift Right/Left) are responder-chain actions on
+`CodeTextView`; Find uses the native `NSTextFinder` bar.
 
 JSON/YAML tools appear in an **editor toolbar strip** and the **Format
 menu**: Validate, Format, Minify, Re-indent, Fold all / Unfold all, and Go

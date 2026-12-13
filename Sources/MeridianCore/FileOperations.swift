@@ -1,53 +1,5 @@
 import Foundation
 
-/// What a preview tab shows for a file: its text (possibly cut short), or
-/// why there is none.
-///
-/// Previews are read-only and must open instantly on a single click, so
-/// only the first `defaultLimit` bytes are read; "Open full file" reads the
-/// rest. Binary files are detected the way git does it (a NUL byte in the
-/// first 8000 bytes) and get a Quick Look button instead of garbage text.
-public enum FilePreview: Equatable, Sendable {
-    /// The file's text. `truncated` when only the first part was read.
-    case text(String, truncated: Bool, fileSize: Int64)
-    case binary(fileSize: Int64)
-    /// The file could not be read; the message says why.
-    case unreadable(String)
-
-    /// How much a preview reads by default.
-    public static let defaultLimit = 1_048_576
-    /// The most "Open full file" reads; beyond this the text view itself
-    /// struggles, and the editor's large-file mode (Phase 03) takes over.
-    public static let fullLimit = 64 * 1_048_576
-    /// How many leading bytes are checked for NUL.
-    static let binarySniffLength = 8000
-
-    /// Reads up to `limit` bytes of `url`.
-    public static func load(_ url: URL, limit: Int = defaultLimit) -> FilePreview {
-        do {
-            let handle = try FileHandle(forReadingFrom: url)
-            defer { try? handle.close() }
-            let size = Int64((try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0)
-            let data = try handle.read(upToCount: limit) ?? Data()
-            return make(data, fileSize: max(size, Int64(data.count)), limit: limit)
-        } catch {
-            return .unreadable(error.localizedDescription)
-        }
-    }
-
-    /// Classifies bytes already read (separate from `load` for tests).
-    static func make(_ data: Data, fileSize: Int64, limit: Int) -> FilePreview {
-        if data.prefix(binarySniffLength).contains(0) { return .binary(fileSize: fileSize) }
-        let truncated = fileSize > Int64(data.count)
-        var bytes = data
-        if truncated, let lastNewline = bytes.lastIndex(of: 0x0A) {
-            // End on a whole line, which also avoids a split UTF-8 character.
-            bytes = bytes[..<bytes.index(after: lastNewline)]
-        }
-        return .text(String(decoding: bytes, as: UTF8.self), truncated: truncated, fileSize: fileSize)
-    }
-}
-
 /// Creating, renaming and trashing files from the tree's context menu.
 ///
 /// Each operation returns what its undo needs, and the store registers the

@@ -1,5 +1,6 @@
 import AppKit
 import MeridianCore
+import MeridianEditor
 import SwiftUI
 
 /// Every action in the app, defined once (see `MeridianAction`), plus the
@@ -16,8 +17,41 @@ enum MeridianCommands {
 
     static let openFolder = MeridianAction("file.open", "Open Folder…", systemImage: "folder",
                                            shortcut: .init("o")) { $0.app.showOpenPanel() }
-    static let save = MeridianAction("file.save", "Save", shortcut: .init("s"), phase: 3)
-    static let saveAll = MeridianAction("file.saveAll", "Save All", shortcut: .init("s", modifiers: [.command, .option]), phase: 3)
+    static let save = MeridianAction(
+        "file.save", "Save", shortcut: .init("s"),
+        isEnabled: { $0.project?.editor.selected?.content == .text }
+    ) { $0.project?.editor.saveSelected() }
+    static let saveAs = MeridianAction(
+        "file.saveAs", "Save As…", shortcut: .init("s", modifiers: [.command, .shift]),
+        isEnabled: { $0.project?.editor.selected?.content == .text }
+    ) { $0.project?.editor.saveSelectedAs() }
+    static let saveAll = MeridianAction(
+        "file.saveAll", "Save All", shortcut: .init("s", modifiers: [.command, .option]),
+        isEnabled: { $0.project?.editor.hasUnsavedChanges == true }
+    ) { $0.project?.editor.saveAll() }
+    static let revert = MeridianAction(
+        "file.revert", "Revert to Saved",
+        isEnabled: { $0.project?.editor.selected?.isDirty == true }
+    ) { $0.project?.editor.revertSelected() }
+    /// Closes the selected tab, or the window when there is none (and in
+    /// windows without tabs: Settings, Welcome).
+    static let closeTab = MeridianAction("file.closeTab", "Close Tab", shortcut: .init("w")) { context in
+        guard let editor = context.project?.editor, let buffer = editor.selected else {
+            NSApp.keyWindow?.performClose(nil)
+            return
+        }
+        editor.requestClose(buffer)
+    }
+    /// Replacing the save group drops SwiftUI's Close item; this brings it
+    /// back on Shift-Command-W, since Command-W closes the tab.
+    static let closeWindow = MeridianAction("file.closeWindow", "Close Window",
+                                            shortcut: .init("w", modifiers: [.command, .shift])) { _ in
+        NSApp.keyWindow?.performClose(nil)
+    }
+    static let reopenClosedTab = MeridianAction(
+        "file.reopenTab", "Reopen Closed Tab", shortcut: .init("t", modifiers: [.command, .shift]),
+        isEnabled: { $0.project?.editor.canReopenClosed == true }
+    ) { $0.project?.editor.reopenClosed() }
     static let reloadConfig = MeridianAction(
         "file.reloadConfig", "Reload Project Configuration",
         isEnabled: { $0.project != nil }
@@ -40,7 +74,39 @@ enum MeridianCommands {
 
     // MARK: Edit
 
-    static let toggleComment = MeridianAction("edit.toggleComment", "Toggle Comment", shortcut: .init("/"), phase: 4)
+    /// Sent down the responder chain, so they act on whichever editor has
+    /// focus (and do nothing elsewhere, like the file tree).
+    static let toggleComment = editorAction("edit.toggleComment", "Toggle Comment", shortcut: .init("/"),
+                                            #selector(CodeTextView.toggleLineComment(_:)))
+    static let shiftRight = editorAction("edit.shiftRight", "Shift Right", shortcut: .init("]"),
+                                         #selector(CodeTextView.indentLines(_:)))
+    static let shiftLeft = editorAction("edit.shiftLeft", "Shift Left", shortcut: .init("["),
+                                        #selector(CodeTextView.outdentLines(_:)))
+
+    /// Edit › Find: the native find bar of the selected editor (which gets
+    /// focus first, so Command-F works from the file tree too).
+    static let find: [MeridianAction] = [
+        findAction("edit.find", "Find…", .init("f"), .showFindInterface),
+        findAction("edit.replace", "Find and Replace…", .init("f", modifiers: [.command, .option]), .showReplaceInterface),
+        findAction("edit.findNext", "Find Next", .init("g"), .nextMatch),
+        findAction("edit.findPrevious", "Find Previous", .init("g", modifiers: [.command, .shift]), .previousMatch),
+        findAction("edit.useSelection", "Use Selection for Find", .init("e"), .setSearchString),
+    ]
+
+    private static func findAction(_ id: String, _ title: String, _ shortcut: KeyboardShortcut,
+                                   _ action: NSTextFinder.Action) -> MeridianAction {
+        MeridianAction(id, title, shortcut: shortcut,
+                       isEnabled: { $0.project?.editor.selected?.content == .text }) { context in
+            context.project?.editor.performFind(action)
+        }
+    }
+
+    private static func editorAction(_ id: String, _ title: String, shortcut: KeyboardShortcut, _ selector: Selector) -> MeridianAction {
+        MeridianAction(id, title, shortcut: shortcut,
+                       isEnabled: { $0.project?.editor.selected?.content == .text }) { _ in
+            NSApp.sendAction(selector, to: nil, from: nil)
+        }
+    }
 
     // MARK: View
 
@@ -72,21 +138,34 @@ enum MeridianCommands {
         isChecked: { $0.project?.state.showIgnored == true },
         isEnabled: { $0.project != nil }
     ) { $0.project?.state.showIgnored.toggle() }
+    /// Shift-Command-O, as Open Quickly in Xcode; Option-Command-F is Find
+    /// and Replace in the editor.
     static let filterFiles = MeridianAction(
         "view.filterFiles", "Filter Files",
-        shortcut: .init("f", modifiers: [.command, .option]),
+        shortcut: .init("o", modifiers: [.command, .shift]),
         isEnabled: { $0.project != nil }
     ) { context in
         guard let project = context.project else { return }
         project.show(.files)
         project.files.focusFilter()
     }
+    static let wrapLines = MeridianAction(
+        "view.wrapLines", "Wrap Lines",
+        isChecked: { $0.app.settings.wrapLines }
+    ) { $0.app.settings.wrapLines.toggle() }
+    static let showLineNumbers = MeridianAction(
+        "view.lineNumbers", "Show Line Numbers",
+        isChecked: { $0.app.settings.showLineNumbers }
+    ) { $0.app.settings.showLineNumbers.toggle() }
     static let openInTerminalHere = MeridianAction("view.terminalHere", "Open in Terminal Here", phase: 5)
     static let newTerminal = MeridianAction("view.newTerminal", "New Terminal Tab", systemImage: "apple.terminal", phase: 5)
 
     // MARK: Go
 
-    static let goToLine = MeridianAction("go.line", "Go to Line…", shortcut: .init("l"), phase: 3)
+    static let goToLine = MeridianAction(
+        "go.line", "Go to Line…", shortcut: .init("l"),
+        isEnabled: { $0.project?.editor.selected?.content == .text }
+    ) { $0.project?.editor.showGoToLine() }
     static let goToKey = MeridianAction("go.key", "Go to Key…", phase: 8)
     static let nextProblem = MeridianAction("go.nextProblem", "Next Problem", shortcut: .init("'"), phase: 8)
     static let previousProblem = MeridianAction("go.previousProblem", "Previous Problem", shortcut: .init("'", modifiers: [.command, .shift]), phase: 8)
@@ -121,6 +200,14 @@ enum MeridianCommands {
 
     // MARK: Window and Help
 
+    static let previousTab = MeridianAction(
+        "window.previousTab", "Show Previous Tab", shortcut: .init("[", modifiers: [.command, .shift]),
+        isEnabled: { ($0.project?.editor.tabs.count ?? 0) > 1 }
+    ) { $0.project?.editor.selectAdjacent(-1) }
+    static let nextTab = MeridianAction(
+        "window.nextTab", "Show Next Tab", shortcut: .init("]", modifiers: [.command, .shift]),
+        isEnabled: { ($0.project?.editor.tabs.count ?? 0) > 1 }
+    ) { $0.project?.editor.selectAdjacent(1) }
     static let welcome = MeridianAction("window.welcome", "Welcome to Meridian",
                                         shortcut: .init("1", modifiers: [.command, .shift])) { $0.app.showWelcome() }
     static let help = MeridianAction("help.help", "Meridian Help", phase: 13)
@@ -168,8 +255,14 @@ private struct StandardMenus: Commands {
             }
         }
         CommandGroup(replacing: .saveItem) {
+            ActionMenuItem(MeridianCommands.closeTab, context)
+            ActionMenuItem(MeridianCommands.closeWindow, context)
+            ActionMenuItem(MeridianCommands.reopenClosedTab, context)
+            Divider()
             ActionMenuItem(MeridianCommands.save, context)
+            ActionMenuItem(MeridianCommands.saveAs, context)
             ActionMenuItem(MeridianCommands.saveAll, context)
+            ActionMenuItem(MeridianCommands.revert, context)
             Divider()
             ActionMenuItem(MeridianCommands.revealInFinder, context)
             ActionMenuItem(MeridianCommands.copyPath, context)
@@ -179,7 +272,13 @@ private struct StandardMenus: Commands {
         // Edit: the system's items, plus editor commands.
         CommandGroup(after: .textEditing) {
             Divider()
+            Menu("Find") {
+                ForEach(MeridianCommands.find) { ActionMenuItem($0, context) }
+            }
+            Divider()
             ActionMenuItem(MeridianCommands.toggleComment, context)
+            ActionMenuItem(MeridianCommands.shiftRight, context)
+            ActionMenuItem(MeridianCommands.shiftLeft, context)
         }
 
         // View: modes and panels, above the system's sidebar and toolbar items.
@@ -192,11 +291,17 @@ private struct StandardMenus: Commands {
             ActionMenuItem(MeridianCommands.showHiddenFiles, context)
             ActionMenuItem(MeridianCommands.showIgnoredFiles, context)
             Divider()
+            ActionMenuItem(MeridianCommands.wrapLines, context)
+            ActionMenuItem(MeridianCommands.showLineNumbers, context)
+            Divider()
         }
         SidebarCommands()
         ToolbarCommands()
 
         CommandGroup(before: .windowList) {
+            ActionMenuItem(MeridianCommands.previousTab, context)
+            ActionMenuItem(MeridianCommands.nextTab, context)
+            Divider()
             ActionMenuItem(MeridianCommands.welcome, context)
             Divider()
         }

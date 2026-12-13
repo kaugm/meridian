@@ -9,6 +9,10 @@ import Foundation
 /// survives atomic saves: when the watched name is deleted or renamed it
 /// re-opens the new file at that path, or, while there is none, watches the
 /// folder until the file reappears.
+///
+/// Attribute changes are not reported: reading a file updates its access
+/// time, so a watcher that reads on every change would wake itself up
+/// forever (measured in the Phase 03 editor benchmark).
 @MainActor
 public final class FileWatcher {
     private let path: String
@@ -41,7 +45,7 @@ public final class FileWatcher {
         let fd = open(path, O_EVTONLY)
         guard fd >= 0 else { return false }
         let src = DispatchSource.makeFileSystemObjectSource(
-            fileDescriptor: fd, eventMask: [.write, .extend, .delete, .rename, .revoke, .attrib], queue: .main)
+            fileDescriptor: fd, eventMask: [.write, .extend, .delete, .rename, .revoke], queue: .main)
         src.setEventHandler { [weak self, weak src] in
             MainActor.assumeIsolated {
                 guard let self, let src, !self.stopped else { return }

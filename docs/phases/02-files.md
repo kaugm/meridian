@@ -25,7 +25,8 @@ performance benchmark and the SwiftUI-vs-NSOutlineView decision.
 - [x] FSEvents stream per project (`MeridianCore`), debounced at 150 ms;
       updates only the affected loaded nodes and keeps selection and
       expansion.
-- [x] Filter field (Cmd-Option-F focus): fuzzy match on names across the
+- [x] Filter field (Cmd-Option-F focus; moved to Cmd-Shift-O in Phase 03,
+      which needs Cmd-Option-F for Find and Replace): fuzzy match on names across the
       loaded and indexed tree; matches highlighted; Esc clears.
 - [x] Favorites section above the tree: add/remove from context menu,
       reorder by drag, persisted in `ProjectState`.

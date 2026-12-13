@@ -1,0 +1,213 @@
+import AppKit
+import os
+
+/// How an editor looks and behaves; the app builds it from Settings and the
+/// buffer (language, large-file mode).
+public struct EditorConfiguration: Equatable {
+    public var font: NSFont
+    public var tabWidth: Int
+    public var insertSpaces: Bool
+    public var wrapsLines: Bool
+    public var showsLineNumbers: Bool
+    public var highlightsCurrentLine: Bool
+    /// The language's line-comment token, for Toggle Comment; nil disables it.
+    public var lineComment: String?
+
+    public init(font: NSFont, tabWidth: Int = 2, insertSpaces: Bool = true, wrapsLines: Bool = false,
+                showsLineNumbers: Bool = true, highlightsCurrentLine: Bool = true, lineComment: String? = nil) {
+        self.font = font
+        self.tabWidth = tabWidth
+        self.insertSpaces = insertSpaces
+        self.wrapsLines = wrapsLines
+        self.showsLineNumbers = showsLineNumbers
+        self.highlightsCurrentLine = highlightsCurrentLine
+        self.lineComment = lineComment
+    }
+
+    /// One level of indentation.
+    public var indentUnit: String { TextEditing.indentUnit(tabWidth: tabWidth, insertSpaces: insertSpaces) }
+}
+
+/// The editor's `NSTextView`, always on TextKit 2 (ADR 0002).
+///
+/// Everything a plain `NSTextView` gives for free stays: undo, the find
+/// bar, input methods, Services, spelling-free typing and the standard key
+/// bindings. On top it adds code editing: auto-indent on Return, soft tabs,
+/// indent/outdent and Toggle Comment as responder-chain actions (so menu
+/// items reach whichever editor has focus), and a current-line highlight.
+///
+/// TextKit 2 is easy to lose: asking any `NSTextView` for `layoutManager`
+/// silently rebuilds it on TextKit 1. This class never does, and it watches
+/// for the switch: in debug builds a fallback stops at an assertion.
+public final class CodeTextView: NSTextView {
+    private static let log = Logger(subsystem: "dev.meridian.app", category: "editor")
+
+    /// Set by `CodeEditorView`.
+    var configuration: EditorConfiguration? {
+        didSet { if configuration?.highlightsCurrentLine != oldValue?.highlightsCurrentLine { needsDisplay = true } }
+    }
+
+    /// False once AppKit has switched this view to TextKit 1. Checked by the
+    /// tests and the benchmark; should never happen.
+    public private(set) var isOnTextKit2 = true
+
+    /// Builds a TextKit 2 text view set up for code.
+    static func make() -> CodeTextView {
+        let view = CodeTextView(usingTextLayoutManager: true)
+        precondition(view.textLayoutManager != nil, "CodeTextView must be built on TextKit 2")
+        view.configureForCode()
+        NotificationCenter.default.addObserver(
+            view, selector: #selector(willSwitchToTextKit1(_:)),
+            name: NSTextView.willSwitchToNSLayoutManagerNotification, object: view)
+        return view
+    }
+
+    private func configureForCode() {
+        isRichText = false
+        importsGraphics = false
+        allowsUndo = true
+        usesFindBar = true
+        isIncrementalSearchingEnabled = true
+        usesFontPanel = false
+        usesRuler = false
+        usesInspectorBar = false
+        smartInsertDeleteEnabled = false
+        isAutomaticQuoteSubstitutionEnabled = false
+        isAutomaticDashSubstitutionEnabled = false
+        isAutomaticTextReplacementEnabled = false
+        isAutomaticSpellingCorrectionEnabled = false
+        isAutomaticLinkDetectionEnabled = false
+        isAutomaticDataDetectionEnabled = false
+        isAutomaticTextCompletionEnabled = false
+        isContinuousSpellCheckingEnabled = false
+        isGrammarCheckingEnabled = false
+        displaysLinkToolTips = false
+        textContainerInset = NSSize(width: 4, height: 6)
+        drawsBackground = true
+        backgroundColor = .textBackgroundColor
+        insertionPointColor = .textColor
+        isVerticallyResizable = true
+        autoresizingMask = [.width]
+    }
+
+    @objc private func willSwitchToTextKit1(_ notification: Notification) {
+        isOnTextKit2 = false
+        Self.log.fault("CodeTextView fell back to TextKit 1")
+        assertionFailure("CodeTextView fell back to TextKit 1; something asked for layoutManager")
+    }
+
+    // MARK: Typing
+
+    /// Return: newline plus indentation (see `TextEditing.newline`).
+    override public func insertNewline(_ sender: Any?) {
+        guard !hasMarkedText(), let configuration, let text = textStorage?.string as NSString? else {
+            super.insertNewline(sender)
+            return
+        }
+        let selection = selectedRange()
+        let (inserted, caretOffset) = TextEditing.newline(text, caret: selection.location, unit: configuration.indentUnit)
+        insertText(inserted, replacementRange: selection)
+        setSelectedRange(NSRange(location: selection.location + caretOffset, length: 0))
+        scrollRangeToVisible(selectedRange())
+    }
+
+    /// Tab: spaces to the next tab stop (or a tab); with several lines
+    /// selected, indents them.
+    override public func insertTab(_ sender: Any?) {
+        guard !hasMarkedText(), let configuration, let text = textStorage?.string as NSString? else {
+            super.insertTab(sender)
+            return
+        }
+        let selection = selectedRange()
+        if selection.length > 0, text.substring(with: selection).contains("\n") {
+            indentLines(sender)
+            return
+        }
+        insertText(TextEditing.tab(text, caret: selection.location, tabWidth: configuration.tabWidth,
+                                   insertSpaces: configuration.insertSpaces),
+                   replacementRange: selection)
+    }
+
+    /// Shift-Tab: outdents the selected lines.
+    override public func insertBacktab(_ sender: Any?) {
+        outdentLines(sender)
+    }
+
+    // MARK: Commands
+
+    /// Edit › Shift Right (Command-]).
+    @objc public func indentLines(_ sender: Any?) {
+        guard let configuration, let text = textStorage?.string as NSString? else { return }
+        apply(TextEditing.indent(text, selection: selectedRange(), unit: configuration.indentUnit), name: "Shift Right")
+    }
+
+    /// Edit › Shift Left (Command-[).
+    @objc public func outdentLines(_ sender: Any?) {
+        guard let configuration, let text = textStorage?.string as NSString? else { return }
+        apply(TextEditing.outdent(text, selection: selectedRange(), tabWidth: configuration.tabWidth), name: "Shift Left")
+    }
+
+    /// Edit › Toggle Comment (Command-/), with the language's line comment.
+    @objc public func toggleLineComment(_ sender: Any?) {
+        guard let token = configuration?.lineComment, let text = textStorage?.string as NSString? else {
+            NSSound.beep()
+            return
+        }
+        apply(TextEditing.toggleComment(text, selection: selectedRange(), token: token), name: "Toggle Comment")
+    }
+
+    /// Applies a command's change as one undoable edit.
+    func apply(_ change: TextEditing.Change, name: String) {
+        guard isEditable, let textStorage, shouldChangeText(in: change.range, replacementString: change.replacement) else { return }
+        textStorage.replaceCharacters(in: change.range, with: change.replacement)
+        didChangeText()
+        undoManager?.setActionName(name)
+        setSelectedRange(change.selection)
+        scrollRangeToVisible(change.selection)
+    }
+
+    override public func validateUserInterfaceItem(_ item: any NSValidatedUserInterfaceItem) -> Bool {
+        switch item.action {
+        case #selector(toggleLineComment(_:)): isEditable && configuration?.lineComment != nil
+        case #selector(indentLines(_:)), #selector(outdentLines(_:)): isEditable
+        default: super.validateUserInterfaceItem(item)
+        }
+    }
+
+    // MARK: Current line
+
+    override public func setSelectedRanges(_ ranges: [NSValue], affinity: NSSelectionAffinity, stillSelecting: Bool) {
+        super.setSelectedRanges(ranges, affinity: affinity, stillSelecting: stillSelecting)
+        if configuration?.highlightsCurrentLine == true { setNeedsDisplay(visibleRect) }
+    }
+
+    override public func drawBackground(in rect: NSRect) {
+        super.drawBackground(in: rect)
+        guard configuration?.highlightsCurrentLine == true, let line = currentLineRect(), line.intersects(rect) else { return }
+        NSColor.labelColor.withAlphaComponent(0.06).setFill()
+        line.fill()
+    }
+
+    /// The full-width rect of the paragraph holding the caret, in view
+    /// coordinates; nil with a multi-line selection.
+    private func currentLineRect() -> NSRect? {
+        let selection = selectedRange()
+        guard let layout = textLayoutManager, let storage = layout.textContentManager as? NSTextContentStorage,
+              let string = textStorage?.string as NSString?,
+              selection.length == 0 || !string.substring(with: selection).contains("\n")
+        else { return nil }
+        let origin = textContainerOrigin
+        guard let location = storage.location(storage.documentRange.location, offsetBy: selection.location),
+              let fragment = layout.textLayoutFragment(for: location)
+        else { return nil }
+        var frame = fragment.layoutFragmentFrame
+        // At the very end after a newline the caret sits on the fragment's
+        // extra line; highlight that line only.
+        if selection.location == string.length, string.hasSuffix("\n"),
+           let extra = fragment.textLineFragments.last, fragment.textLineFragments.count > 1 {
+            frame = NSRect(x: frame.minX, y: frame.minY + extra.typographicBounds.minY,
+                           width: frame.width, height: extra.typographicBounds.height)
+        }
+        return NSRect(x: 0, y: frame.minY + origin.y, width: bounds.width, height: frame.height)
+    }
+}

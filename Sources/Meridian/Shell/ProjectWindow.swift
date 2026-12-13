@@ -53,6 +53,11 @@ private struct ProjectWorkspace: View {
             ActionMenuItem(MeridianCommands.copyPath, context)
         }
         .focusedSceneValue(\.project, project)
+        .background(WindowReader { project.attach($0) })
+        .onChange(of: project.editor.hasUnsavedChanges, initial: true) { _, dirty in
+            // The dot in the close button, as in document apps.
+            project.window?.isDocumentEdited = dirty
+        }
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
             // The user may have edited .meridian.toml in another app.
             project.reloadConfig()

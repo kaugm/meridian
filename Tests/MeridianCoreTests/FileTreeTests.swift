@@ -162,29 +162,6 @@ import Testing
     }
 }
 
-@Suite struct FilePreviewTests {
-    @Test func detectsBinary() {
-        #expect(FilePreview.make(Data([0x50, 0x4B, 0x00, 0x01]), fileSize: 4, limit: 100) == .binary(fileSize: 4))
-    }
-
-    @Test func truncatesAtLastWholeLine() {
-        let data = Data("one\ntwo\nthr".utf8)
-        #expect(FilePreview.make(data, fileSize: 1000, limit: 11) == .text("one\ntwo\n", truncated: true, fileSize: 1000))
-        #expect(FilePreview.make(data, fileSize: 11, limit: 100) == .text("one\ntwo\nthr", truncated: false, fileSize: 11))
-    }
-
-    @Test func loadsFromDisk() throws {
-        let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-        defer { try? FileManager.default.removeItem(at: url) }
-        try Data("hello\n".utf8).write(to: url)
-        #expect(FilePreview.load(url) == .text("hello\n", truncated: false, fileSize: 6))
-        guard case .unreadable = FilePreview.load(url.appendingPathExtension("missing")) else {
-            Issue.record("expected unreadable")
-            return
-        }
-    }
-}
-
 @Suite struct FileOperationsTests {
     @Test func validatesNames() throws {
         let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)

@@ -18,9 +18,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
         let arguments = CommandLine.arguments
         if let index = arguments.firstIndex(of: FileTreeBenchmark.argument), arguments.indices.contains(index + 1) {
             FileTreeBenchmark.run(output: URL(fileURLWithPath: arguments[index + 1]), app: model)
+        } else if let index = arguments.firstIndex(of: EditorBenchmark.argument), arguments.indices.contains(index + 1) {
+            EditorBenchmark.run(output: URL(fileURLWithPath: arguments[index + 1]), app: model)
         } else if let request = LaunchRequest(arguments: arguments) {
             model.open(request)
         }
+    }
+
+    /// Asks about unsaved changes before quitting.
+    func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        model.reviewChangesBeforeQuit()
     }
 
     /// Saves each open project's layout and choices before quitting; window
