@@ -13,9 +13,14 @@ import SwiftUI
 enum PaneStyle {
     // MARK: AppKit colours
 
-    /// The background of every pane, the editor's included
-    /// (`editor.background`).
-    static let backgroundColor = Ayu.editorBackground.color
+    /// The background of every pane, the editor's included. In light mode
+    /// a neutral grey of 0.987 on each sRGB channel, which ayu's 8-bit
+    /// `#FCFCFC` can't state exactly (ADR 0010); in dark mode ayu's
+    /// `editor.background`.
+    static let backgroundColor = NSColor(name: nil) { appearance in
+        appearance.isDark ? Ayu.rgba(Ayu.editorBackground.dark)
+                          : NSColor(srgbRed: 0.987, green: 0.987, blue: 0.987, alpha: 1)
+    }
     /// The editor's text (`editor.foreground`).
     static let textColor = Ayu.editorForeground.color
     /// The accent (`editorCursor.foreground`, `focusBorder`).
@@ -33,6 +38,23 @@ enum PaneStyle {
     /// Hairlines (`panel.border`).
     static let separatorColor = Ayu.border.color
 
+    // MARK: Fonts
+
+    /// The font for names and figures in the window's chrome: editor and
+    /// terminal tabs, file tree rows and the status bar. SF Mono, for a
+    /// technical look that matches the editor; headings, banners and
+    /// dialogs keep the system font so the window isn't monospaced
+    /// throughout (ADR 0010). Sizes are about a point under the system
+    /// font's, since SF Mono sets wider and taller.
+    static func chromeNSFont(size: CGFloat, weight: NSFont.Weight = .regular) -> NSFont {
+        .monospacedSystemFont(ofSize: size, weight: weight)
+    }
+
+    /// `chromeNSFont` for SwiftUI.
+    static func chromeFont(size: CGFloat, weight: Font.Weight = .regular) -> Font {
+        .system(size: size, weight: weight, design: .monospaced)
+    }
+
     // MARK: SwiftUI colours
 
     static let background = Color(nsColor: backgroundColor)
@@ -48,8 +70,10 @@ extension NSAppearance {
     var isDark: Bool { bestMatch(from: [.aqua, .darkAqua]) == .darkAqua }
 }
 
-/// The draggable hairline between two side-by-side panes. It is one point
-/// wide on screen but takes drags a few points either side, and it resizes
+/// The draggable divider between two side-by-side panes. It draws nothing
+/// (the editor and side pane meet on the one flat background with no line
+/// between them, ADR 0010) but takes drags a few points either side of its
+/// one-point column, showing the resize pointer, and it resizes
 /// the pane on its `resizes` side: dragging away from that pane makes it
 /// wider. The width is saved with the project state.
 struct PaneSeparator: View {
@@ -67,7 +91,7 @@ struct PaneSeparator: View {
     @State private var startWidth: Double?
 
     var body: some View {
-        PaneStyle.separator
+        Color.clear
             .frame(width: 1)
             .overlay {
                 Color.clear

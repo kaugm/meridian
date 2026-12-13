@@ -31,8 +31,9 @@ thin status bar.
   read as plain title bar text. Empty space drags
   the window, and a double-click there follows the system's
   zoom/minimize setting. The tabs stop at the side pane: the title bar
-  over the pane holds the pane's title (see below), and the hairline
-  between editor and pane runs up through the title bar. One editor shows
+  over the pane holds the pane's title (see below), and the divider
+  between editor and pane runs up through the title bar (drawn as a
+  hairline at first; invisible since ADR 0010). One editor shows
   one file at a time; there are no split editors.
 - **A thin status bar for controls** (`StatusBar`, 24 points, full
   width). Left: the Git branch (read from `HEAD` by `GitHead` and reread
@@ -54,8 +55,8 @@ thin status bar.
   New Terminal there; the terminal's own tab row stays under it, inside
   the pane.
 - **No separator under the title bar.** The tabs run straight into the
-  editor and pane on the one flat background; hairlines remain between
-  the editor and the pane and above the status bar.
+  editor and pane on the one flat background; a hairline remains above
+  the status bar (and, until ADR 0010, between the editor and the pane).
 
 ## Consequences
 

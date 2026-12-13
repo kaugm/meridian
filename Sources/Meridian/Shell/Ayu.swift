@@ -10,7 +10,8 @@ import AppKit
 /// `TerminalProfile` (the terminal) all read from here, so the window is
 /// one scheme throughout. Meridian keeps one flat background (ADR 0006), so
 /// the theme's slightly different sidebar, panel and status bar
-/// backgrounds are not used: everything sits on `editor.background`.
+/// backgrounds are not used: everything sits on `editor.background` (in
+/// light mode, `PaneStyle` replaces it with a 0.987 grey, ADR 0010).
 enum Ayu {
     /// One colour as light and dark sRGB values, `0xRRGGBBAA`.
     struct Swatch: Sendable {

@@ -48,8 +48,11 @@ it disagrees with the brief, **this file wins**.
   AWS) or the terminal, whichever was chosen last, filling the pane's
   height. The terminal is never at the bottom of the window
   ([ADR 0007](decisions/0007-single-side-pane.md)).
-- **Flat**: one background, split by draggable hairlines, not a
-  translucent split view ([ADR 0006](decisions/0006-flat-pane-layout.md)).
+- **Flat**: one background, not a translucent split view
+  ([ADR 0006](decisions/0006-flat-pane-layout.md)). The editor and side
+  pane meet with no visible line, at an invisible divider that still
+  drags; a hairline sits above the status bar
+  ([ADR 0010](decisions/0010-ui-refinements.md)).
 - **Theme**: ayu's colours throughout (Ayu Light, Ayu Dark in dark
   mode): background, text, accent, selection, syntax and terminal, taken
   from ayu-theme/vscode-ayu. Plain outline folder icons and Material Icon

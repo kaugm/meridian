@@ -112,7 +112,7 @@ private struct TerminalTab: View {
             .help("Close Tab")
             .accessibilityLabel("Close \(session.title)")
         }
-        .font(.callout)
+        .font(PaneStyle.chromeFont(size: 11.5))
         .padding(.horizontal, 10)
         .frame(maxHeight: .infinity)
         .background(isSelected ? PaneStyle.selectedTab : .clear)

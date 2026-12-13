@@ -44,7 +44,7 @@ struct StatusBar: View {
             }
             paneControls
         }
-        .font(.caption)
+        .font(PaneStyle.chromeFont(size: 10))
         .foregroundStyle(.secondary)
         .menuStyle(.borderlessButton)
         .menuIndicator(.hidden)

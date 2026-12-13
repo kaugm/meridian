@@ -505,7 +505,7 @@ final class FileCellView: NSTableCellView {
     /// The name, with the filter's matched characters bold (and tinted,
     /// unless the row is highlighted).
     private static func title(_ row: FileRow, emphasized: Bool) -> NSAttributedString {
-        let font = NSFont.systemFont(ofSize: NSFont.systemFontSize)
+        let font = PaneStyle.chromeNSFont(size: 12)
         let color: NSColor = emphasized ? .alternateSelectedControlTextColor : .labelColor
         let text = NSMutableAttributedString(string: row.name, attributes: [
             .font: font, .foregroundColor: color, .paragraphStyle: paragraph,
@@ -516,7 +516,7 @@ final class FileCellView: NSTableCellView {
         for index in row.name.indices {
             if matched.contains(offset) {
                 let range = NSRange(index..<row.name.index(after: index), in: row.name)
-                text.addAttributes([.font: NSFont.boldSystemFont(ofSize: NSFont.systemFontSize),
+                text.addAttributes([.font: PaneStyle.chromeNSFont(size: 12, weight: .bold),
                                     .foregroundColor: emphasized ? color : PaneStyle.accentColor], range: range)
             }
             offset += 1

@@ -37,9 +37,9 @@ struct ProjectWindow: View {
 /// title bar is split along the same line: the editor's tabs over the
 /// editor, the pane's title over the pane. The pane holds either the
 /// current mode's content or the terminal, whichever was chosen last. One
-/// flat background throughout; hairlines split the editor from the pane
-/// (title bar included) and the status bar, but nothing runs under the
-/// title bar. The pane's width lives in `ProjectState`, so it comes back on
+/// flat background throughout: no line between the editor and the pane
+/// (only an invisible, draggable divider) or under the title bar; a
+/// hairline sits above the status bar. The pane's width lives in `ProjectState`, so it comes back on
 /// relaunch.
 private struct ProjectWorkspace: View {
     @Bindable var project: ProjectModel

@@ -13,8 +13,9 @@ struct TitleBar: View {
     /// so the tabs line up with the traffic lights. Zero in full screen.
     let systemHeight: CGFloat
 
-    /// Room left for the close, minimize and zoom buttons.
-    private static let trafficLightsWidth: CGFloat = 78
+    /// Room left for the close, minimize and zoom buttons, plus a gap so
+    /// the first tab doesn't crowd the zoom button.
+    private static let trafficLightsWidth: CGFloat = 92
     /// The row's height when the system reports none (full screen).
     static let minimumHeight: CGFloat = 32
 
@@ -104,7 +105,7 @@ private struct EditorTab: View {
                 .foregroundStyle(isSelected ? .primary : .secondary)
             closeButton
         }
-        .font(.callout)
+        .font(PaneStyle.chromeFont(size: 11.5))
         .padding(.leading, 8)
         .padding(.trailing, 4)
         .frame(height: 22)
