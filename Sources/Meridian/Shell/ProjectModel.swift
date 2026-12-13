@@ -53,7 +53,7 @@ final class ProjectModel {
     let git = GitStore()
     let tofu = TofuStore()
     let aws = AWSStore()
-    let terminal = TerminalStore()
+    let terminal: TerminalStore
 
     @ObservationIgnored private let stateStore: ProjectStateStore
     @ObservationIgnored private var saveTask: Task<Void, Never>?
@@ -69,7 +69,10 @@ final class ProjectModel {
         self.initialSidebarWidth = state.sidebarWidth
         files = FilesStore(root: ref.url)
         editor = EditorStore(root: ref.url, settings: settings)
+        terminal = TerminalStore(root: ref.path, settings: settings)
         reloadConfig()
+        terminal.context = { [weak self] in self?.executionContext ?? ExecutionContext() }
+        terminal.showPanel = { [weak self] in self?.state.bottomPanelVisible = true }
         files.start(
             visibility: FileVisibility(
                 showHidden: state.showHidden,
@@ -83,6 +86,7 @@ final class ProjectModel {
     /// Stops background work (file watchers, recovery) when the window closes.
     func close() {
         files.stop()
+        terminal.shutdown()
         editor.shutdown()
         saveNow()
     }
@@ -95,6 +99,7 @@ final class ProjectModel {
         guard self.window !== window else { return }
         self.window = window
         editor.window = window
+        terminal.window = window
         closeGuard = WindowCloseGuard.install(on: window) { [weak self] window in
             self?.shouldClose(window) ?? true
         }
@@ -104,7 +109,11 @@ final class ProjectModel {
     /// asks (as a sheet) and closes once they are saved or discarded.
     private func shouldClose(_ window: NSWindow) -> Bool {
         let dirty = editor.dirtyBuffers
-        guard !dirty.isEmpty else { return true }
+        guard !dirty.isEmpty else {
+            guard !terminal.busySessions.isEmpty else { return true }
+            confirmTerminalsThenClose(window)
+            return false
+        }
         let single = dirty.count == 1
         SavePrompt.ask(
             single ? "Do you want to save the changes you made to “\(dirty[0].name)”?"
@@ -115,15 +124,35 @@ final class ProjectModel {
             guard let self, let window else { return }
             switch choice {
             case .save:
-                if self.editor.saveAll() { window.close() }
+                if self.editor.saveAll() { self.confirmTerminalsThenClose(window) }
             case .discard:
                 self.editor.discardChanges()
-                window.close()
+                self.confirmTerminalsThenClose(window)
             case .cancel:
                 break
             }
         }
         return false
+    }
+
+    /// Closes the window, first asking when programs are running in its
+    /// terminal tabs (closing ends them).
+    private func confirmTerminalsThenClose(_ window: NSWindow) {
+        let busy = terminal.busySessions
+        guard !busy.isEmpty else {
+            window.close()
+            return
+        }
+        let alert = NSAlert()
+        alert.messageText = busy.count == 1
+            ? "Terminate “\(busy[0].runningCommand ?? busy[0].title)” and close the window?"
+            : "Terminate the processes in \(busy.count) terminal tabs and close the window?"
+        alert.informativeText = "Closing the window ends " + TerminalStore.list(busy) + "."
+        alert.addButton(withTitle: "Terminate")
+        alert.addButton(withTitle: "Cancel")
+        alert.beginSheetModal(for: window) { [weak window] response in
+            if response == .alertFirstButtonReturn { window?.close() }
+        }
     }
 
     // MARK: Execution
@@ -144,6 +173,30 @@ final class ProjectModel {
     func show(_ mode: ProjectState.SidebarMode) {
         state.sidebarMode = mode
         state.sidebarVisible = true
+    }
+
+    /// View › Toggle Terminal (Control-`): shows the panel and focuses the
+    /// terminal, or, when the terminal already has focus, hides the panel
+    /// and returns to the editor.
+    func toggleTerminalFocus() {
+        if state.bottomPanelVisible && terminal.hasFocus {
+            state.bottomPanelVisible = false
+            editor.selected?.editorView?.focus()
+        } else {
+            state.bottomPanelVisible = true
+            terminal.focus()
+        }
+    }
+
+    /// Files › Open in Terminal Here: a new tab in the folder (a file's
+    /// own folder), or the project root.
+    func openTerminal(at path: String?) {
+        var folder = ref.path
+        if let path {
+            let relative = files.isDirectory(path) ? path : FileEntry.parent(of: path)
+            if !relative.isEmpty { folder = ref.url.appendingPathComponent(relative).path }
+        }
+        terminal.newShell(in: folder)
     }
 
     /// View › Show/Hide Bottom Panel (Command-J).

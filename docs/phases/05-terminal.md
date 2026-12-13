@@ -17,25 +17,25 @@ features.
 
 ## Tasks
 
-- [ ] Port `TerminalPane` → `TerminalSessionView` (representable around
+- [x] Port `TerminalPane` → `TerminalSessionView` (representable around
       `LocalProcessTerminalView`), dropping the vtx `Pane`/split-tree base.
-- [ ] Port `ShellIntegration` → `MeridianCore/ShellLaunch`: login shell,
+- [x] Port `ShellIntegration` → `MeridianCore/ShellLaunch`: login shell,
       zsh/bash/fish bootstrap without touching dotfiles, OSC 7 working
       directory, `TERM_PROGRAM=Meridian`, env from `ExecutionContext`.
       Drop the vtx-only OSC 6973 features.
-- [ ] Port `TerminalProfile` for colors; follow light/dark; font from
+- [x] Port `TerminalProfile` for colors; follow light/dark; font from
       Settings › Terminal.
-- [ ] `TerminalStore`: tabs (new Cmd-T when the panel is focused, close,
+- [x] `TerminalStore`: tabs (new Cmd-T when the panel is focused, close,
       rename), titles from the working directory or running command, an
       exit status on a closed shell, and processes terminated on window
       close (with a confirmation if something is running).
-- [ ] `TerminalStore.runInteractive(command:context:) async -> Int32`:
+- [x] `TerminalStore.runInteractive(command:context:) async -> Int32`:
       opens a tab, runs the command, reports its exit status, and keeps
       the tab open.
-- [ ] Files context menu "Open in Terminal Here" (from 02) now works.
-- [ ] Stale banner: when the window's `ExecutionContext` changes, existing
+- [x] Files context menu "Open in Terminal Here" (from 02) now works.
+- [x] Stale banner: when the window's `ExecutionContext` changes, existing
       tabs show "Started with <old profile>. New terminal with <new>".
-- [ ] Focus handling: Ctrl-` toggles the panel and focuses the terminal;
+- [x] Focus handling: Ctrl-` toggles the panel and focuses the terminal;
       Esc does *not* leave the terminal (programs need it).
 
 ## Acceptance criteria
@@ -44,8 +44,24 @@ features.
       `cd` updates the tab title.
 - [ ] vim, less, htop and tofu output render correctly; mouse reporting
       works in apps that request it.
-- [ ] `runInteractive("aws --version")` shows output and returns status 0.
-- [ ] Closing a window with a running process asks first.
+- [x] `runInteractive("aws --version")` shows output and returns status 0.
+- [x] Closing a window with a running process asks first.
+
+## Notes
+
+- `runInteractive` takes the command as an argument array
+  (`runInteractive(["aws", "--version"])`) and quotes it, so callers can't
+  inject shell syntax through a profile or path name.
+- The tab model is `TerminalSession`, which owns `TerminalSessionView` (the
+  `LocalProcessTerminalView` subclass); `TerminalPanel` hosts the selected
+  one.
+- Command-K is View › Clear Terminal: SwiftTerm doesn't let a subclass
+  override `performKeyEquivalent`.
+- `Meridian --benchmark-terminal out.json` checks each installed shell (prompt,
+  `cd` → title, environment), the foreground program, vim's alternate
+  screen, mouse reporting, `runInteractive`, the stale profile and the close
+  guard. fish was not installed on the development Mac, so it is covered by
+  unit tests of its launch only.
 
 ## Kickoff prompt
 

@@ -54,7 +54,7 @@ meridian/
 │   ├── mrd/                      CLI launcher (tiny, Foundation only)
 │   ├── MeridianCore/             Exec, ExecutionContext, SearchPath, AppSettings, ProjectConfig (.meridian.toml),
 │   │                             FileTree, DirectoryReader, FileVisibility, FuzzyMatch, FileOperations, FileIndex,
-│   │                             TextFile (encodings, line endings, atomic save), RecoveryStore,
+│   │                             TextFile (encodings, line endings, atomic save), RecoveryStore, ShellLaunch,
 │   │                             ProjectState persistence, FSEvents/FileWatcher, Notifier
 │   ├── MeridianSyntax/           SwiftTreeSitter wrapper, language registry, highlight/fold/outline queries
 │   ├── MeridianFormats/          JSON parser/DOM/formatter, YAML validation + re-indent, Markdown → HTML
@@ -192,14 +192,30 @@ underlines, and in a **Problems** popover.
 
 ### Terminal
 
-- A bottom panel with tabs, each a SwiftTerm `LocalProcessTerminalView`
-  ported from vtx's `TerminalPane`. Each tab starts the user's login shell in
-  the project root with the window's `ExecutionContext`.
-- It reuses vtx's **shell integration** (OSC 7 working directory), so the
-  tab title shows the directory.
+- A bottom panel with tabs (`TerminalStore`), each a `TerminalSession`
+  owning a SwiftTerm `LocalProcessTerminalView` subclass ported from vtx's
+  `TerminalPane` (no split tree). The session keeps its view while the tab
+  is open, so hiding the panel or switching tabs keeps the screen. Each tab
+  starts the user's login shell in the project root (or the folder of
+  "Open in Terminal Here").
+- `MeridianCore.ShellLaunch` (vtx's **shell integration**) builds the
+  command line and environment: an OSC 7 working-directory hook loaded
+  through `ZDOTDIR` (zsh), `--rcfile` (bash) or `XDG_DATA_DIRS` (fish),
+  never touching dotfiles; `TERM_PROGRAM=Meridian`; the captured login
+  `PATH`; and the window's AWS profile with credential variables removed.
+  The viewed tofu workspace is *not* passed to shells, and git may prompt
+  (`ExecutionContext.Purpose.interactive`).
+- Tab titles: the directory from OSC 7, or the foreground program (the
+  pty's process group, polled every second), which also drives the
+  "something is running" questions on closing a tab, window or the app.
+- `runInteractive(_:context:)` runs one command (`shell -l -c`, arguments
+  quoted) in a new tab and returns its exit status; the tab stays open.
 - Colors come from Terminal.app's default profile (vtx's `TerminalProfile`)
   and follow light/dark mode.
-- A profile change marks existing tabs as stale (ADR 0004).
+- A profile change marks existing tabs as stale (ADR 0004): a banner
+  offers a new terminal with the current profile.
+- Control-` toggles focus between the terminal and the editor; Escape is
+  never taken from the terminal.
 
 ### Git
 

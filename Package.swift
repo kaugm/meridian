@@ -24,11 +24,14 @@ let package = Package(
     dependencies: [
         // `.meridian.toml` (ARCHITECTURE §6): small, pure Swift, Codable.
         .package(url: "https://github.com/dduan/TOMLDecoder.git", from: "0.4.5"),
+        // The embedded terminal (ARCHITECTURE §6): proven in vtx. App target only.
+        .package(url: "https://github.com/migueldeicaza/SwiftTerm", from: "1.2.0"),
     ],
     targets: [
         .executableTarget(
             name: "Meridian",
             dependencies: libraries.map { .target(name: $0) }
+                + [.product(name: "SwiftTerm", package: "SwiftTerm")]
         ),
         .executableTarget(
             name: "mrd",

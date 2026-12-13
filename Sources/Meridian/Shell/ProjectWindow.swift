@@ -167,7 +167,7 @@ private struct ProjectDetail: View {
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                     if project.state.bottomPanelVisible {
                         PanelDivider(height: $project.state.bottomPanelHeight, range: ProjectState.minPanelHeight...maxPanel)
-                        BottomPanel(project: project, app: app)
+                        TerminalPanel(project: project, app: app)
                             .frame(height: min(max(project.state.bottomPanelHeight, ProjectState.minPanelHeight), maxPanel))
                     }
                 }
@@ -201,40 +201,6 @@ private struct PanelDivider: View {
             )
             .padding(.vertical, -3)
             .accessibilityLabel("Bottom panel divider")
-    }
-}
-
-/// The bottom panel. The embedded terminal arrives in Phase 05; until then
-/// it shows what a new terminal would start with, in the terminal font.
-private struct BottomPanel: View {
-    let project: ProjectModel
-    let app: AppModel
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            HStack {
-                Label("Terminal", systemImage: "apple.terminal")
-                    .font(.callout.weight(.medium))
-                Spacer()
-                ActionButton(MeridianCommands.toggleBottomPanel, ActionContext(app: app, project: project))
-                    .buttonStyle(.borderless)
-                    .labelStyle(.iconOnly)
-            }
-            .padding(.horizontal, 10)
-            .padding(.vertical, 6)
-            Divider()
-            VStack(alignment: .leading, spacing: 4) {
-                Text("The terminal arrives in Phase 05. New sessions will start in \(project.ref.displayPath)")
-                if let profile = project.executionContext.awsProfile {
-                    Text("with AWS_PROFILE=\(profile)")
-                }
-            }
-            .font(Font(app.settings.terminalFont))
-            .foregroundStyle(.secondary)
-            .padding(10)
-            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-        }
-        .background(.background)
     }
 }
 

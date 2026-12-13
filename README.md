@@ -5,14 +5,15 @@ editor for YAML, JSON and HCL, an embedded terminal, Git, OpenTofu and AWS
 profiles, in one window per project. Built with SwiftUI and AppKit; no
 Electron.
 
-Meridian is being built in phases (`docs/phases/`). Right now (Phase 03) a
-project window has its final shape: a sidebar with Files, Git, Tofu and AWS
-modes, an editor area, a collapsible bottom panel, a toolbar and the full
-menu bar. The Files mode and the plain-text editor work: a fast file tree
-with filter, favorites and file operations, and tabs with saving, crash
-recovery and outside-change detection. Syntax highlighting comes in Phase
-04. Git, Tofu, AWS and the terminal are placeholders until their phases; menu items for later
-phases are shown but disabled. Layout is remembered per project, a
+Meridian is being built in phases (`docs/phases/`). Right now (Phases 03
+and 05) a project window has its final shape: a sidebar with Files, Git,
+Tofu and AWS modes, an editor area, a terminal panel, a toolbar and the
+full menu bar. The Files mode, the plain-text editor and the terminal
+work: a fast file tree with filter, favorites and file operations; editor
+tabs with saving, crash recovery and outside-change detection; and
+terminal tabs running your own shell. Syntax highlighting comes in Phase
+04. Git, Tofu and AWS are placeholders until their phases; menu items for
+later phases are shown but disabled. Layout is remembered per project, a
 project's `.meridian.toml` is read, and Settings (⌘,) has General, Editor,
 Terminal and Tools tabs.
 
@@ -117,6 +118,32 @@ off.
   current-line highlight; undoing back to the saved text doesn't clear the
   dot, only saving does). Files over 128 MB open in their default app.
 
+## Terminal
+
+The bottom panel (⌘J, or ⌃` to jump into it and back) holds terminal tabs
+running your login shell in the project folder: zsh, bash or fish, or the
+shell set in Settings › Terminal, with your own startup files, prompt and
+`PATH`. Colors come from Terminal.app's default profile and follow light
+and dark mode; the font is set in Settings › Terminal.
+
+- **Tabs**: ⌘T opens one; the title follows `cd` (or shows the running
+  program, like `vim` or `tofu`). Double-click a tab to rename it. With the
+  terminal focused, ⌘W closes the tab and ⇧⌘[ / ⇧⌘] switch tabs. ⌘K clears
+  the screen and scrollback.
+- **Open in Terminal Here** in the Files sidebar's context menu opens a
+  tab in that folder.
+- **AWS profile**: a tab starts with the window's AWS profile set as
+  `AWS_PROFILE` (credential variables removed). Meridian never changes a
+  running shell: if the window's profile changes later, older tabs show
+  *Started with …* and offer a new terminal with the new profile. The tofu
+  workspace you view in Meridian is not passed to your shells.
+- **Shell integration**: Meridian learns the working directory from a
+  small script loaded through a side door (`ZDOTDIR` for zsh, `--rcfile`
+  for bash, `XDG_DATA_DIRS` for fish). It never edits your dotfiles;
+  `TERM_PROGRAM` is `Meridian`.
+- Closing a tab, a window or the app while a program runs in a terminal
+  asks first. When a shell exits, its tab stays with the exit status.
+
 ## Shortcuts
 
 | | |
@@ -124,6 +151,9 @@ off.
 | ⌘1 ⌘2 ⌘3 ⌘4 | Sidebar: Files, Git, Tofu, AWS |
 | ⌃⌘S | Show or hide the sidebar |
 | ⌘J | Show or hide the bottom panel |
+| ⌃` | Toggle the terminal (show and focus, or back to the editor) |
+| ⌘T | New terminal tab |
+| ⌘K | Clear the terminal |
 | ⇧⌘O | Filter files |
 | ⇧⌘. | Show or hide hidden files |
 | ⌘S ⇧⌘S ⌥⌘S | Save, Save As, Save All |
@@ -139,7 +169,9 @@ off.
 
 Shortcuts already reserved for later phases appear in the menus: ⌘' and ⇧⌘' (next/previous problem), ⌥⌘C (commit), ⌥⌘X (pull),
 ⌥⌘V (validate), ⌥⌘P (plan) and ⌥⌘A (switch AWS profile). Control and
-Option combinations, and ⌘K, are left to the embedded terminal.
+Option combinations are left to the terminal, except ⌃` (which would only
+send the same NUL as ⌃Space). Esc always goes to the program in the
+terminal.
 
 ## Project configuration: `.meridian.toml`
 
@@ -184,6 +216,8 @@ swift build     # debug build
                 # file tree benchmark (ADR 0005): writes timings, then quits
 build/Meridian.app/Contents/MacOS/Meridian --benchmark-editor /tmp/editor.json
                 # editor checks (Phase 03): 5 MB typing, 50 MB file, disk changes, recovery
+build/Meridian.app/Contents/MacOS/Meridian --benchmark-terminal /tmp/terminal.json
+                # terminal checks (Phase 05): each shell, cd/title, vim, mouse, runInteractive
 ```
 
 See `CLAUDE.md` for conventions and `docs/` for requirements, architecture

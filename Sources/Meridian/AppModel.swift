@@ -208,7 +208,7 @@ final class AppModel {
     func reviewChangesBeforeQuit() -> NSApplication.TerminateReply {
         let models = Array(projectModels.values)
         let dirty = models.flatMap { $0.editor.dirtyBuffers }
-        guard !dirty.isEmpty else { return .terminateNow }
+        guard !dirty.isEmpty else { return confirmTerminalsBeforeQuit(models) }
         let single = dirty.count == 1
         let alert = SavePrompt.alert(
             single ? "Do you want to save the changes you made to “\(dirty[0].name)”?"
@@ -217,13 +217,27 @@ final class AppModel {
             saveTitle: single ? "Save" : "Save All")
         switch SavePrompt.choice(for: alert.runModal()) {
         case .save:
-            return models.allSatisfy { $0.editor.saveAll() } ? .terminateNow : .terminateCancel
+            return models.allSatisfy { $0.editor.saveAll() } ? confirmTerminalsBeforeQuit(models) : .terminateCancel
         case .discard:
             models.forEach { $0.editor.discardChanges() }
-            return .terminateNow
+            return confirmTerminalsBeforeQuit(models)
         case .cancel:
             return .terminateCancel
         }
+    }
+
+    /// With programs running in terminal tabs, asks before quitting ends them.
+    private func confirmTerminalsBeforeQuit(_ models: [ProjectModel]) -> NSApplication.TerminateReply {
+        let busy = models.flatMap { $0.terminal.busySessions }
+        guard !busy.isEmpty else { return .terminateNow }
+        let alert = NSAlert()
+        alert.messageText = "Quit Meridian and terminate running processes?"
+        alert.informativeText = "Quitting ends " + TerminalStore.list(busy) + "."
+        alert.addButton(withTitle: "Quit")
+        alert.addButton(withTitle: "Cancel")
+        guard alert.runModal() == .alertFirstButtonReturn else { return .terminateCancel }
+        models.forEach { $0.terminal.shutdown() }
+        return .terminateNow
     }
 
     /// Saves every open project's state; the app is quitting.

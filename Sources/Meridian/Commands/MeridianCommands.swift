@@ -36,6 +36,10 @@ enum MeridianCommands {
     /// Closes the selected tab, or the window when there is none (and in
     /// windows without tabs: Settings, Welcome).
     static let closeTab = MeridianAction("file.closeTab", "Close Tab", shortcut: .init("w")) { context in
+        if let terminal = context.project?.terminal, terminal.hasFocus, let session = terminal.selected {
+            terminal.requestClose(session)
+            return
+        }
         guard let editor = context.project?.editor, let buffer = editor.selected else {
             NSApp.keyWindow?.performClose(nil)
             return
@@ -157,8 +161,31 @@ enum MeridianCommands {
         "view.lineNumbers", "Show Line Numbers",
         isChecked: { $0.app.settings.showLineNumbers }
     ) { $0.app.settings.showLineNumbers.toggle() }
-    static let openInTerminalHere = MeridianAction("view.terminalHere", "Open in Terminal Here", phase: 5)
-    static let newTerminal = MeridianAction("view.newTerminal", "New Terminal Tab", systemImage: "apple.terminal", phase: 5)
+    /// The selected folder in the tree (a file's own folder), or the project.
+    static let openInTerminalHere = MeridianAction(
+        "view.terminalHere", "Open in Terminal Here", systemImage: "apple.terminal",
+        isEnabled: { $0.project != nil }
+    ) { context in
+        guard let project = context.project else { return }
+        project.openTerminal(at: project.files.selection)
+    }
+    static let newTerminal = MeridianAction(
+        "view.newTerminal", "New Terminal Tab", systemImage: "plus", shortcut: .init("t"),
+        isEnabled: { $0.project != nil }
+    ) { $0.project?.terminal.newShell() }
+    /// Control-` as in VS Code. It never reaches the terminal (where it
+    /// would send NUL, which Control-Space also sends).
+    static let toggleTerminal = MeridianAction(
+        "view.toggleTerminal", "Toggle Terminal", shortcut: .init("`", modifiers: [.control]),
+        isEnabled: { $0.project != nil }
+    ) { $0.project?.toggleTerminalFocus() }
+    /// Command-K, as in Terminal.app; acts on the focused terminal only.
+    static let clearTerminal = MeridianAction(
+        "view.clearTerminal", "Clear Terminal", shortcut: .init("k"),
+        isEnabled: { $0.project?.terminal.selected != nil }
+    ) { _ in
+        NSApp.sendAction(#selector(TerminalSessionView.clearScrollback(_:)), to: nil, from: nil)
+    }
 
     // MARK: Go
 
@@ -202,12 +229,18 @@ enum MeridianCommands {
 
     static let previousTab = MeridianAction(
         "window.previousTab", "Show Previous Tab", shortcut: .init("[", modifiers: [.command, .shift]),
-        isEnabled: { ($0.project?.editor.tabs.count ?? 0) > 1 }
-    ) { $0.project?.editor.selectAdjacent(-1) }
+        isEnabled: { $0.project != nil }
+    ) { context in
+        guard let project = context.project else { return }
+        if project.terminal.hasFocus { project.terminal.selectAdjacent(-1) } else { project.editor.selectAdjacent(-1) }
+    }
     static let nextTab = MeridianAction(
         "window.nextTab", "Show Next Tab", shortcut: .init("]", modifiers: [.command, .shift]),
-        isEnabled: { ($0.project?.editor.tabs.count ?? 0) > 1 }
-    ) { $0.project?.editor.selectAdjacent(1) }
+        isEnabled: { $0.project != nil }
+    ) { context in
+        guard let project = context.project else { return }
+        if project.terminal.hasFocus { project.terminal.selectAdjacent(1) } else { project.editor.selectAdjacent(1) }
+    }
     static let welcome = MeridianAction("window.welcome", "Welcome to Meridian",
                                         shortcut: .init("1", modifiers: [.command, .shift])) { $0.app.showWelcome() }
     static let help = MeridianAction("help.help", "Meridian Help", phase: 13)
@@ -286,7 +319,10 @@ private struct StandardMenus: Commands {
             ForEach(MeridianCommands.sidebarModes) { ActionMenuItem($0, context) }
             Divider()
             ActionMenuItem(MeridianCommands.toggleBottomPanel, context)
+            ActionMenuItem(MeridianCommands.toggleTerminal, context)
             ActionMenuItem(MeridianCommands.newTerminal, context)
+            ActionMenuItem(MeridianCommands.clearTerminal, context)
+            Divider()
             ActionMenuItem(MeridianCommands.filterFiles, context)
             ActionMenuItem(MeridianCommands.showHiddenFiles, context)
             ActionMenuItem(MeridianCommands.showIgnoredFiles, context)

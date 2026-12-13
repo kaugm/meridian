@@ -4,7 +4,7 @@ import Observation
 // `ProjectModel` already owns one of each so the window's shape is fixed, and
 // each phase fills in its store (and moves it into its feature folder) without
 // touching the shell. Each calls its actor service, never `Process` directly.
-// `FilesStore` and `EditorStore` live in Files/ and Editor/.
+// `FilesStore`, `EditorStore` and `TerminalStore` live in their feature folders.
 
 /// Status, staging, history and branches (Phases 06, 07, 12).
 @MainActor @Observable final class GitStore {}
@@ -14,6 +14,3 @@ import Observation
 
 /// Profiles, identity and SSO expiry (Phase 09).
 @MainActor @Observable final class AWSStore {}
-
-/// Terminal tabs in the bottom panel (Phase 05).
-@MainActor @Observable final class TerminalStore {}

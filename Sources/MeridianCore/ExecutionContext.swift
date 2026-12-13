@@ -4,9 +4,11 @@ import Foundation
 /// workspace apply, and how the tool search path is set (ADR 0004).
 ///
 /// Meridian never changes the user's shells or `~/.aws`. Instead each window
-/// has one context, and `Exec` (and, from Phase 05, new terminal sessions)
-/// builds the child's environment from it. That makes the profile and
+/// has one context, and `Exec` and new terminal sessions (`ShellLaunch`)
+/// build the child's environment from it. That makes the profile and
 /// workspace a property of the processes Meridian starts, nothing more.
+/// Terminal tabs (`ShellLaunch`) get the profile but not the viewed
+/// workspace, which applies to Meridian's own commands only.
 public struct ExecutionContext: Equatable, Sendable {
     /// Environment variables holding AWS credentials. They take precedence
     /// over `AWS_PROFILE`, so they are removed whenever a profile is chosen;
@@ -37,14 +39,17 @@ public struct ExecutionContext: Equatable, Sendable {
         /// `GIT_OPTIONAL_LOCKS=0` so it never takes `index.lock` and so never
         /// collides with the user's own git commands in a terminal.
         case gitBackgroundRead
+        /// A process in a terminal tab, which a person types into: git may
+        /// prompt for credentials there.
+        case interactive
     }
 
     // MARK: Environment
 
     /// Builds a child's environment from `base` (normally the app's own):
     /// sets `PATH` to `searchPath`, applies the profile and workspace, and
-    /// turns off interactive git prompts, which would hang a process nobody
-    /// can type into.
+    /// (except for `.interactive`) turns off git's prompts, which would hang
+    /// a process nobody can type into.
     ///
     /// Only variable *names* matter to the decisions made here; values pass
     /// through untouched and are never logged (ADR 0004).
@@ -64,7 +69,9 @@ public struct ExecutionContext: Equatable, Sendable {
             env["TF_WORKSPACE"] = tofuWorkspace
         }
 
-        env["GIT_TERMINAL_PROMPT"] = "0"
+        if purpose != .interactive {
+            env["GIT_TERMINAL_PROMPT"] = "0"
+        }
         if purpose == .gitBackgroundRead {
             env["GIT_OPTIONAL_LOCKS"] = "0"
         }

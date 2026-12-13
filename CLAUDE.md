@@ -31,6 +31,7 @@ swift build                  # debug build
 open build/Meridian.app      # run the bundled app
 build/Meridian.app/Contents/MacOS/Meridian --benchmark-file-tree out.json   # ADR 0005 numbers
 build/Meridian.app/Contents/MacOS/Meridian --benchmark-editor out.json      # ADR 0002 numbers
+build/Meridian.app/Contents/MacOS/Meridian --benchmark-terminal out.json    # Phase 05 checks
 ./make-icon.sh               # regenerate Resources/AppIcon.icns (needs: brew install librsvg)
 ```
 
@@ -81,12 +82,13 @@ Sources/
     Shell/               ProjectModel, project window, feature stores, CommandFailure, welcome
     Files/               FilesStore, Files sidebar, FileTreeTable (NSTableView)
     Editor/              EditorStore (tabs, saving, recovery), Buffer, editor area, status strip
-    Debug/               notification / menu bar smoke test, exec check, file tree and editor benchmarks
+    Terminal/            TerminalStore, TerminalSession (SwiftTerm view), panel, TerminalProfile
+    Debug/               notification / menu bar smoke test, exec check, file tree, editor and terminal benchmarks
   mrd/                   CLI launcher
   MeridianCore/          Exec, ExecutionContext, SearchPath, AppSettings, ProjectConfig,
                          ProjectState, ProjectRef, LaunchRequest, MrdArguments, RecentProjects,
                          FileTree, DirectoryReader, DirectoryWatcher, FileWatcher, FileVisibility,
-                         FuzzyMatch, FileOperations, FileIndex, TextFile, RecoveryStore
+                         FuzzyMatch, FileOperations, FileIndex, TextFile, RecoveryStore, ShellLaunch
   MeridianEditor/        CodeEditorView (TextKit 2 NSTextView + gutter), LineIndex, TextEditing
   MeridianSyntax/ MeridianFormats/
   MeridianGit/ MeridianAWS/ MeridianTofu/      stubs until their phases
@@ -105,7 +107,9 @@ Runtime files: `~/Library/Application Support/Meridian/` (e.g.
   `REQUIREMENTS.md`, `ARCHITECTURE.md` or add an ADR in the same change.
 - **Running tools** always goes through `Exec` with the window's
   `ExecutionContext` (ADR 0004), never `Process` directly (only `Exec`, the
-  login-shell PATH probe and `mrd` use it). Failures show
+  login-shell PATH probe and `mrd` use it). Interactive commands (prompts,
+  SSO login) go through `TerminalStore.runInteractive`, which builds its
+  environment with `ShellLaunch` from the same context. Failures show
   `CommandFailureView`; a missing tool shows `ToolMissingView`.
 - **Actions** are defined once in `MeridianCommands` and rendered with
   `ActionMenuItem` / `ActionButton`; don't hand-write a menu item or button

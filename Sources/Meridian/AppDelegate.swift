@@ -20,6 +20,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
             FileTreeBenchmark.run(output: URL(fileURLWithPath: arguments[index + 1]), app: model)
         } else if let index = arguments.firstIndex(of: EditorBenchmark.argument), arguments.indices.contains(index + 1) {
             EditorBenchmark.run(output: URL(fileURLWithPath: arguments[index + 1]), app: model)
+        } else if let index = arguments.firstIndex(of: TerminalBenchmark.argument), arguments.indices.contains(index + 1) {
+            TerminalBenchmark.run(output: URL(fileURLWithPath: arguments[index + 1]), app: model)
         } else if let request = LaunchRequest(arguments: arguments) {
             model.open(request)
         }
