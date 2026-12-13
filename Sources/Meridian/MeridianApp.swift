@@ -5,14 +5,15 @@ import MeridianCore
 /// Settings window and the exec check window. There is no menu bar extra:
 /// everything lives in the project windows and the main menu.
 ///
-/// The welcome window is the first scene and always presented at launch, so
-/// there is a SwiftUI view to lend `AppModel` its `openWindow` action before
-/// any `mrd` request or Dock drop is handled. Project windows dismiss it as
-/// they appear.
+/// The welcome window is the first scene and presented at a plain launch, so
+/// there is a SwiftUI view to lend `AppModel` its `openWindow` action. Project
+/// windows dismiss it as they appear.
 ///
 /// `mrd` URLs and Dock drops are handled by `AppDelegate`, so every scene
 /// declares `handlesExternalEvents(matching: [])`; otherwise SwiftUI also
-/// opens a window of its own (the welcome window) for each incoming URL.
+/// opens a window of its own (the welcome window) for each incoming URL. The
+/// catch: launched by such a URL, SwiftUI presents no window at all, so the
+/// menu bar (`MeridianMenus`) lends `openWindow` as well.
 @main
 struct MeridianApp: App {
     @NSApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate

@@ -346,7 +346,11 @@ and `--version`).
    delegate decodes it as a `LaunchRequest` and turns it into
    `openWindow(value: ProjectRef)`, or focuses the existing window for that
    project. (`--project <path>` launch arguments still work when the binary
-   is run directly.)
+   is run directly.) A launch by such a URL presents no window: every
+   scene declares `handlesExternalEvents(matching: [])`, so SwiftUI skips
+   its launch window for a URL no scene claims. The menu bar
+   (`MeridianMenus`) therefore lends `AppModel` its `openWindow` too, and
+   that opens the first project window.
 3. Passes the caller's `PATH` and any `AWS_*` *names present* (never
    values), so the app can warn about env credentials.
 
