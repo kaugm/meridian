@@ -318,10 +318,18 @@ enum MeridianCommands {
 /// The menu bar: File, Edit, View, Go, Git, Tofu, AWS, Window, Help, plus
 /// Debug, all built from `MeridianCommands`. Split into groups because a
 /// `Commands` body takes at most ten parts.
+///
+/// It also lends its `openWindow` to `AppModel`. SwiftUI builds the menu bar
+/// at launch whether or not a window is presented, so this is the one source
+/// of `openWindow` a launch by a `meridian://` URL is sure to have.
 struct MeridianMenus: Commands {
     let app: AppModel
+    @Environment(\.openWindow) private var openWindow
 
     var body: some Commands {
+        // Registering opens waiting folders, which changes observed state;
+        // do it after the menu bar is built, not while it is.
+        let _ = Task { @MainActor [app, openWindow] in app.registerMenu(openWindow: openWindow) }
         StandardMenus(app: app)
         FeatureMenus(app: app)
     }

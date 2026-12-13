@@ -7,10 +7,14 @@ import SwiftUI
 /// and their `ProjectModel`s, the recent-projects list, tool lookup, and the
 /// bridge from AppKit events to SwiftUI's window actions.
 ///
-/// SwiftUI only hands out `openWindow` and `dismissWindow` inside views, but
-/// `mrd` requests and Dock drops arrive at the app delegate. Every scene view
-/// therefore registers its actions here (`registeringWindowActions`), and
-/// requests that arrive before any view exists wait in `pending`.
+/// SwiftUI only hands out `openWindow` and `dismissWindow` inside views and
+/// menu commands, but `mrd` requests and Dock drops arrive at the app
+/// delegate. Every scene view therefore registers its actions here
+/// (`registeringWindowActions`), and so does the menu bar
+/// (`MeridianMenus`), which exists even when no window does: a launch
+/// by a `meridian://` URL presents no window at all, because SwiftUI skips
+/// its launch window for an incoming URL that no scene claims. Requests that
+/// arrive before either has registered wait in `pending`.
 @MainActor
 @Observable
 final class AppModel {
@@ -34,6 +38,8 @@ final class AppModel {
 
     @ObservationIgnored private var projectModels: [ProjectRef: ProjectModel] = [:]
     @ObservationIgnored private var openWindowAction: OpenWindowAction?
+    /// The menu bar's `openWindow`, used while no window has lent its own.
+    @ObservationIgnored private var menuOpenWindowAction: OpenWindowAction?
     @ObservationIgnored private var dismissWindowAction: DismissWindowAction?
     @ObservationIgnored private var pending: [LaunchRequest] = []
     /// Whether a folder was asked for (`mrd`, Dock drop, arguments, a menu)
@@ -80,7 +86,7 @@ final class AppModel {
     /// started from Finder (Phase 01 acceptance).
     func runExecCheck() {
         execCheck = ExecCheck(state: .running, searchPath: [])
-        openWindowAction?(id: WindowID.execCheck)
+        windowOpener?(id: WindowID.execCheck)
         Task {
             let state = await Self.gitVersionState()
             execCheck = ExecCheck(state: state, searchPath: await Exec.shared.searchPath())
@@ -117,13 +123,31 @@ final class AppModel {
         }
     }
 
+    /// Stores the menu bar's `openWindow`, then handles requests that
+    /// arrived before it. This is what opens the first window when the app
+    /// is launched by a URL and SwiftUI presents no window of its own.
+    /// Launch-time reopening of the last folder still waits for a window
+    /// (`register`), so restored windows are seen first.
+    func registerMenu(openWindow: OpenWindowAction) {
+        menuOpenWindowAction = openWindow
+        guard openWindowAction == nil else { return }
+        let waiting = pending
+        pending.removeAll()
+        waiting.forEach(open)
+    }
+
+    /// A window's `openWindow`, or the menu bar's before any window exists.
+    private var windowOpener: OpenWindowAction? {
+        openWindowAction ?? menuOpenWindowAction
+    }
+
     // MARK: Opening projects
 
     /// Opens the folder in `request`: focuses its window when it is already
     /// open, unless `newWindow` asks for another one.
     func open(_ request: LaunchRequest) {
         hasOpenRequest = true
-        guard let openWindow = openWindowAction else {
+        guard let openWindow = windowOpener else {
             pending.append(request)
             return
         }
@@ -181,7 +205,7 @@ final class AppModel {
 
     /// Shows the welcome window (Window menu, or no folder to reopen).
     func showWelcome() {
-        openWindowAction?(id: WindowID.welcome)
+        windowOpener?(id: WindowID.welcome)
     }
 
     /// Opens the most recently opened folder that still exists, like an
