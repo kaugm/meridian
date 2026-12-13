@@ -31,6 +31,9 @@ public final class LineNumberGutter: NSView {
     var font: NSFont = .monospacedDigitSystemFont(ofSize: 11, weight: .regular) { didSet { needsDisplay = true } }
     /// Matches the text view's background; the app sets its theme's colour.
     public var backgroundColor: NSColor = .textBackgroundColor { didSet { needsDisplay = true } }
+    /// Line numbers, and the caret's line, in the app's theme.
+    public var numberColor: NSColor = .tertiaryLabelColor { didSet { needsDisplay = true } }
+    public var currentNumberColor: NSColor = .labelColor { didSet { needsDisplay = true } }
 
     private static let markerWidth: CGFloat = 4
     private static let padding: CGFloat = 8
@@ -73,7 +76,7 @@ public final class LineNumberGutter: NSView {
             let isCurrent = line == currentLine
             let attributes: [NSAttributedString.Key: Any] = [
                 .font: font,
-                .foregroundColor: isCurrent ? NSColor.labelColor : NSColor.tertiaryLabelColor,
+                .foregroundColor: isCurrent ? currentNumberColor : numberColor,
             ]
             let label = String(line + 1) as NSString
             let size = label.size(withAttributes: attributes)

@@ -182,10 +182,14 @@ final class Buffer: Identifiable {
     private func makeEditorView() -> CodeEditorView {
         let view = CodeEditorView(configuration: configuration)
         view.delegate = self
-        // The window's theme (PaneStyle): white background, teal caret and selection.
+        // The window's theme (PaneStyle, ayu): background, text, caret,
+        // selection, current line and line numbers.
         view.textView.backgroundColor = PaneStyle.backgroundColor
         view.scrollView.backgroundColor = PaneStyle.backgroundColor
         view.gutter.backgroundColor = PaneStyle.backgroundColor
+        view.gutter.numberColor = PaneStyle.lineNumberColor
+        view.gutter.currentNumberColor = PaneStyle.activeLineNumberColor
+        view.textColor = PaneStyle.textColor
         view.textView.insertionPointColor = PaneStyle.accentColor
         view.textView.selectedTextAttributes = [.backgroundColor: PaneStyle.textSelectionColor]
         view.textView.currentLineColor = PaneStyle.currentLineColor

@@ -155,7 +155,8 @@ to dirty buffers.
   exclude` count as ignored too; `.git` and `.DS_Store` are never shown.
   Dotfiles always show; View › Show Ignored Files (dimmed) is per project.
 - Rows are indented per level, with no indent guide lines, and each has
-  its file type icon (`FileIcon`, bundled Material Icon Theme SVGs). The
+  its icon (`FileIcon`: drawn outline folders, bundled Material Icon
+  Theme SVGs for file types; ADR 0009). The
   selection is a rounded accent wash drawn by `FileRowView` (ADR 0008).
 - A filter field, behind a magnifying glass at the right of the
   Explorer's title row, which it replaces while open (Shift-Command-O), fuzzy-matches names across the whole
@@ -203,8 +204,8 @@ about tree-sitter: it asks a `TextColoring` (the app's `SyntaxColoring`)
 for colours through TextKit 2's `renderingAttributesValidator`, which runs
 only for laid-out (visible) lines and doesn't touch the text storage or
 undo. When the tree changes, the changed range is recoloured; the visible
-lines in it are redrawn at once. Colours are GitHub's Primer light and
-dark palettes (`SyntaxTheme`, ADR 0008).
+lines in it are redrawn at once. Colours are ayu's light and dark token
+colours (`SyntaxTheme` from the `Ayu` palette, ADR 0009).
 
 JSON/YAML tools appear in an **editor toolbar strip** and the **Format
 menu**: Validate, Format, Minify, Re-indent, Fold all / Unfold all, and Go
@@ -235,8 +236,9 @@ underlines, and in a **Problems** popover.
 - A shell tab closes when its shell exits after reaching a prompt (or
   exits 0); one that fails earlier keeps its tab with the exit status.
   Closing the last tab hides the pane; showing it again opens a shell.
-- Colors come from Terminal.app's default profile (vtx's `TerminalProfile`)
-  and follow light/dark mode.
+- Colors are ayu's ANSI palette, text and cursor colours on the window's
+  background (`TerminalProfile`, ADR 0009), following light/dark mode;
+  the cursor shape and blink come from Terminal.app's default profile.
 - A profile change marks existing tabs as stale (ADR 0004): a banner
   offers a new terminal with the current profile.
 - Control-` toggles focus between the terminal and the editor; Escape is

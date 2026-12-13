@@ -33,7 +33,8 @@ Markdown preview ported from vtx.
       on scroll and edit. Built-in light and dark themes follow system
       appearance. *Done with our own queries and the terminal's ANSI
       palette, contrast-adjusted for light and dark (ADR 0003); since
-      replaced by GitHub's Primer light and dark palettes (ADR 0008). Markdown
+      replaced by GitHub's Primer palettes (ADR 0008), then by ayu's
+      (ADR 0009). Markdown
       inline highlighting (emphasis, code spans) is still to do.*
 - [ ] Folding: fold ranges from queries (YAML mappings/sequences, JSON
       objects/arrays, HCL blocks, Markdown sections), gutter chevrons,

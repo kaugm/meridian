@@ -1,7 +1,9 @@
 # ADR 0008: A white theme with one calm accent, Primer syntax colours and file type icons
 
 **Status:** Accepted (2026-12-13). Supersedes the colour choice in ADR 0003,
-the indent guides in ADR 0006 and the tab look in ADR 0007.
+the indent guides in ADR 0006 and the tab look in ADR 0007. Its colours
+and folder icons are superseded by
+[ADR 0009](0009-ayu-theme-and-folder-icons.md) (ayu, outline folders).
 
 ## Context
 

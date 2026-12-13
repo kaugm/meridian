@@ -50,10 +50,12 @@ it disagrees with the brief, **this file wins**.
   ([ADR 0007](decisions/0007-single-side-pane.md)).
 - **Flat**: one background, split by draggable hairlines, not a
   translucent split view ([ADR 0006](decisions/0006-flat-pane-layout.md)).
-- **Theme**: a white background, one calm teal accent for what is
-  selected or active, GitHub's Primer syntax colours, and Material Icon
+- **Theme**: ayu's colours throughout (Ayu Light, Ayu Dark in dark
+  mode): background, text, accent, selection, syntax and terminal, taken
+  from ayu-theme/vscode-ayu. Plain outline folder icons and Material Icon
   Theme file type icons in the tree and tabs
-  ([ADR 0008](decisions/0008-theme-and-file-icons.md)).
+  ([ADR 0008](decisions/0008-theme-and-file-icons.md),
+  [ADR 0009](decisions/0009-ayu-theme-and-folder-icons.md)).
 - **Title bar**: the editor's tabs over the editor, and the side pane's
   title over the pane, aligned left. Each tab is the file's type icon and name;
   the selected one sits on a light wash of the accent, the others have

@@ -66,7 +66,7 @@ whichever you chose last, at its full height. Its width and what it shows
 are remembered per project.
 
 The title bar holds the editor's tabs over the editor, each the file's
-type icon and name with the selected one on a light teal wash, and the
+type icon and name with the selected one on a light wash, and the
 side pane's bold title, at the left over the pane: Explorer, Source Control, OpenTofu, AWS or Terminal.
 No line separates it from the editor.
 
@@ -162,8 +162,9 @@ off.
 The terminal fills the side pane (⌘J, or ⌃` to jump into it and back) and holds
 terminal tabs running your login shell in the project folder: zsh, bash or
 fish, or the shell set in Settings › Terminal, with your own startup
-files, prompt and `PATH`. Colors come from Terminal.app's default profile and follow light
-and dark mode; the font is set in Settings › Terminal. Its title row has
+files, prompt and `PATH`. Colors are ayu's, like the rest of the window,
+and follow light and dark mode (the cursor shape follows Terminal.app's
+default profile); the font is set in Settings › Terminal. Its title row has
 a new-tab button, and its tabs sit just below: ⌘J or the status bar's
 terminal button hides it.
 
@@ -269,6 +270,9 @@ See `CLAUDE.md` for conventions and `docs/` for requirements, architecture
 and the phase plan.
 
 ## Credits
+
+The color scheme and syntax colors are [ayu](https://github.com/ayu-theme/vscode-ayu)
+(Ayu Light and Ayu Dark; MIT license, see `Resources/Themes/ayu-LICENSE`).
 
 File type icons are from the [Material Icon Theme](https://github.com/material-extensions/vscode-material-icon-theme)
 (MIT license, see `Resources/FileIcons/LICENSE`).

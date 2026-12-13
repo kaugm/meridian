@@ -29,8 +29,9 @@
   different capture vocabularies (nvim-treesitter, Helix), and some grammar
   packages don't ship them as SwiftPM resources. Ours map every capture to
   one of 14 `SyntaxRole`s and are compiled and checked by the tests.
-- *(Superseded by [ADR 0008](0008-theme-and-file-icons.md): the editor
-  now uses GitHub's Primer light and dark palettes.)*
+- *(Superseded by [ADR 0008](0008-theme-and-file-icons.md) and then
+  [ADR 0009](0009-ayu-theme-and-folder-icons.md): the editor now uses
+  ayu's light and dark token colours.)*
   **Colours come from the terminal's ANSI palette**, not built-in themes:
   keywords magenta, strings green, numbers and constants cyan, keys and
   headings blue, types red, functions and labels yellow, comments bright

@@ -1,48 +1,42 @@
 import AppKit
 import SwiftUI
 
-/// The look shared by the window's panes: one flat, near-white background,
-/// faint hairline separators and a single calm accent, a soft teal, so the
-/// sidebar, editor and terminal read as one clean surface (ADR 0006).
+/// The look shared by the window's panes: one flat background, faint
+/// hairline separators and a single accent, so the editor, side pane and
+/// terminal read as one clean surface (ADR 0006). The colours are ayu's
+/// (`Ayu`): Ayu Light in light mode, Ayu Dark in dark mode.
 ///
-/// The accent marks what is selected or active: the selected tab and tree
-/// row (as a light wash), the active status bar icons, the caret, text
-/// selection and filter matches. Everything else stays neutral. Each
-/// colour is dynamic, with its own value for dark mode.
+/// The accent, ayu's orange-gold, marks what is active: the caret, the
+/// active status bar icons and filter matches. Selected tabs and tree rows
+/// get ayu's neutral list-selection wash instead. Each colour is dynamic,
+/// with its own value for dark mode.
 enum PaneStyle {
     // MARK: AppKit colours
 
-    /// The background of every pane, the editor's included: white in light
-    /// mode, a soft charcoal in dark mode.
-    static let backgroundColor = NSColor(name: "MeridianBackground") { appearance in
-        appearance.isDark ? NSColor(srgbRed: 0.118, green: 0.122, blue: 0.133, alpha: 1) : .white
-    }
-    /// The accent: a muted teal, calm next to the syntax colours.
-    static let accentColor = NSColor(name: "MeridianAccent") { appearance in
-        appearance.isDark ? NSColor(srgbRed: 0.40, green: 0.78, blue: 0.72, alpha: 1)
-                          : NSColor(srgbRed: 0.16, green: 0.58, blue: 0.53, alpha: 1)
-    }
-    /// The accent as a light wash, behind selected rows and tabs; text on it
-    /// stays in the normal text colour.
-    static let accentWashColor = NSColor(name: "MeridianAccentWash") { appearance in
-        accentColor.resolved(for: appearance).withAlphaComponent(appearance.isDark ? 0.26 : 0.17)
-    }
-    /// Selected text in the editor: a little stronger than the wash.
-    static let textSelectionColor = NSColor(name: "MeridianTextSelection") { appearance in
-        accentColor.resolved(for: appearance).withAlphaComponent(appearance.isDark ? 0.35 : 0.22)
-    }
-    /// The editor's current-line band: barely there.
-    static let currentLineColor = NSColor(name: "MeridianCurrentLine") { appearance in
-        accentColor.resolved(for: appearance).withAlphaComponent(appearance.isDark ? 0.08 : 0.05)
-    }
-    /// Hairlines: lighter than the system separator, which reads grey on white.
-    static let separatorColor = NSColor(name: "MeridianSeparator") { appearance in
-        appearance.isDark ? NSColor.white.withAlphaComponent(0.09) : NSColor.black.withAlphaComponent(0.07)
-    }
+    /// The background of every pane, the editor's included
+    /// (`editor.background`).
+    static let backgroundColor = Ayu.editorBackground.color
+    /// The editor's text (`editor.foreground`).
+    static let textColor = Ayu.editorForeground.color
+    /// The accent (`editorCursor.foreground`, `focusBorder`).
+    static let accentColor = Ayu.cursor.color
+    /// Behind selected rows and tabs (`list.activeSelectionBackground`);
+    /// text on it stays in the normal text colour.
+    static let accentWashColor = Ayu.listSelection.color
+    /// Selected text in the editor (`editor.selectionBackground`).
+    static let textSelectionColor = Ayu.selection.color
+    /// The editor's current-line band (`editor.lineHighlightBackground`).
+    static let currentLineColor = Ayu.lineHighlight.color
+    /// Line numbers, and the current line's.
+    static let lineNumberColor = Ayu.lineNumber.color
+    static let activeLineNumberColor = Ayu.lineNumberActive.color
+    /// Hairlines (`panel.border`).
+    static let separatorColor = Ayu.border.color
 
     // MARK: SwiftUI colours
 
     static let background = Color(nsColor: backgroundColor)
+    static let text = Color(nsColor: textColor)
     static let separator = Color(nsColor: separatorColor)
     static let accent = Color(nsColor: accentColor)
     /// The fill behind the selected editor or terminal tab.

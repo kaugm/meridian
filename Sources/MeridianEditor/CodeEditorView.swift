@@ -154,8 +154,21 @@ public final class CodeEditorView: NSView, NSTextViewDelegate, @MainActor NSText
         apply(configuration, previous: previous)
     }
 
+    /// The colour of text that has no syntax colour; the app sets its
+    /// theme's. Changing it recolours the whole text.
+    public var textColor: NSColor = .textColor {
+        didSet {
+            guard textColor != oldValue else { return }
+            textView.typingAttributes[.foregroundColor] = textColor
+            if let storage = textView.textStorage, storage.length > 0 {
+                storage.addAttribute(.foregroundColor, value: textColor,
+                                     range: NSRange(location: 0, length: storage.length))
+            }
+        }
+    }
+
     private var textAttributes: [NSAttributedString.Key: Any] {
-        [.font: configuration.font, .foregroundColor: NSColor.textColor, .paragraphStyle: paragraphStyle]
+        [.font: configuration.font, .foregroundColor: textColor, .paragraphStyle: paragraphStyle]
     }
 
     private var paragraphStyle: NSParagraphStyle {
