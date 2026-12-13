@@ -55,7 +55,7 @@ it disagrees with the brief, **this file wins**.
   Theme file type icons in the tree and tabs
   ([ADR 0008](decisions/0008-theme-and-file-icons.md)).
 - **Title bar**: the editor's tabs over the editor, and the side pane's
-  title over the pane, aligned right. Each tab is the file's type icon and name;
+  title over the pane, aligned left. Each tab is the file's type icon and name;
   the selected one sits on a light wash of the accent, the others have
   none. No separator line between the
   title bar and the editor or pane.

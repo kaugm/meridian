@@ -155,8 +155,7 @@ private struct SidePane: View {
 
 /// The side pane's title row, which sits in the title bar: the pane's name
 /// in bold ("Explorer" for Files, "Terminal" for the terminal), centred
-/// vertically and aligned right, just before its one action at the far
-/// right: the file filter's magnifying glass, or New
+/// vertically and aligned left, and its one action at the far right: the file filter's magnifying glass, or New
 /// Terminal. The glass expands into the filter field, which takes the
 /// whole row while it is open; closing the field (x, Escape, or focus
 /// leaving it empty) brings the title back. Empty space drags the window,
@@ -176,11 +175,11 @@ private struct PaneHeader: View {
                 FileFilterField(project: project)
                     .padding(.leading, 8)
             } else {
-                Spacer(minLength: 12)
                 Text(terminal ? "Terminal" : mode.paneTitle)
                     .font(.callout.bold())
                     .lineLimit(1)
                     .accessibilityAddTraits(.isHeader)
+                Spacer(minLength: 8)
                 if terminal {
                     action(MeridianCommands.newTerminal)
                 } else if mode == .files {
@@ -188,8 +187,9 @@ private struct PaneHeader: View {
                 }
             }
         }
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .trailing)
+        .padding(.leading, filtering ? 0 : 12)
         .padding(.trailing, 14)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background { TitleBarBackground(window: project.window) }
     }
 

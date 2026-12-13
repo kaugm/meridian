@@ -36,9 +36,9 @@ modern, clean and minimal.
   macOS draws SVG in `NSImage`, so no dependency is added. A run outside
   the bundle falls back to SF Symbols.
 - **No indent guides.** Tree depth shows by indentation alone.
-- **The side pane's title is aligned right** and centred vertically in its
-  part of the title bar, just left of its one action (filter, New
-  Terminal) at the far right.
+- **The side pane's title is aligned left** and centred vertically in its
+  part of the title bar; its one action (filter, New Terminal) stays at
+  the far right.
 
 ## Consequences
 

@@ -67,7 +67,7 @@ are remembered per project.
 
 The title bar holds the editor's tabs over the editor, each the file's
 type icon and name with the selected one on a light teal wash, and the
-side pane's bold title, at the right over the pane: Explorer, Source Control, OpenTofu, AWS or Terminal.
+side pane's bold title, at the left over the pane: Explorer, Source Control, OpenTofu, AWS or Terminal.
 No line separates it from the editor.
 
 The thin status bar along the bottom holds every control that changes the

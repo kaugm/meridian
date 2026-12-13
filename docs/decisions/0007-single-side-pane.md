@@ -47,7 +47,7 @@ thin status bar.
   AWS icon.
 - **Pane titles.** The pane's title row (`PaneHeader`) sits in the title
   bar, level with the editor's tabs and as high: the pane's name in bold,
-  aligned right (ADR 0008)
+  aligned left (ADR 0008)
   (Explorer, Source Control, OpenTofu, AWS, Terminal). The Explorer's row
   has the file filter's magnifying glass at the far right; it expands into
   the filter field, which takes the row while open. The Terminal's row has
