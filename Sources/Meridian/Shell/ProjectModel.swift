@@ -8,14 +8,14 @@ import SwiftUI
 /// stores, and the `ExecutionContext` every command in this window runs with.
 ///
 /// `AppModel` creates one per window and keeps it while the window is open,
-/// so menus (through `FocusedValues.project`), the menu bar extra and the
-/// window itself all talk to the same instance.
+/// so menus (through `FocusedValues.project`) and the window itself all talk
+/// to the same instance.
 @MainActor
 @Observable
 final class ProjectModel {
     private static let log = Logger(subsystem: "dev.meridian.app", category: "project")
-    /// How long state changes settle before they are written. Dragging the
-    /// panel divider changes the height many times a second.
+    /// How long state changes settle before they are written. Dragging a
+    /// pane separator changes a width many times a second.
     private static let saveDelay: Duration = .milliseconds(500)
 
     /// The folder (and window instance) this model belongs to.
@@ -26,7 +26,7 @@ final class ProjectModel {
         didSet {
             guard state != oldValue else { return }
             scheduleSave()
-            if state.showHidden != oldValue.showHidden || state.showIgnored != oldValue.showIgnored {
+            if state.showIgnored != oldValue.showIgnored {
                 updateFileVisibility()
             }
         }
@@ -39,11 +39,6 @@ final class ProjectModel {
     /// Whether the user closed the banner for the current problems. A reload
     /// that finds different problems shows it again.
     var configBannerDismissed = false
-
-    /// The sidebar width when the window opened. `NavigationSplitView` only
-    /// takes an ideal width up front, and feeding the live width back in
-    /// while the user drags would fight the drag.
-    let initialSidebarWidth: Double
 
     // MARK: Feature stores
 
@@ -66,16 +61,18 @@ final class ProjectModel {
         self.stateStore = stateStore
         let state = stateStore.load(for: ref.path)
         self.state = state
-        self.initialSidebarWidth = state.sidebarWidth
         files = FilesStore(root: ref.url)
         editor = EditorStore(root: ref.url, settings: settings)
         terminal = TerminalStore(root: ref.path, settings: settings)
         reloadConfig()
+        git.start(root: ref.url)
         terminal.context = { [weak self] in self?.executionContext ?? ExecutionContext() }
-        terminal.showPanel = { [weak self] in self?.state.bottomPanelVisible = true }
+        terminal.showPanel = { [weak self] in self?.showTerminal() }
+        terminal.hidePanel = { [weak self] in self?.state.terminalVisible = false }
         files.start(
             visibility: FileVisibility(
-                showHidden: state.showHidden,
+                // Dotfiles always show (`.git` and `.DS_Store` never do).
+                showHidden: true,
                 showIgnored: state.showIgnored,
                 excludes: FileVisibility.builtInExcludes + config.filesExclude
             ),
@@ -86,6 +83,7 @@ final class ProjectModel {
     /// Stops background work (file watchers, recovery) when the window closes.
     func close() {
         files.stop()
+        git.stop()
         terminal.shutdown()
         editor.shutdown()
         saveNow()
@@ -168,22 +166,56 @@ final class ProjectModel {
 
     // MARK: Layout
 
-    /// Switches the sidebar to `mode`, showing the sidebar if it was hidden
-    /// (View › Files…AWS, Command-1…4).
+    /// Whether the side pane on the right shows: it does while the mode's
+    /// content or the terminal does. Only one of them shows at a time, and
+    /// it fills the pane (ADR 0007).
+    var isSidePaneVisible: Bool {
+        state.sidebarVisible || state.terminalVisible
+    }
+
+    /// Fills the side pane with `mode`, in place of the terminal if that was
+    /// showing.
     func show(_ mode: ProjectState.SidebarMode) {
         state.sidebarMode = mode
         state.sidebarVisible = true
+        state.terminalVisible = false
     }
 
-    /// View › Toggle Terminal (Control-`): shows the panel and focuses the
-    /// terminal, or, when the terminal already has focus, hides the panel
-    /// and returns to the editor.
+    /// Fills the side pane with the terminal, in place of the mode's content.
+    func showTerminal() {
+        state.terminalVisible = true
+        state.sidebarVisible = false
+    }
+
+    /// View › Files…AWS (Command-1…4) and the status bar's mode icons: shows
+    /// `mode`, or hides the pane when `mode` is already showing, as
+    /// VS Code's activity bar does.
+    func toggle(_ mode: ProjectState.SidebarMode) {
+        if state.sidebarVisible && state.sidebarMode == mode {
+            state.sidebarVisible = false
+        } else {
+            show(mode)
+        }
+    }
+
+    /// View › Show/Hide <mode> (Control-Command-S).
+    func toggleSidebar() {
+        if state.sidebarVisible {
+            state.sidebarVisible = false
+        } else {
+            show(state.sidebarMode)
+        }
+    }
+
+    /// View › Toggle Terminal (Control-`): shows the terminal and focuses
+    /// it, or, when the terminal already has focus, hides the pane and
+    /// returns to the editor.
     func toggleTerminalFocus() {
-        if state.bottomPanelVisible && terminal.hasFocus {
-            state.bottomPanelVisible = false
+        if state.terminalVisible && terminal.hasFocus {
+            state.terminalVisible = false
             editor.selected?.editorView?.focus()
         } else {
-            state.bottomPanelVisible = true
+            showTerminal()
             terminal.focus()
         }
     }
@@ -199,14 +231,19 @@ final class ProjectModel {
         terminal.newShell(in: folder)
     }
 
-    /// View › Show/Hide Bottom Panel (Command-J).
-    func toggleBottomPanel() {
-        state.bottomPanelVisible.toggle()
+    /// View › Show/Hide Terminal (Command-J) and the status bar's terminal
+    /// icon: the terminal fills the side pane, or the pane hides.
+    func toggleTerminalPane() {
+        if state.terminalVisible {
+            state.terminalVisible = false
+        } else {
+            showTerminal()
+        }
     }
 
-    /// Pushes the hidden/ignored toggles and `[files] exclude` to the tree.
+    /// Pushes the ignored-files toggle and `[files] exclude` to the tree.
     private func updateFileVisibility() {
-        files.updateVisibility(showHidden: state.showHidden, showIgnored: state.showIgnored,
+        files.updateVisibility(showHidden: true, showIgnored: state.showIgnored,
                                excludes: config.filesExclude)
     }
 

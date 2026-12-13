@@ -2,8 +2,9 @@ import AppKit
 import MeridianCore
 import SwiftUI
 
-/// The bottom panel: terminal tabs, a banner for stale or finished tabs,
-/// and the selected tab's terminal.
+/// The terminal, filling the side pane under its title row: terminal
+/// tabs, a banner for stale or finished tabs, and the selected tab's
+/// terminal. New Terminal is in the pane's title row.
 struct TerminalPanel: View {
     let project: ProjectModel
     let app: AppModel
@@ -12,7 +13,6 @@ struct TerminalPanel: View {
     @State private var newName = ""
 
     private var terminal: TerminalStore { project.terminal }
-    private var context: ActionContext { ActionContext(app: app, project: project) }
 
     var body: some View {
         VStack(spacing: 0) {
@@ -32,9 +32,9 @@ struct TerminalPanel: View {
                 Color(nsColor: TerminalProfile.current.background)
             }
         }
-        .background(.background)
+        .background(PaneStyle.background)
         .onAppear {
-            // Showing the panel with no tab starts one.
+            // Showing the pane with no tab starts one.
             if terminal.sessions.isEmpty { terminal.newShell() }
         }
         .onChange(of: app.settings.terminalFont) { _, font in terminal.applyFont(font) }
@@ -67,18 +67,12 @@ struct TerminalPanel: View {
                     }
                 }
             }
-            ActionButton(MeridianCommands.newTerminal, context)
-                .buttonStyle(.borderless)
-                .labelStyle(.iconOnly)
-                .padding(.horizontal, 6)
+            // No buttons here: New Terminal is in the pane's title row, and
+            // the status bar's terminal toggle (Command-J) hides the pane.
             Spacer(minLength: 0)
-            ActionButton(MeridianCommands.toggleBottomPanel, context)
-                .buttonStyle(.borderless)
-                .labelStyle(.iconOnly)
-                .padding(.horizontal, 10)
         }
-        .frame(height: 28)
-        .background(.bar)
+        .frame(height: 30)
+        .background(PaneStyle.background)
     }
 }
 
@@ -101,7 +95,7 @@ private struct TerminalTab: View {
                 .foregroundStyle(.secondary)
             Text(session.title)
                 .lineLimit(1)
-                .foregroundStyle(session.isRunning ? .primary : .secondary)
+                .foregroundStyle(session.isRunning && isSelected ? .primary : .secondary)
             if isStale && session.isRunning {
                 Image(systemName: "exclamationmark.triangle.fill")
                     .font(.caption2)
@@ -121,7 +115,7 @@ private struct TerminalTab: View {
         .font(.callout)
         .padding(.horizontal, 10)
         .frame(maxHeight: .infinity)
-        .background(isSelected ? AnyShapeStyle(.background) : AnyShapeStyle(.clear))
+        .background(isSelected ? PaneStyle.selectedTab : .clear)
         .contentShape(Rectangle())
         .onTapGesture(count: 2, perform: rename)
         .onTapGesture(perform: select)
@@ -181,27 +175,54 @@ private struct TerminalHost: NSViewRepresentable {
     let wantsFocus: Bool
     let focused: () -> Void
 
-    func makeNSView(context: Context) -> NSView {
-        NSView()
+    func makeNSView(context: Context) -> TerminalContainer {
+        TerminalContainer()
     }
 
-    func updateNSView(_ container: NSView, context: Context) {
+    func updateNSView(_ container: TerminalContainer, context: Context) {
         let view = session.view
         // The margin around the terminal in the terminal's own background.
         container.wantsLayer = true
         container.layer?.backgroundColor = view.nativeBackgroundColor.cgColor
-        if view.superview !== container {
-            view.removeFromSuperview()
-            container.subviews.forEach { $0.removeFromSuperview() }
-            view.frame = container.bounds.insetBy(dx: 6, dy: 4)
-            view.autoresizingMask = [.width, .height]
-            container.addSubview(view)
-        }
+        container.terminal = view
         if wantsFocus {
             DispatchQueue.main.async {
                 view.window?.makeFirstResponder(view)
                 focused()
             }
         }
+    }
+}
+
+/// Holds one terminal view inset by a small margin, laid out on every
+/// resize. Setting the frame once from the container's bounds doesn't work:
+/// the container starts out empty, and insetting an empty rect gives a null
+/// one whose infinite origin autoresizing never repairs, so the terminal
+/// never showed.
+private final class TerminalContainer: NSView {
+    private static let margin = NSSize(width: 6, height: 4)
+
+    /// Weak: the view belongs to its session and may move to a newer container.
+    weak var terminal: NSView? {
+        didSet {
+            guard terminal !== oldValue else { return }
+            subviews.forEach { $0.removeFromSuperview() }
+            if let terminal {
+                terminal.removeFromSuperview()
+                terminal.autoresizingMask = []
+                addSubview(terminal)
+                needsLayout = true
+            }
+        }
+    }
+
+    override func layout() {
+        super.layout()
+        guard let terminal, terminal.superview === self else { return }
+        terminal.frame = NSRect(
+            x: Self.margin.width, y: Self.margin.height,
+            width: max(0, bounds.width - 2 * Self.margin.width),
+            height: max(0, bounds.height - 2 * Self.margin.height)
+        )
     }
 }

@@ -41,6 +41,17 @@ final class FilesStore {
     private(set) var isGitRepository: Bool?
     /// Incremented by View › Filter Files; the view focuses the field.
     private(set) var filterFocusRequest = 0
+    /// Whether the sidebar's mode row shows the filter field in place of
+    /// its icons. It opens from the magnifying glass or Shift-Command-O and
+    /// closes from its x, Escape, or losing focus while empty.
+    private(set) var isFilterOpen = false
+    /// Incremented when the tree should take keyboard focus.
+    private(set) var treeFocusRequest = 0
+    /// A New File, New Folder or Rename waiting for a name. Kept here rather
+    /// than in the sidebar view so menu shortcuts can ask for one too.
+    var namePrompt: FileNamePrompt?
+    /// The item waiting for the Move to Trash confirmation.
+    var trashCandidate: String?
 
     @ObservationIgnored private var tree = FileTree()
     @ObservationIgnored private var loads: [String: Task<Void, Never>] = [:]
@@ -260,11 +271,57 @@ final class FilesStore {
         }
     }
 
+    // MARK: File operations
+
+    /// The folder new items go in: the selected folder, the selected file's
+    /// folder, or the project root when nothing is selected.
+    var targetFolder: String {
+        guard let selection, !selection.isEmpty else { return "" }
+        return isDirectory(selection) ? selection : FileEntry.parent(of: selection)
+    }
+
+    /// File › New File… (Command-N): asks for a name in `targetFolder`.
+    func requestNewFile(in folder: String? = nil) {
+        namePrompt = .newFile(in: folder ?? targetFolder)
+    }
+
+    /// File › New Folder… (Shift-Command-N).
+    func requestNewFolder(in folder: String? = nil) {
+        namePrompt = .newFolder(in: folder ?? targetFolder)
+    }
+
+    /// File › Rename… (Command-R): renames the selected item.
+    func requestRename(_ path: String? = nil) {
+        guard let path = path ?? selection, !path.isEmpty else { return }
+        namePrompt = .rename(path)
+    }
+
+    /// File › Move to Trash… (Command-Delete in the tree): asks first.
+    func requestTrash(_ path: String? = nil) {
+        guard let path = path ?? selection, !path.isEmpty else { return }
+        trashCandidate = path
+    }
+
     // MARK: Filter
 
-    /// View › Filter Files (Command-Option-F).
+    /// View › Filter Files (Shift-Command-O) and the magnifying glass in
+    /// the Explorer's title row: opens the field in that row and focuses it.
     func focusFilter() {
+        isFilterOpen = true
         filterFocusRequest += 1
+    }
+
+    /// The field's x, Escape, or focus leaving an empty field: clears the
+    /// filter and brings the mode icons back.
+    func closeFilter() {
+        query = ""
+        isFilterOpen = false
+    }
+
+    /// Down in the filter field: the tree takes the keyboard, so the arrows
+    /// and Return work on the results.
+    func focusTree() {
+        treeFocusRequest += 1
     }
 
     private func scheduleFilter(immediately: Bool = false) {

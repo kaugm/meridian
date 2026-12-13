@@ -22,6 +22,9 @@ struct MeridianAction: Identifiable {
     /// The label, which may depend on state ("Show/Hide Bottom Panel").
     let title: (ActionContext) -> String
     let systemImage: String?
+    /// A drawn icon used in place of `systemImage` where SF Symbols has no
+    /// match (the Git and Tofu modes).
+    var glyph: ModeGlyph?
     let shortcut: KeyboardShortcut?
     /// The phase that implements the action; until then it stays disabled.
     let phase: Int?
@@ -137,22 +140,50 @@ struct ActionMenuItem: View {
     }
 }
 
+/// A list of actions as menu items, `nil` marking a divider. One list
+/// feeds both a menu-bar menu and the matching sidebar pane's context menu.
+struct ActionMenuItems: View {
+    let actions: [MeridianAction?]
+    let context: ActionContext
+
+    init(_ actions: [MeridianAction?], _ context: ActionContext) {
+        self.actions = actions
+        self.context = context
+    }
+
+    var body: some View {
+        ForEach(Array(actions.enumerated()), id: \.offset) { _, action in
+            if let action { ActionMenuItem(action, context) } else { Divider() }
+        }
+    }
+}
+
 /// An action as a toolbar or inline button: icon and title, with a tooltip
 /// naming the shortcut. It does not register the shortcut itself; the menu
 /// bar item already does.
+///
+/// With `iconSize`, the button is only its icon, drawn to fit a square of
+/// that many points whether it is an SF Symbol or a drawn `ModeGlyph`, so a
+/// row of such buttons (the status bar's) has icons of one size.
 struct ActionButton: View {
     let action: MeridianAction
     let context: ActionContext
+    let iconSize: CGFloat?
 
-    init(_ action: MeridianAction, _ context: ActionContext) {
+    init(_ action: MeridianAction, _ context: ActionContext, iconSize: CGFloat? = nil) {
         self.action = action
         self.context = context
+        self.iconSize = iconSize
     }
 
     var body: some View {
         let title = action.title(context)
         Button { action.perform(context) } label: {
-            if let image = action.systemImage {
+            if let iconSize {
+                icon(size: iconSize).accessibilityLabel(title)
+            } else if let glyph = action.glyph {
+                Label { Text(title) } icon: { glyph.view }
+            } else if let image = action.systemImage {
                 Label(title, systemImage: image)
             } else {
                 Text(title)
@@ -160,5 +191,20 @@ struct ActionButton: View {
         }
         .help(action.shortcutDescription.map { "\(title) (\($0))" } ?? title)
         .disabled(!action.enabled(in: context))
+    }
+
+    /// The icon scaled to fit a `size`-point square.
+    @ViewBuilder private func icon(size: CGFloat) -> some View {
+        Group {
+            if let glyph = action.glyph {
+                glyph.icon(size: size)
+            } else if let image = action.systemImage {
+                Image(systemName: image)
+                    .resizable()
+                    .scaledToFit()
+            }
+        }
+        .frame(width: size, height: size)
+        .contentShape(Rectangle())
     }
 }

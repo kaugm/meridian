@@ -20,7 +20,7 @@ public struct FileEntry: Hashable, Sendable {
         self.isSymlink = isSymlink
     }
 
-    /// Dotfiles, which the tree hides unless Show Hidden Files is on.
+    /// Dotfiles. The app always shows them; `FileVisibility` can still hide them.
     public var isHidden: Bool { name.hasPrefix(".") }
 
     /// The path of the folder containing `path` ("" for top-level items).

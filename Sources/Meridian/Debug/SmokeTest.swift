@@ -5,8 +5,8 @@ import MeridianCore
 import os
 
 /// Phase 00 smoke test: confirms an ad-hoc-signed, unsandboxed bundle can post
-/// `UserNotifications` and show a `MenuBarExtra` (ADR 0001) before later
-/// phases rely on both for plan/push completion and SSO expiry.
+/// `UserNotifications` (ADR 0001) before later phases rely on them for
+/// plan/push completion and SSO expiry.
 enum SmokeTest {
     private static let log = Logger(subsystem: "dev.meridian.app", category: "smoke-test")
 
@@ -58,22 +58,5 @@ enum SmokeTest {
         case .alert: "alert"
         @unknown default: "unknown"
         }
-    }
-}
-
-/// The menu bar extra's menu. In Phase 00 it proves the extra works; Phase 09
-/// turns it into the AWS profile and SSO-expiry menu.
-struct MenuBarContent: View {
-    let model: AppModel
-
-    var body: some View {
-        Text("Meridian \(MeridianVersion.string)")
-        Divider()
-        Button("Open Folder…") { model.showOpenPanel() }
-        Button("Post Test Notification") {
-            Task { await SmokeTest.postNotification() }
-        }
-        Divider()
-        Button("Quit Meridian") { NSApp.terminate(nil) }
     }
 }

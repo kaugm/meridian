@@ -8,7 +8,7 @@ read clear inline diffs, and commit.
 ## Scope
 
 **In:** `MeridianGit` service and parsers, `GitStore`, file tree badges,
-the toolbar branch item, the Git sidebar Changes view, file-level
+the Git pane's branch line, the Git sidebar Changes view, file-level
 stage/unstage/discard, the commit box, the inline diff view with
 word-level changes, and editor "Compare" (from 03).
 
@@ -21,8 +21,8 @@ word-level changes, and editor "Compare" (from 03).
 - [ ] Status: `git status --porcelain=v2 -z --branch` parser (ordinary,
       renamed/copied, unmerged, untracked, ignored), `GIT_OPTIONAL_LOCKS=0`,
       coalesced refresh from FSEvents and after Meridian's own git calls.
-- [ ] Badges in the Files tree with folder roll-up; the toolbar branch item
-      shows ahead/behind.
+- [ ] Badges in the Files tree with folder roll-up; the branch line at the
+      top of the Git pane shows ahead/behind (no toolbar items, ADR 0006).
 - [ ] Changes view: Staged / Unstaged / Untracked / Conflicts sections;
       hover buttons and context menus (Stage, Unstage, Discard, Open File,
       Open Diff, Reveal); multi-select; Stage All / Unstage All.

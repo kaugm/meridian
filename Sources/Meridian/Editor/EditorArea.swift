@@ -3,8 +3,10 @@ import MeridianCore
 import MeridianEditor
 import SwiftUI
 
-/// The editor area: the recovery banner, a tab strip, the selected tab's
-/// content with its conflict banner, and the status strip.
+/// The editor area: the recovery banner and the selected tab's content
+/// with its conflict banner. Its tabs are in the title bar (`TitleBar`) and
+/// its caret position and file format menus in the window's status bar
+/// (`StatusBar`), so the editor itself is only text.
 struct EditorArea: View {
     let project: ProjectModel
     let settings: AppSettings
@@ -19,19 +21,11 @@ struct EditorArea: View {
                 RecoveryBanner(editor: editor)
                 Divider()
             }
-            if !editor.tabs.isEmpty {
-                TabStrip(editor: editor)
-                Divider()
-            }
             if let buffer = editor.selected {
                 BufferContent(buffer: buffer, project: project, settings: settings)
-                if buffer.content == .text {
-                    Divider()
-                    StatusStrip(buffer: buffer, settings: settings)
-                }
             } else {
                 ContentUnavailableView("No File Open", systemImage: "doc.text",
-                                       description: Text("Select a file in the sidebar to open it."))
+                                       description: Text("Select a file in the Files pane to open it."))
             }
         }
         .alert("Go to Line", isPresented: Binding(get: { editor.isGoToLinePresented },
@@ -47,80 +41,6 @@ struct EditorArea: View {
                 Text("\(buffer.name) has \(view.lineIndex.lineCount) lines.")
             }
         }
-    }
-}
-
-// MARK: - Tabs
-
-/// The row of tabs. Preview tabs have italic titles; a dot marks unsaved
-/// changes. Tabs can be dragged to reorder them.
-private struct TabStrip: View {
-    let editor: EditorStore
-
-    var body: some View {
-        ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: 0) {
-                ForEach(editor.tabs) { buffer in
-                    TabButton(buffer: buffer, isSelected: buffer.id == editor.selectedID,
-                              select: { editor.select(buffer) },
-                              keep: { buffer.isPreview = false },
-                              close: { editor.requestClose(buffer) })
-                        .draggable(buffer.id.uuidString)
-                        .dropDestination(for: String.self) { items, _ in
-                            guard let id = items.first.flatMap(UUID.init(uuidString:)) else { return false }
-                            editor.move(id, before: buffer.id)
-                            return true
-                        }
-                    Divider()
-                }
-            }
-        }
-        .frame(height: 30)
-        .background(.bar)
-    }
-}
-
-/// One tab.
-private struct TabButton: View {
-    let buffer: Buffer
-    let isSelected: Bool
-    let select: () -> Void
-    let keep: () -> Void
-    let close: () -> Void
-
-    @State private var hovering = false
-
-    var body: some View {
-        HStack(spacing: 6) {
-            Image(systemName: FileIcon.symbol(for: buffer.name))
-                .font(.caption)
-                .foregroundStyle(.secondary)
-            Text(buffer.name)
-                .italic(buffer.isPreview)
-                .lineLimit(1)
-            Button(action: close) {
-                Group {
-                    if buffer.isDirty && !hovering {
-                        Circle().frame(width: 7, height: 7)
-                    } else {
-                        Image(systemName: "xmark").font(.caption2.weight(.semibold))
-                    }
-                }
-                .frame(width: 14, height: 14)
-            }
-            .buttonStyle(.borderless)
-            .opacity(hovering || isSelected || buffer.isDirty ? 1 : 0)
-            .help(buffer.isDirty ? "Unsaved changes. Close Tab" : "Close Tab")
-            .accessibilityLabel(buffer.isDirty ? "Close \(buffer.name), unsaved changes" : "Close \(buffer.name)")
-        }
-        .padding(.horizontal, 10)
-        .frame(maxHeight: .infinity)
-        .background(isSelected ? AnyShapeStyle(.background) : AnyShapeStyle(.clear))
-        .contentShape(Rectangle())
-        .onTapGesture(count: 2, perform: keep)
-        .onTapGesture(perform: select)
-        .onHover { hovering = $0 }
-        .help(buffer.path)
     }
 }
 
@@ -170,8 +90,13 @@ private struct BufferContent: View {
     }
 
     static func format(_ bytes: Int) -> String {
-        ByteCountFormatter.string(fromByteCount: Int64(bytes), countStyle: .file)
+        formatByteCount(bytes)
     }
+}
+
+/// A file size as Finder shows it ("12 KB").
+func formatByteCount(_ bytes: Int) -> String {
+    ByteCountFormatter.string(fromByteCount: Int64(bytes), countStyle: .file)
 }
 
 /// Shown when the file changed or disappeared on disk while the buffer has
@@ -284,106 +209,5 @@ struct WindowReader: NSViewRepresentable {
 
     func updateNSView(_ view: ReaderView, context: Context) {
         view.found = found
-    }
-}
-
-// MARK: - Status strip
-
-/// Under the editor: caret position, selection, language, indentation,
-/// encoding and line endings. The last three are menus that change this
-/// file only.
-private struct StatusStrip: View {
-    let buffer: Buffer
-    let settings: AppSettings
-
-    var body: some View {
-        HStack(spacing: 14) {
-            Text("Ln \(buffer.cursor.line), Col \(buffer.cursor.column)")
-                .monospacedDigit()
-            if buffer.cursor.selectionLength > 0 {
-                Text("\(buffer.cursor.selectionLength) selected").monospacedDigit()
-            }
-            if buffer.isLargeFile {
-                Label("Large file: wrapping and highlighting off", systemImage: "tortoise")
-                    .help("Files over \(BufferContent.format(TextFile.largeFileThreshold)) open as plain text.")
-            }
-            Spacer()
-            Text(buffer.language.name)
-            indentationMenu
-            encodingMenu
-            lineEndingMenu
-        }
-        .font(.caption)
-        .foregroundStyle(.secondary)
-        .menuStyle(.borderlessButton)
-        .menuIndicator(.hidden)
-        .fixedSize(horizontal: false, vertical: true)
-        .padding(.horizontal, 10)
-        .frame(height: 22)
-        .background(.bar)
-    }
-
-    private var tabWidth: Int { buffer.indentation?.width ?? settings.tabWidth }
-    private var insertSpaces: Bool { buffer.indentation?.insertSpaces ?? settings.insertSpaces }
-
-    private var indentationMenu: some View {
-        Menu(insertSpaces ? "Spaces: \(tabWidth)" : "Tabs: \(tabWidth)") {
-            Picker("Indent Using", selection: Binding(
-                get: { insertSpaces },
-                set: { buffer.indentation = .init(width: tabWidth, insertSpaces: $0) }
-            )) {
-                Text("Spaces").tag(true)
-                Text("Tabs").tag(false)
-            }
-            .pickerStyle(.inline)
-            Picker("Width", selection: Binding(
-                get: { tabWidth },
-                set: { buffer.indentation = .init(width: $0, insertSpaces: insertSpaces) }
-            )) {
-                ForEach([2, 4, 8], id: \.self) { Text("\($0)").tag($0) }
-            }
-            .pickerStyle(.inline)
-            if buffer.indentation != nil {
-                Divider()
-                Button("Use Settings") { buffer.indentation = nil }
-            }
-        }
-        .fixedSize()
-        .help("Indentation for this file")
-    }
-
-    private var encodingMenu: some View {
-        Menu(buffer.format.encoding.displayName + (buffer.format.hasBOM && buffer.format.encoding == .utf8 ? " BOM" : "")) {
-            Text("Save With Encoding")
-            ForEach(TextFormat.Encoding.allCases, id: \.self) { encoding in
-                Button(encoding.displayName) {
-                    var format = buffer.format
-                    format.encoding = encoding
-                    // UTF-16 needs a BOM to be recognized; UTF-8 does without.
-                    format.hasBOM = encoding == .utf16LittleEndian || encoding == .utf16BigEndian
-                    buffer.setFormat(format)
-                }
-                .disabled(encoding == buffer.format.encoding)
-            }
-        }
-        .fixedSize()
-        .help("Encoding, applied on the next save")
-    }
-
-    private var lineEndingMenu: some View {
-        Menu(buffer.format.lineEnding.displayName + (buffer.hadMixedLineEndings ? " (mixed)" : "")) {
-            ForEach(TextFormat.LineEnding.allCases, id: \.self) { ending in
-                Button(ending.displayName) {
-                    var format = buffer.format
-                    format.lineEnding = ending
-                    buffer.setFormat(format)
-                }
-                .disabled(ending == buffer.format.lineEnding)
-            }
-        }
-        .fixedSize()
-        .help(buffer.hadMixedLineEndings
-              ? "The file mixes line endings; saving uses \(buffer.format.lineEnding.displayName) throughout."
-              : "Line endings, applied on the next save")
     }
 }

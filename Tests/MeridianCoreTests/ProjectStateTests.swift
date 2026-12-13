@@ -21,8 +21,9 @@ import Testing
         let path = ProjectRef.canonicalPath(NSTemporaryDirectory())
         var state = ProjectState(path: path)
         state.sidebarMode = .tofu
-        state.bottomPanelVisible = true
-        state.bottomPanelHeight = 333
+        state.sidebarVisible = false
+        state.terminalVisible = true
+        state.paneWidth = 333
         state.awsProfile = "dev"
         try store.save(state)
         #expect(store.load(for: path) == state)
@@ -35,11 +36,33 @@ import Testing
     }
 
     @Test func olderOrNewerFilesStillDecode() throws {
-        let json = #"{"path":"/p","sidebarMode":"someFutureMode","bottomPanelHeight":150}"#
+        let json = #"{"path":"/p","sidebarMode":"someFutureMode","paneWidth":150}"#
         let state = try JSONDecoder().decode(ProjectState.self, from: Data(json.utf8))
         #expect(state.sidebarMode == .files)
-        #expect(state.bottomPanelHeight == 150)
+        #expect(state.paneWidth == 150)
         #expect(state.sidebarVisible)
         #expect(state.awsProfile == nil)
+    }
+
+    @Test func bottomPanelVisibilityCarriesOverToTerminal() throws {
+        let json = #"{"path":"/p","bottomPanelVisible":true,"bottomPanelHeight":150}"#
+        let state = try JSONDecoder().decode(ProjectState.self, from: Data(json.utf8))
+        #expect(state.terminalVisible)
+        #expect(!state.sidebarVisible)
+        #expect(state.paneWidth == ProjectState.defaultPaneWidth)
+    }
+
+    @Test func terminalAndModeNeverShowTogether() throws {
+        let json = #"{"path":"/p","sidebarVisible":true,"terminalVisible":true,"terminalFraction":0.3}"#
+        let state = try JSONDecoder().decode(ProjectState.self, from: Data(json.utf8))
+        #expect(state.terminalVisible)
+        #expect(!state.sidebarVisible)
+        #expect(!ProjectState(path: "/p", terminalVisible: true).sidebarVisible)
+    }
+
+    @Test func terminalWidthBecomesThePaneWidth() throws {
+        let json = #"{"path":"/p","sidebarWidth":240,"terminalWidth":420}"#
+        let state = try JSONDecoder().decode(ProjectState.self, from: Data(json.utf8))
+        #expect(state.paneWidth == 420)
     }
 }

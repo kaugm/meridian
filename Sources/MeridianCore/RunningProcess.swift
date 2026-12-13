@@ -27,8 +27,8 @@ final class RunningProcess: @unchecked Sendable {
     static let killGrace: Duration = .seconds(2)
 
     private let process = Process()
-    private let stdoutPipe = Pipe()
-    private let stderrPipe = Pipe()
+    private let stdoutPipe = Pipe.closingOnExec()
+    private let stderrPipe = Pipe.closingOnExec()
     private let input: Data?
     private let lock = NSLock()
 
@@ -67,7 +67,7 @@ final class RunningProcess: @unchecked Sendable {
         self.onExit = onExit
         lock.unlock()
 
-        let stdinPipe: Pipe? = input == nil ? nil : Pipe()
+        let stdinPipe: Pipe? = input == nil ? nil : Pipe.closingOnExec()
         process.standardInput = stdinPipe ?? FileHandle.nullDevice
 
         watch(stdoutPipe, as: .stdout)
@@ -148,5 +148,31 @@ final class RunningProcess: @unchecked Sendable {
             exitedNormally: process.terminationReason == .exit,
             stopCause: lock.withLock { stopCause }
         ))
+    }
+}
+
+// MARK: - Close-on-exec pipes
+
+extension Pipe {
+    /// A pipe whose two descriptors are closed in any program another
+    /// thread `exec`s while the pipe is open.
+    ///
+    /// The terminal forks shells with `forkpty`, which copies every open
+    /// descriptor. A shell forked between creating a plain `Pipe` and
+    /// `Process` launching its program keeps a copy of the write end, so the
+    /// read end never reaches end of file and the command never finishes
+    /// (the file tree's first git call hung whenever a terminal started at
+    /// launch). `Process` still hands the pipe to its own child: installing
+    /// it as stdout or stderr there clears the flag on that copy. The gap
+    /// between `pipe()` and `fcntl` remains, but it is a few instructions
+    /// rather than a whole `await`.
+    static func closingOnExec() -> Pipe {
+        let pipe = Pipe()
+        for handle in [pipe.fileHandleForReading, pipe.fileHandleForWriting] {
+            let fd = handle.fileDescriptor
+            let flags = fcntl(fd, F_GETFD)
+            if flags >= 0 { _ = fcntl(fd, F_SETFD, flags | FD_CLOEXEC) }
+        }
+        return pipe
     }
 }

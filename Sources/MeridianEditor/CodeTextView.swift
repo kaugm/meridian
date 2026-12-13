@@ -181,10 +181,15 @@ public final class CodeTextView: NSTextView {
         if configuration?.highlightsCurrentLine == true { setNeedsDisplay(visibleRect) }
     }
 
+    /// The band behind the caret's line; the app sets its theme's colour.
+    public var currentLineColor: NSColor = NSColor.labelColor.withAlphaComponent(0.06) {
+        didSet { needsDisplay = true }
+    }
+
     override public func drawBackground(in rect: NSRect) {
         super.drawBackground(in: rect)
         guard configuration?.highlightsCurrentLine == true, let line = currentLineRect(), line.intersects(rect) else { return }
-        NSColor.labelColor.withAlphaComponent(0.06).setFill()
+        currentLineColor.setFill()
         line.fill()
     }
 

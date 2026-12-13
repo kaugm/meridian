@@ -88,7 +88,7 @@ public enum SearchPath {
         process.arguments = ["-l", "-c", "printf %s \"$PATH\""]
         process.standardInput = FileHandle.nullDevice
         process.standardError = FileHandle.nullDevice
-        let output = Pipe()
+        let output = Pipe.closingOnExec()
         process.standardOutput = output
         do {
             try process.run()

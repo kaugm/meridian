@@ -26,11 +26,12 @@ later), force push.
       ahead/behind; Switch (refuses or offers stash when dirty), Create
       from current or selected commit, Delete (confirm; typed confirm if
       unmerged), Set Upstream.
-- [ ] Toolbar branch menu: recent branches, Switch…, New Branch….
+- [ ] Branch menu on the Git pane's branch line: recent branches, Switch…,
+      New Branch….
 - [ ] Remote: Fetch / Pull (ff-only by default; setting for rebase) /
-      Push (sets upstream on first push); streamed progress in a toolbar
-      activity item; cancellable.
-- [ ] Incoming/outgoing: counts in the toolbar plus lists from
+      Push (sets upstream on first push); streamed progress in the Git
+      pane; cancellable.
+- [ ] Incoming/outgoing: counts in the Git pane plus lists from
       `git log @{u}..HEAD` and `HEAD..@{u}` after fetch.
 - [ ] Auth: with `GIT_TERMINAL_PROMPT=0`, auth failures offer "Retry in
       Terminal", which reruns the command through

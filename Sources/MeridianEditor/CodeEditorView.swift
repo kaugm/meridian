@@ -24,6 +24,17 @@ public final class CodeEditorView: NSView, NSTextViewDelegate, @MainActor NSText
     public weak var delegate: (any CodeEditorViewDelegate)?
 
     public private(set) var configuration: EditorConfiguration
+    /// Syntax colours, if the text's language has any. Setting it colours
+    /// the current text.
+    public var coloring: (any TextColoring)? {
+        didSet {
+            guard coloring !== oldValue else { return }
+            oldValue?.invalidate = nil
+            coloring?.invalidate = { [weak self] range in self?.invalidateColors(in: range) }
+            if let storage = textView.textStorage { coloring?.textDidReset(storage.mutableString) }
+            invalidateColors(in: nil)
+        }
+    }
     /// Line starts of the current text.
     public var lineIndex: LineIndex { gutter.lineIndex }
     /// True while `setText` replaces everything, so it isn't reported as an edit.
@@ -53,6 +64,11 @@ public final class CodeEditorView: NSView, NSTextViewDelegate, @MainActor NSText
         textView.delegate = self
         textView.textStorage?.delegate = self
         gutter.textView = textView
+        // TextKit asks for a fragment's rendering attributes just before
+        // drawing it, so only visible lines are ever coloured.
+        textView.textLayoutManager?.renderingAttributesValidator = { [weak self] manager, fragment in
+            MainActor.assumeIsolated { self?.applyColors(to: fragment, in: manager) }
+        }
         NotificationCenter.default.addObserver(self, selector: #selector(viewMoved(_:)),
                                                name: NSView.boundsDidChangeNotification, object: scrollView.contentView)
         NotificationCenter.default.addObserver(self, selector: #selector(viewMoved(_:)),
@@ -216,13 +232,88 @@ public final class CodeEditorView: NSView, NSTextViewDelegate, @MainActor NSText
         gutter.needsDisplay = true
     }
 
+    // MARK: Colors
+
+    /// Puts the colouring's colours on one layout fragment as rendering
+    /// attributes, replacing what it had.
+    private func applyColors(to fragment: NSTextLayoutFragment, in manager: NSTextLayoutManager) {
+        guard let coloring, let range = nsRange(fragment.rangeInElement) else { return }
+        manager.removeRenderingAttribute(.foregroundColor, for: fragment.rangeInElement)
+        for run in coloring.colors(in: range) {
+            guard let textRange = textRange(run.range) else { continue }
+            manager.addRenderingAttribute(.foregroundColor, value: run.color, for: textRange)
+        }
+    }
+
+    /// Marks colours stale so TextKit asks again when it next draws them.
+    ///
+    /// Lines already on screen aren't asked again: NSTextView draws each
+    /// laid-out line into a cached subview. So the visible lines in the
+    /// range are recoloured here and those subviews redrawn: a few dozen
+    /// lines, whatever the file's size. This matters when colours arrive
+    /// after the text is shown (a large file parsed in the background) and
+    /// when an edit recolours lines below it (an opened quote, say).
+    private func invalidateColors(in range: NSRange?) {
+        guard let manager = textView.textLayoutManager, let content = textView.textContentStorage else { return }
+        let length = content.textStorage?.length ?? 0
+        let target = range.map { NSIntersectionRange($0, NSRange(location: 0, length: length)) }
+            ?? NSRange(location: 0, length: length)
+        manager.invalidateRenderingAttributes(for: textRange(target) ?? content.documentRange)
+        guard let viewport = manager.textViewportLayoutController.viewportRange,
+              let visible = nsRange(viewport) else { return }
+        let overlap = NSIntersectionRange(visible, target)
+        guard overlap.length > 0 || (target.length == 0 && NSLocationInRange(target.location, visible)) else { return }
+        manager.enumerateTextLayoutFragments(from: viewport.location) { fragment in
+            guard let fragmentRange = nsRange(fragment.rangeInElement),
+                  fragmentRange.location < NSMaxRange(visible) else { return false }
+            if NSIntersectionRange(fragmentRange, target).length > 0 { applyColors(to: fragment, in: manager) }
+            return true
+        }
+        Self.redraw(textView)
+    }
+
+    /// Marks a view and everything inside it for drawing: the line
+    /// subviews NSTextView keeps are private, so they're reached this way.
+    private static func redraw(_ view: NSView) {
+        view.needsDisplay = true
+        for subview in view.subviews { redraw(subview) }
+    }
+
+    private func nsRange(_ range: NSTextRange) -> NSRange? {
+        guard let content = textView.textContentStorage else { return nil }
+        let start = content.offset(from: content.documentRange.location, to: range.location)
+        let end = content.offset(from: content.documentRange.location, to: range.endLocation)
+        return NSRange(location: start, length: max(0, end - start))
+    }
+
+    private func textRange(_ range: NSRange) -> NSTextRange? {
+        guard let content = textView.textContentStorage,
+              let start = content.location(content.documentRange.location, offsetBy: range.location),
+              let end = content.location(start, offsetBy: range.length) else { return nil }
+        return NSTextRange(location: start, end: end)
+    }
+
     // MARK: NSTextStorageDelegate
 
     public func textStorage(_ textStorage: NSTextStorage, didProcessEditing editedMask: NSTextStorageEditActions,
                             range editedRange: NSRange, changeInLength delta: Int) {
         guard editedMask.contains(.editedCharacters) else { return }
+        // Positions before the change come from the line index before it updates.
+        let oldEnd = editedRange.location + editedRange.length - delta
+        let start = position(of: editedRange.location)
+        let oldEndPosition = position(of: oldEnd)
         let before = gutter.requiredWidth
         gutter.lineIndex.update(editedRange: editedRange, delta: delta, in: textStorage.string as NSString)
+        if let coloring {
+            if replacingText {
+                coloring.textDidReset(textStorage.mutableString)
+            } else {
+                coloring.text(textStorage.mutableString, didChange: TextChange(
+                    location: editedRange.location, oldLength: editedRange.length - delta,
+                    newLength: editedRange.length, start: start, oldEnd: oldEndPosition,
+                    newEnd: position(of: NSMaxRange(editedRange))))
+            }
+        }
         gutter.needsDisplay = true
         if gutter.requiredWidth != before { needsLayout = true }
         if !configuration.wrapsLines, !replacingText {
@@ -239,6 +330,12 @@ public final class CodeEditorView: NSView, NSTextViewDelegate, @MainActor NSText
         if !replacingText {
             delegate?.editorTextDidChange(self)
         }
+    }
+
+    /// A text offset as a line and column, from the line index as it is now.
+    private func position(of offset: Int) -> TextChange.Position {
+        let line = lineIndex.line(containing: offset)
+        return TextChange.Position(line: line, column: offset - lineIndex.start(ofLine: line))
     }
 
     // MARK: NSTextViewDelegate

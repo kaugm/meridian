@@ -13,9 +13,10 @@ and the current phase file in `docs/phases/` before starting work.
 - **Swift 6.2** tools, **Swift 6 language mode**, SwiftPM only: no
   `.xcodeproj`. Builds with the Command Line Tools; Xcode is not required.
 - **Target: macOS 26+.**
-- **SwiftUI** for windows, sidebar, toolbar, menus, Settings and
-  `MenuBarExtra`; **AppKit** through `NSViewRepresentable` where SwiftUI
-  falls short (editor, terminal, diff view, very large lists). State uses
+- **SwiftUI** for windows, sidebar, toolbar, menus and Settings (no
+  `MenuBarExtra`: the app shows no menu bar icon); **AppKit** through
+  `NSViewRepresentable` where SwiftUI falls short (editor, terminal, diff
+  view, very large lists). State uses
   **Observation** (`@Observable`); no TCA or other architecture framework.
 - Services are **actors**; views talk to `@MainActor` stores that call them.
 - Dependencies are listed and justified in ARCHITECTURE §6. Don't add one
@@ -83,7 +84,7 @@ Sources/
     Files/               FilesStore, Files sidebar, FileTreeTable (NSTableView)
     Editor/              EditorStore (tabs, saving, recovery), Buffer, editor area, status strip
     Terminal/            TerminalStore, TerminalSession (SwiftTerm view), panel, TerminalProfile
-    Debug/               notification / menu bar smoke test, exec check, file tree, editor and terminal benchmarks
+    Debug/               notification smoke test, exec check, file tree, editor and terminal benchmarks
   mrd/                   CLI launcher
   MeridianCore/          Exec, ExecutionContext, SearchPath, AppSettings, ProjectConfig,
                          ProjectState, ProjectRef, LaunchRequest, MrdArguments, RecentProjects,

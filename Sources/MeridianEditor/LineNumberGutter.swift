@@ -29,11 +29,25 @@ public final class LineNumberGutter: NSView {
     var currentLine = 0 { didSet { if currentLine != oldValue { needsDisplay = true } } }
     public var markers: [GutterMarker] = [] { didSet { needsDisplay = true } }
     var font: NSFont = .monospacedDigitSystemFont(ofSize: 11, weight: .regular) { didSet { needsDisplay = true } }
+    /// Matches the text view's background; the app sets its theme's colour.
+    public var backgroundColor: NSColor = .textBackgroundColor { didSet { needsDisplay = true } }
 
     private static let markerWidth: CGFloat = 4
     private static let padding: CGFloat = 8
 
     override public var isFlipped: Bool { true }
+
+    override public init(frame: NSRect) {
+        super.init(frame: frame)
+        // Since macOS 14 views don't clip by default, and `draw` may be
+        // handed a dirty rect reaching past the gutter. Unclipped, its
+        // background fill covered the text beside it and the window's
+        // other panes.
+        clipsToBounds = true
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError("not used") }
 
     /// Wide enough for the largest line number.
     var requiredWidth: CGFloat {
@@ -43,8 +57,8 @@ public final class LineNumberGutter: NSView {
     }
 
     override public func draw(_ dirtyRect: NSRect) {
-        NSColor.textBackgroundColor.setFill()
-        dirtyRect.fill()
+        backgroundColor.setFill()
+        dirtyRect.intersection(bounds).fill()
         guard let textView, let layout = textView.textLayoutManager,
               let storage = layout.textContentManager as? NSTextContentStorage else { return }
 

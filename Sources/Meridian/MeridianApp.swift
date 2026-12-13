@@ -2,7 +2,8 @@ import SwiftUI
 import MeridianCore
 
 /// The app's scenes: the welcome window, one window per project folder, the
-/// Settings window, the exec check window and the menu bar extra.
+/// Settings window and the exec check window. There is no menu bar extra:
+/// everything lives in the project windows and the main menu.
 ///
 /// The welcome window is the first scene and always presented at launch, so
 /// there is a SwiftUI view to lend `AppModel` its `openWindow` action before
@@ -22,6 +23,7 @@ struct MeridianApp: App {
         Window("Welcome to Meridian", id: WindowID.welcome) {
             WelcomeView(model: model)
                 .registeringWindowActions(with: model)
+                .tint(PaneStyle.accent)
         }
         .windowResizability(.contentSize)
         .windowStyle(.hiddenTitleBar)
@@ -36,6 +38,8 @@ struct MeridianApp: App {
                 .registeringWindowActions(with: model)
         }
         .defaultSize(width: 1100, height: 720)
+        // The window draws its own title bar: the editor's tabs (ADR 0007).
+        .windowStyle(.hiddenTitleBar)
         .handlesExternalEvents(matching: [])
         .commands { MeridianMenus(app: model) }
 
@@ -50,17 +54,9 @@ struct MeridianApp: App {
 
         Settings {
             SettingsView(app: model)
+                .tint(PaneStyle.accent)
         }
         .handlesExternalEvents(matching: [])
-
-        MenuBarExtra(isInserted: Binding(
-            get: { model.settings.showMenuBarExtra },
-            set: { model.settings.showMenuBarExtra = $0 }
-        )) {
-            MenuBarContent(model: model)
-        } label: {
-            Label("Meridian", systemImage: "globe.americas")
-        }
     }
 }
 

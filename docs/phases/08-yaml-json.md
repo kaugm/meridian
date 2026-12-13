@@ -33,7 +33,7 @@ candidate for later.
       settings), keeping comments, anchors, block scalars and flow style;
       enabled only when the document parses; golden-file tests.
 - [ ] Diagnostics pipeline: a `Diagnostic` model → gutter markers, squiggle
-      underline, and a Problems popover (toolbar count) with click-to-jump.
+      underline, and a Problems popover (count in the status strip) with click-to-jump.
       Reused later by tofu validate.
 - [ ] Format menu + editor strip: Validate, Format Document
       (Cmd-Shift-I), Minify (JSON), Re-indent (YAML), Fold All / Unfold All,

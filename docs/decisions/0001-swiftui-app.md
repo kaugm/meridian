@@ -11,7 +11,7 @@ embedded terminal, and SwiftPM with no Xcode project.
 ## Decision
 
 - **SwiftUI** owns windows, the sidebar (`NavigationSplitView`), toolbars,
-  menus (`CommandMenu`/`CommandGroup`), Settings, `MenuBarExtra`, sheets and
+  menus (`CommandMenu`/`CommandGroup`), Settings, sheets and
   alerts. State uses **Observation** (`@Observable`), with no third-party
   architecture framework (no TCA).
 - **AppKit through `NSViewRepresentable`** where SwiftUI is not enough:
@@ -35,16 +35,16 @@ embedded terminal, and SwiftPM with no Xcode project.
 - vtx becomes **much more reusable** than it was for the TUI plan: SwiftTerm
   integration, shell integration, the cmark-gfm/WebKit Markdown preview and
   `FileWatcher` carry over almost directly (ARCHITECTURE §8).
-- An ad-hoc-signed bundle can still post `UserNotifications` and run a
-  `MenuBarExtra`. Phase 00 includes a smoke test so we find out early if
-  permissions misbehave.
+- An ad-hoc-signed bundle can still post `UserNotifications`. Phase 00
+  includes a smoke test so we find out early if permissions misbehave.
+  (A `MenuBarExtra` was planned too and later dropped: Meridian shows no
+  menu bar icon; see REQUIREMENTS.)
 - Not sandboxed, so not eligible for the App Store, which is acceptable.
 
 ## Smoke test (Phase 00)
 
-Debug › Post Test Notification and the menu bar extra (Debug › Show Menu
-Bar Extra) exercise both in the ad-hoc-signed bundle.
+Debug › Post Test Notification exercises notifications in the
+ad-hoc-signed bundle.
 
 - Notifications: _pending: run from `/Applications/Meridian.app` and record
   the alert's outcome here._
-- Menu bar extra: _pending._

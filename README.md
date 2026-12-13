@@ -6,13 +6,13 @@ profiles, in one window per project. Built with SwiftUI and AppKit; no
 Electron.
 
 Meridian is being built in phases (`docs/phases/`). Right now (Phases 03
-and 05) a project window has its final shape: a sidebar with Files, Git,
-Tofu and AWS modes, an editor area, a terminal panel, a toolbar and the
-full menu bar. The Files mode, the plain-text editor and the terminal
+and 05) a project window has its final shape: an editor with its tabs in
+the title bar, one side pane on the right (the Files, Git, Tofu and AWS modes
+or the terminal), a status bar, and the full menu bar. The Files mode, the editor and the terminal
 work: a fast file tree with filter, favorites and file operations; editor
-tabs with saving, crash recovery and outside-change detection; and
-terminal tabs running your own shell. Syntax highlighting comes in Phase
-04. Git, Tofu and AWS are placeholders until their phases; menu items for
+tabs with syntax highlighting, saving, crash recovery and outside-change
+detection; and terminal tabs running your own shell. Folding, breadcrumbs
+and the Markdown preview (the rest of Phase 04) are still to come. Git, Tofu and AWS are placeholders until their phases; menu items for
 later phases are shown but disabled. Layout is remembered per project, a
 project's `.meridian.toml` is read, and Settings (⌘,) has General, Editor,
 Terminal and Tools tabs.
@@ -52,29 +52,62 @@ Meridian too.
 | ⇧⌘1 | Welcome window |
 | Drop a folder on the Dock icon | Open it |
 
-When the last window closes, Meridian keeps running; clicking the Dock icon
-shows the welcome window.
+Launching Meridian with nothing to open reopens the folder you opened
+most recently (windows macOS restores come first). When the last window
+closes, Meridian keeps running; clicking the Dock icon reopens that folder
+too. The welcome window shows when there is no folder to reopen.
+
+## Window
+
+The window is one flat surface: the editor on the left and a single side
+pane on the right, split by a thin line you can drag to resize. The side
+pane shows the current mode (Files, Git, Tofu or AWS) or the terminal,
+whichever you chose last, at its full height. Its width and what it shows
+are remembered per project.
+
+The title bar holds the editor's tabs over the editor, each the file's
+type icon and name with the selected one on a light teal wash, and the
+side pane's bold title, at the right over the pane: Explorer, Source Control, OpenTofu, AWS or Terminal.
+No line separates it from the editor.
+
+The thin status bar along the bottom holds every control that changes the
+window. On the left: the Git branch (click it for the Git pane), the AWS
+profile the window uses, or *default* when none is chosen (click it for
+the AWS pane), the selected file's path within the project folder, and the
+caret position. On the right: the file's language, indentation, encoding
+and line endings, then the Files, Git, Tofu and AWS mode icons (click the showing mode to hide it; ⌘1–⌘4 do the same) and the
+terminal toggle (⌘J). Git, Tofu and AWS live in their panes: right-click a
+pane for its actions (the same as its menu in the menu bar). If AWS
+credential variables are set in Meridian's environment, the AWS pane
+explains it and the AWS icon shows an orange dot.
 
 ## Files
 
-The Files sidebar shows the project as a tree that loads each folder when
+The Files pane shows the project as a tree that loads each folder when
 you expand it, so even a 10k-file repository opens instantly. It follows
 the disk: files created, renamed or deleted elsewhere (a terminal, git)
-appear within about 200 ms, keeping what you had expanded.
+appear within about 200 ms, keeping what you had expanded. Each file shows
+an icon for its type.
 
-- **Ignored and hidden files**: inside a git repository, git-ignored files
-  are hidden, as are `.terraform`, `node_modules` and anything in
-  `.meridian.toml`'s `[files] exclude`. View › Show Ignored Files shows them
-  dimmed; View › Show Hidden Files (⇧⌘.) shows dotfiles. Both are
-  remembered per project, and also sit in the sidebar's footer.
-- **Filter** (⇧⌘O): type part of a name; letters only need to appear in
-  order (`vlyml` finds `values.yaml`). It searches the whole project, not
-  just the open folders, and shows matches with their folders. Esc clears it.
+- **Hidden and ignored files**: dotfiles always show (`.git` and
+  `.DS_Store` never do). Inside a git repository, git-ignored files are
+  hidden, as are `.terraform`, `node_modules` and anything in
+  `.meridian.toml`'s `[files] exclude`; View › Show Ignored Files (also in
+  the tree's context menu) shows them dimmed, remembered per project.
+- **Filter** (⇧⌘O, or the magnifying glass at the right of the Explorer
+  title): the glass expands into a field in the title row; type part of a name; letters only
+  need to appear in order (`vlyml` finds `values.yaml`). It searches the
+  whole project, not just the open folders, and shows matches with their
+  folders in the Files pane. ↓ moves into the results; Esc or the x
+  clears and closes it.
 - **Favorites**: right-click › Add to Favorites. Favorites sit above the
   tree; drag to reorder, click to reveal in the tree.
 - **Context menu**: Open, Open in Preview, Reveal in Finder, Copy Path, Copy
-  Relative Path, New File…, New Folder…, Rename…, Move to Trash…. New,
-  rename and trash can be undone with ⌘Z.
+  Relative Path, New File… (⌘N), New Folder… (⇧⌘N), Rename… (⌘R), Move to
+  Trash… (⌘⌫ in the tree). New files and folders go in the selected
+  folder, or the selected file's folder. New, rename and trash can be
+  undone with ⌘Z. The pane has no buttons: everything is a shortcut or in
+  this menu.
 - **Preview**: clicking a file shows it in an italic *preview tab*, which
   the next click replaces; double-click, Return, or editing it keeps it
   open. Binary files offer Open with Default App.
@@ -85,6 +118,7 @@ appear within about 200 ms, keeping what you had expanded.
 | → ← | Expand / collapse a folder (← on a file goes to its folder) |
 | Return or ⌘↓ | Open the file, or toggle the folder |
 | ⌘↑ | Select the parent folder |
+| ⌘⌫ | Move to Trash (asks first) |
 | Space | Quick Look |
 
 ## Editor
@@ -94,11 +128,16 @@ methods, Services, spelling-free typing and the standard Mac key bindings
 all work as in TextEdit. Smart quotes, dashes and other substitutions are
 off.
 
+- **Syntax highlighting** for YAML, JSON (and `.tfstate`), HCL (`.tf`,
+  `.tfvars`, `.hcl`), shell scripts (by extension or `#!` line, and `.env`
+  files), Markdown, Dockerfiles and TOML, in GitHub's light theme colors
+  (its dark theme in dark mode). Files over 256 KB are colored a moment
+  after they open; files over 8 MB stay plain.
 - **Tabs**: a dot marks unsaved changes. Drag tabs to reorder them; ⇧⌘[ and
   ⇧⌘] move between them, ⌘W closes one, ⇧⌘T reopens the last closed tab.
 - **Saving** is atomic and keeps the file's encoding (UTF-8, UTF-16 or
   Windows-1252, with or without a byte-order mark), line endings (LF, CRLF
-  or CR) and permissions. The status strip under the editor shows line and
+  or CR) and permissions. The status bar shows line and
   column, selection, language, indentation, encoding and line endings; the
   last three are menus that change the current file.
 - **Outside changes**: when a file changes on disk (git checkout, a
@@ -112,25 +151,27 @@ off.
   changes asks first.
 - **Editing**: Return keeps the indentation (one level more after `:`,
   `{`, `[` or `(`), Tab inserts spaces or a tab per Settings › Editor (the
-  status strip overrides it per file), ⌘] and ⌘[ shift lines right and
+  status bar overrides it per file), ⌘] and ⌘[ shift lines right and
   left, ⌘/ toggles line comments in the file's language.
-- **Large files**: files over 8 MB open in large-file mode (no wrapping or
-  current-line highlight; undoing back to the saved text doesn't clear the
+- **Large files**: files over 8 MB open in large-file mode (no wrapping,
+  syntax highlighting or current-line highlight; undoing back to the saved text doesn't clear the
   dot, only saving does). Files over 128 MB open in their default app.
 
 ## Terminal
 
-The bottom panel (⌘J, or ⌃` to jump into it and back) holds terminal tabs
-running your login shell in the project folder: zsh, bash or fish, or the
-shell set in Settings › Terminal, with your own startup files, prompt and
-`PATH`. Colors come from Terminal.app's default profile and follow light
-and dark mode; the font is set in Settings › Terminal.
+The terminal fills the side pane (⌘J, or ⌃` to jump into it and back) and holds
+terminal tabs running your login shell in the project folder: zsh, bash or
+fish, or the shell set in Settings › Terminal, with your own startup
+files, prompt and `PATH`. Colors come from Terminal.app's default profile and follow light
+and dark mode; the font is set in Settings › Terminal. Its title row has
+a new-tab button, and its tabs sit just below: ⌘J or the status bar's
+terminal button hides it.
 
 - **Tabs**: ⌘T opens one; the title follows `cd` (or shows the running
   program, like `vim` or `tofu`). Double-click a tab to rename it. With the
   terminal focused, ⌘W closes the tab and ⇧⌘[ / ⇧⌘] switch tabs. ⌘K clears
   the screen and scrollback.
-- **Open in Terminal Here** in the Files sidebar's context menu opens a
+- **Open in Terminal Here** in the Files pane's context menu opens a
   tab in that folder.
 - **AWS profile**: a tab starts with the window's AWS profile set as
   `AWS_PROFILE` (credential variables removed). Meridian never changes a
@@ -142,20 +183,24 @@ and dark mode; the font is set in Settings › Terminal.
   for bash, `XDG_DATA_DIRS` for fish). It never edits your dotfiles;
   `TERM_PROGRAM` is `Meridian`.
 - Closing a tab, a window or the app while a program runs in a terminal
-  asks first. When a shell exits, its tab stays with the exit status.
+  asks first. When a shell exits (`exit`, ⌃D), its tab closes; closing
+  the last tab hides the pane, and showing it again starts a new shell. A
+  shell that fails before its first prompt keeps its tab with the exit
+  status, as does a command Meridian ran for you (SSO login, `tofu init`).
 
 ## Shortcuts
 
 | | |
 |---|---|
-| ⌘1 ⌘2 ⌘3 ⌘4 | Sidebar: Files, Git, Tofu, AWS |
-| ⌃⌘S | Show or hide the sidebar |
-| ⌘J | Show or hide the bottom panel |
+| ⌘1 ⌘2 ⌘3 ⌘4 | Side pane: Files, Git, Tofu, AWS (again to hide) |
+| ⌃⌘S | Show or hide the side pane's current mode |
+| ⌘J | Show or hide the terminal |
 | ⌃` | Toggle the terminal (show and focus, or back to the editor) |
 | ⌘T | New terminal tab |
 | ⌘K | Clear the terminal |
 | ⇧⌘O | Filter files |
-| ⇧⌘. | Show or hide hidden files |
+| ⌘N ⇧⌘N | New file, new folder (in the selected folder) |
+| ⌘R | Rename the selected file or folder |
 | ⌘S ⇧⌘S ⌥⌘S | Save, Save As, Save All |
 | ⌘W ⇧⌘W | Close tab, close window |
 | ⇧⌘T | Reopen closed tab |
@@ -222,3 +267,8 @@ build/Meridian.app/Contents/MacOS/Meridian --benchmark-terminal /tmp/terminal.js
 
 See `CLAUDE.md` for conventions and `docs/` for requirements, architecture
 and the phase plan.
+
+## Credits
+
+File type icons are from the [Material Icon Theme](https://github.com/material-extensions/vscode-material-icon-theme)
+(MIT license, see `Resources/FileIcons/LICENSE`).

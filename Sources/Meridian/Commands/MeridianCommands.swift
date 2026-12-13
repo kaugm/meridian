@@ -52,6 +52,39 @@ enum MeridianCommands {
                                             shortcut: .init("w", modifiers: [.command, .shift])) { _ in
         NSApp.keyWindow?.performClose(nil)
     }
+    /// New File and New Folder go in the Files tree's selected folder (or
+    /// the selected file's folder, or the root). Command-N is free: the
+    /// File menu replaces New Window, which makes no sense without a folder.
+    static let newFile = MeridianAction(
+        "file.newFile", "New File…", shortcut: .init("n"),
+        isEnabled: { $0.project != nil }
+    ) { context in
+        context.project?.show(.files)
+        context.project?.files.requestNewFile()
+    }
+    static let newFolder = MeridianAction(
+        "file.newFolder", "New Folder…", shortcut: .init("n", modifiers: [.command, .shift]),
+        isEnabled: { $0.project != nil }
+    ) { context in
+        context.project?.show(.files)
+        context.project?.files.requestNewFolder()
+    }
+    static let renameFile = MeridianAction(
+        "file.rename", "Rename…", shortcut: .init("r"),
+        isEnabled: { $0.project?.files.selection?.isEmpty == false }
+    ) { context in
+        context.project?.show(.files)
+        context.project?.files.requestRename()
+    }
+    /// No menu shortcut: Command-Delete belongs to the editor (delete to
+    /// line start) and the terminal; the Files tree handles it itself.
+    static let trashFile = MeridianAction(
+        "file.trash", "Move to Trash…",
+        isEnabled: { $0.project?.files.selection?.isEmpty == false }
+    ) { context in
+        context.project?.show(.files)
+        context.project?.files.requestTrash()
+    }
     static let reopenClosedTab = MeridianAction(
         "file.reopenTab", "Reopen Closed Tab", shortcut: .init("t", modifiers: [.command, .shift]),
         isEnabled: { $0.project?.editor.canReopenClosed == true }
@@ -114,38 +147,48 @@ enum MeridianCommands {
 
     // MARK: View
 
-    /// The sidebar mode items, Command-1…4 in mode order.
+    /// The side pane's modes, Command-1…4 in mode order, also the status
+    /// bar's mode icons. Choosing the mode that is showing hides it.
     static let sidebarModes: [MeridianAction] = ProjectState.SidebarMode.allCases.enumerated().map { index, mode in
-        MeridianAction(
+        var action = MeridianAction(
             "view.mode.\(mode.rawValue)", mode.title,
             systemImage: mode.systemImage,
             shortcut: .init(KeyEquivalent(Character(String(index + 1)))),
             isChecked: { $0.project?.state.sidebarMode == mode },
             isEnabled: { $0.project != nil }
-        ) { $0.project?.show(mode) }
+        ) { $0.project?.toggle(mode) }
+        action.glyph = mode.glyph
+        return action
     }
-    static let toggleBottomPanel = MeridianAction(
-        "view.bottomPanel",
-        title: { ($0.project?.state.bottomPanelVisible ?? false) ? "Hide Bottom Panel" : "Show Bottom Panel" },
-        systemImage: "rectangle.bottomthird.inset.filled",
+    static let toggleSidebar = MeridianAction(
+        "view.sidebar",
+        title: { context in
+            let state = context.project?.state
+            let name = state?.sidebarMode.title ?? "Files"
+            return (state?.sidebarVisible ?? true) ? "Hide \(name)" : "Show \(name)"
+        },
+        systemImage: "sidebar.right",
+        shortcut: .init("s", modifiers: [.command, .control]),
+        isEnabled: { $0.project != nil }
+    ) { $0.project?.toggleSidebar() }
+    static let toggleTerminalPane = MeridianAction(
+        "view.terminalPane",
+        title: { ($0.project?.state.terminalVisible ?? false) ? "Hide Terminal" : "Show Terminal" },
+        systemImage: "apple.terminal",
         shortcut: .init("j"),
         isEnabled: { $0.project != nil }
-    ) { $0.project?.toggleBottomPanel() }
-    static let showHiddenFiles = MeridianAction(
-        "view.hiddenFiles", "Show Hidden Files",
-        shortcut: .init(".", modifiers: [.command, .shift]),
-        isChecked: { $0.project?.state.showHidden == true },
-        isEnabled: { $0.project != nil }
-    ) { $0.project?.state.showHidden.toggle() }
+    ) { $0.project?.toggleTerminalPane() }
+    /// Dotfiles always show; files git ignores are hidden until this is on.
     static let showIgnoredFiles = MeridianAction(
-        "view.ignoredFiles", "Show Ignored Files",
-        isChecked: { $0.project?.state.showIgnored == true },
+        "view.ignoredFiles",
+        title: { $0.project?.state.showIgnored == true ? "Hide Ignored Files" : "Show Ignored Files" },
         isEnabled: { $0.project != nil }
     ) { $0.project?.state.showIgnored.toggle() }
     /// Shift-Command-O, as Open Quickly in Xcode; Option-Command-F is Find
     /// and Replace in the editor.
     static let filterFiles = MeridianAction(
         "view.filterFiles", "Filter Files",
+        systemImage: "magnifyingglass",
         shortcut: .init("o", modifiers: [.command, .shift]),
         isEnabled: { $0.project != nil }
     ) { context in
@@ -225,6 +268,23 @@ enum MeridianCommands {
     static let verifyIdentity = MeridianAction("aws.verify", "Verify Identity", phase: 9)
     static let ssoLogin = MeridianAction("aws.ssoLogin", "Log In with SSO…", phase: 9)
 
+    /// Each feature mode's actions, `nil` marking a divider: its menu-bar
+    /// menu and its sidebar pane's context menu show the same list, since
+    /// the pane is where the feature lives (ADR 0006).
+    static func actions(for mode: ProjectState.SidebarMode) -> [MeridianAction?] {
+        switch mode {
+        case .files:
+            []
+        case .git:
+            [commit, nil, stageAll, unstageAll, discardAll, nil, fetch, pull, push, nil,
+             switchBranch, newBranch, showHistory]
+        case .tofu:
+            [selectWorkspace, refreshState, nil, validate, format, plan]
+        case .aws:
+            [switchProfile, verifyIdentity, ssoLogin]
+        }
+    }
+
     // MARK: Window and Help
 
     static let previousTab = MeridianAction(
@@ -277,6 +337,9 @@ private struct StandardMenus: Commands {
 
         // File. Replaces New Window: a project window without a folder makes no sense.
         CommandGroup(replacing: .newItem) {
+            ActionMenuItem(MeridianCommands.newFile, context)
+            ActionMenuItem(MeridianCommands.newFolder, context)
+            Divider()
             ActionMenuItem(MeridianCommands.openFolder, context)
             Menu("Open Recent") {
                 ForEach(app.recents.paths, id: \.self) { path in
@@ -286,6 +349,9 @@ private struct StandardMenus: Commands {
                 Button("Clear Menu") { app.clearRecents() }
                     .disabled(app.recents.paths.isEmpty)
             }
+            Divider()
+            ActionMenuItem(MeridianCommands.renameFile, context)
+            ActionMenuItem(MeridianCommands.trashFile, context)
         }
         CommandGroup(replacing: .saveItem) {
             ActionMenuItem(MeridianCommands.closeTab, context)
@@ -314,24 +380,25 @@ private struct StandardMenus: Commands {
             ActionMenuItem(MeridianCommands.shiftLeft, context)
         }
 
-        // View: modes and panels, above the system's sidebar and toolbar items.
+        // View: modes and panes, above the system's toolbar items. The side pane
+        // toggle is ours: the window lays out its own panes, so the system's
+        // Show Sidebar (`SidebarCommands`) would find no split view to act on.
         CommandGroup(before: .sidebar) {
             ForEach(MeridianCommands.sidebarModes) { ActionMenuItem($0, context) }
             Divider()
-            ActionMenuItem(MeridianCommands.toggleBottomPanel, context)
+            ActionMenuItem(MeridianCommands.toggleSidebar, context)
+            ActionMenuItem(MeridianCommands.toggleTerminalPane, context)
             ActionMenuItem(MeridianCommands.toggleTerminal, context)
             ActionMenuItem(MeridianCommands.newTerminal, context)
             ActionMenuItem(MeridianCommands.clearTerminal, context)
             Divider()
             ActionMenuItem(MeridianCommands.filterFiles, context)
-            ActionMenuItem(MeridianCommands.showHiddenFiles, context)
             ActionMenuItem(MeridianCommands.showIgnoredFiles, context)
             Divider()
             ActionMenuItem(MeridianCommands.wrapLines, context)
             ActionMenuItem(MeridianCommands.showLineNumbers, context)
             Divider()
         }
-        SidebarCommands()
         ToolbarCommands()
 
         CommandGroup(before: .windowList) {
@@ -363,36 +430,9 @@ private struct FeatureMenus: Commands {
             ActionMenuItem(MeridianCommands.previousProblem, context)
         }
 
-        CommandMenu("Git") {
-            ActionMenuItem(MeridianCommands.commit, context)
-            Divider()
-            ActionMenuItem(MeridianCommands.stageAll, context)
-            ActionMenuItem(MeridianCommands.unstageAll, context)
-            ActionMenuItem(MeridianCommands.discardAll, context)
-            Divider()
-            ActionMenuItem(MeridianCommands.fetch, context)
-            ActionMenuItem(MeridianCommands.pull, context)
-            ActionMenuItem(MeridianCommands.push, context)
-            Divider()
-            ActionMenuItem(MeridianCommands.switchBranch, context)
-            ActionMenuItem(MeridianCommands.newBranch, context)
-            ActionMenuItem(MeridianCommands.showHistory, context)
-        }
-
-        CommandMenu("Tofu") {
-            ActionMenuItem(MeridianCommands.selectWorkspace, context)
-            ActionMenuItem(MeridianCommands.refreshState, context)
-            Divider()
-            ActionMenuItem(MeridianCommands.validate, context)
-            ActionMenuItem(MeridianCommands.format, context)
-            ActionMenuItem(MeridianCommands.plan, context)
-        }
-
-        CommandMenu("AWS") {
-            ActionMenuItem(MeridianCommands.switchProfile, context)
-            ActionMenuItem(MeridianCommands.verifyIdentity, context)
-            ActionMenuItem(MeridianCommands.ssoLogin, context)
-        }
+        CommandMenu("Git") { ActionMenuItems(MeridianCommands.actions(for: .git), context) }
+        CommandMenu("Tofu") { ActionMenuItems(MeridianCommands.actions(for: .tofu), context) }
+        CommandMenu("AWS") { ActionMenuItems(MeridianCommands.actions(for: .aws), context) }
 
         CommandMenu("Debug") {
             ActionMenuItem(MeridianCommands.postTestNotification, context)
@@ -414,13 +454,34 @@ extension ProjectState.SidebarMode {
         }
     }
 
-    /// The SF Symbol in the mode switcher.
+    /// The bold title at the top of the side pane while the mode shows.
+    var paneTitle: String {
+        switch self {
+        case .files: "Explorer"
+        case .git: "Source Control"
+        case .tofu: "OpenTofu"
+        case .aws: "AWS"
+        }
+    }
+
+    /// The SF Symbol for the mode, used where a drawn `glyph` can't go
+    /// (`ContentUnavailableView`).
     var systemImage: String {
         switch self {
         case .files: "folder"
         case .git: "arrow.triangle.branch"
-        case .tofu: "square.stack.3d.up"
+        case .tofu: "cube"
         case .aws: "cloud"
+        }
+    }
+
+    /// The drawn icon in the mode switcher, for modes whose tool's own mark
+    /// has no SF Symbol: VS Code's source-control icon and OpenTofu's cube.
+    var glyph: ModeGlyph? {
+        switch self {
+        case .git: .git
+        case .tofu: .tofu
+        case .files, .aws: nil
         }
     }
 

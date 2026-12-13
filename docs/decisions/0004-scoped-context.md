@@ -11,7 +11,8 @@ session, goes through one `Exec` layer that applies the window's
 - **AWS**: sets `AWS_PROFILE`, and **removes** `AWS_ACCESS_KEY_ID`,
   `AWS_SECRET_ACCESS_KEY` and `AWS_SESSION_TOKEN`, which would otherwise
   silently override the profile. If Meridian itself was launched with them
-  (for example from a shell through `mrd`), the toolbar shows a warning.
+  (for example from a shell through `mrd`), the AWS pane shows a warning
+  and its sidebar icon an orange dot (ADR 0006).
 - **Terminal sessions** get the context when they are created. Changing the
   profile afterwards marks open terminals as *stale*, with a banner offering
   **New terminal with <profile>**. Meridian never injects commands into a

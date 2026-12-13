@@ -17,28 +17,30 @@ public struct ProjectState: Codable, Equatable, Sendable {
         public var id: String { rawValue }
     }
 
-    /// Default and limits for the bottom panel's height, in points.
-    public static let defaultPanelHeight: Double = 220
-    public static let minPanelHeight: Double = 80
-    /// Default sidebar width, in points.
-    public static let defaultSidebarWidth: Double = 240
+    /// Default and limits for the width of the side pane on the right,
+    /// which holds either the current mode's content (Files…AWS) or the
+    /// terminal.
+    public static let defaultPaneWidth: Double = 360
+    public static let minPaneWidth: Double = 220
+    public static let maxPaneWidth: Double = 900
 
     /// The project folder this state belongs to, kept for debugging (the
     /// file name is only a hash).
     public var path: String
     public var sidebarMode: SidebarMode
+    /// Whether the side pane shows the mode's content. At most one of this
+    /// and `terminalVisible` is true: each fills the whole pane (ADR 0007).
     public var sidebarVisible: Bool
-    public var sidebarWidth: Double
-    public var bottomPanelVisible: Bool
-    public var bottomPanelHeight: Double
+    /// Whether the side pane shows the terminal.
+    public var terminalVisible: Bool
+    /// The side pane's width; it shows when either is visible.
+    public var paneWidth: Double
     /// The profile picked for this project, overriding `.meridian.toml`'s default.
     public var awsProfile: String?
     /// The tofu workspace being viewed (`TF_WORKSPACE`), per ADR 0004.
     public var tofuWorkspace: String?
     /// Favorite files and folders (relative paths), in the user's order.
     public var favorites: [String]
-    /// View › Show Hidden Files.
-    public var showHidden: Bool
     /// View › Show Ignored Files.
     public var showIgnored: Bool
 
@@ -46,25 +48,21 @@ public struct ProjectState: Codable, Equatable, Sendable {
         path: String,
         sidebarMode: SidebarMode = .files,
         sidebarVisible: Bool = true,
-        sidebarWidth: Double = ProjectState.defaultSidebarWidth,
-        bottomPanelVisible: Bool = false,
-        bottomPanelHeight: Double = ProjectState.defaultPanelHeight,
+        terminalVisible: Bool = false,
+        paneWidth: Double = ProjectState.defaultPaneWidth,
         awsProfile: String? = nil,
         tofuWorkspace: String? = nil,
         favorites: [String] = [],
-        showHidden: Bool = false,
         showIgnored: Bool = false
     ) {
         self.path = path
         self.sidebarMode = sidebarMode
-        self.sidebarVisible = sidebarVisible
-        self.sidebarWidth = sidebarWidth
-        self.bottomPanelVisible = bottomPanelVisible
-        self.bottomPanelHeight = bottomPanelHeight
+        self.sidebarVisible = sidebarVisible && !terminalVisible
+        self.terminalVisible = terminalVisible
+        self.paneWidth = paneWidth
         self.awsProfile = awsProfile
         self.tofuWorkspace = tofuWorkspace
         self.favorites = favorites
-        self.showHidden = showHidden
         self.showIgnored = showIgnored
     }
 
@@ -75,14 +73,30 @@ public struct ProjectState: Codable, Equatable, Sendable {
         // An unknown mode (from a newer build) falls back rather than failing the whole file.
         sidebarMode = (try? c.decodeIfPresent(SidebarMode.self, forKey: .sidebarMode)) ?? defaults.sidebarMode
         sidebarVisible = try c.decodeIfPresent(Bool.self, forKey: .sidebarVisible) ?? defaults.sidebarVisible
-        sidebarWidth = try c.decodeIfPresent(Double.self, forKey: .sidebarWidth) ?? defaults.sidebarWidth
-        bottomPanelVisible = try c.decodeIfPresent(Bool.self, forKey: .bottomPanelVisible) ?? defaults.bottomPanelVisible
-        bottomPanelHeight = try c.decodeIfPresent(Double.self, forKey: .bottomPanelHeight) ?? defaults.bottomPanelHeight
+        // Builds before the terminal moved to the right kept it in a bottom
+        // panel; whether it showed still applies, its height does not.
+        let legacy = try decoder.container(keyedBy: LegacyKeys.self)
+        terminalVisible = try c.decodeIfPresent(Bool.self, forKey: .terminalVisible)
+            ?? legacy.decodeIfPresent(Bool.self, forKey: .bottomPanelVisible)
+            ?? defaults.terminalVisible
+        // Builds before the single side pane had a sidebar on the left and
+        // a terminal on the right; the terminal's width suits the new pane.
+        paneWidth = try c.decodeIfPresent(Double.self, forKey: .paneWidth)
+            ?? legacy.decodeIfPresent(Double.self, forKey: .terminalWidth)
+            ?? defaults.paneWidth
+        // Builds before the terminal filled the pane could show both, one
+        // over the other; the terminal, the one opened last, wins.
+        if terminalVisible { sidebarVisible = false }
         awsProfile = try c.decodeIfPresent(String.self, forKey: .awsProfile)
         tofuWorkspace = try c.decodeIfPresent(String.self, forKey: .tofuWorkspace)
         favorites = try c.decodeIfPresent([String].self, forKey: .favorites) ?? []
-        showHidden = try c.decodeIfPresent(Bool.self, forKey: .showHidden) ?? defaults.showHidden
         showIgnored = try c.decodeIfPresent(Bool.self, forKey: .showIgnored) ?? defaults.showIgnored
+    }
+
+    /// Keys only older files have.
+    private enum LegacyKeys: String, CodingKey {
+        case bottomPanelVisible
+        case terminalWidth
     }
 }
 

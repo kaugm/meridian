@@ -14,6 +14,20 @@ let libraries = [
     "MeridianTofu",
 ]
 
+/// SwiftTreeSitter and one product per grammar (ADR 0003). Their own query
+/// files are not used: `MeridianSyntax` carries its own, so no resource
+/// bundles need to ship inside the app.
+let syntaxDependencies: [Target.Dependency] = [
+    .product(name: "SwiftTreeSitter", package: "SwiftTreeSitter"),
+    .product(name: "TreeSitterJSON", package: "tree-sitter-json"),
+    .product(name: "TreeSitterYAML", package: "tree-sitter-yaml"),
+    .product(name: "TreeSitterHCL", package: "tree-sitter-hcl"),
+    .product(name: "TreeSitterBash", package: "tree-sitter-bash"),
+    .product(name: "TreeSitterMarkdown", package: "tree-sitter-markdown"),
+    .product(name: "TreeSitterDockerfile", package: "tree-sitter-dockerfile"),
+    .product(name: "TreeSitterTOML", package: "tree-sitter-toml"),
+]
+
 let package = Package(
     name: "Meridian",
     platforms: [.macOS(.v26)],
@@ -26,6 +40,20 @@ let package = Package(
         .package(url: "https://github.com/dduan/TOMLDecoder.git", from: "0.4.5"),
         // The embedded terminal (ARCHITECTURE §6): proven in vtx. App target only.
         .package(url: "https://github.com/migueldeicaza/SwiftTerm", from: "1.2.0"),
+        // Highlighting (ARCHITECTURE §6, ADR 0003): tree-sitter and the
+        // grammars Meridian ships. MeridianSyntax only.
+        .package(url: "https://github.com/ChimeHQ/SwiftTreeSitter", from: "0.25.0"),
+        .package(url: "https://github.com/tree-sitter/tree-sitter-json", from: "0.24.8"),
+        // Exactly 0.7.0: from 0.7.1 its manifest adds `src/scanner.c` only if
+        // `FileManager` finds it relative to the working directory, which is
+        // not the package's when SwiftPM reads it, so the scanner is dropped
+        // and linking fails.
+        .package(url: "https://github.com/tree-sitter-grammars/tree-sitter-yaml", exact: "0.7.0"),
+        .package(url: "https://github.com/tree-sitter-grammars/tree-sitter-hcl", from: "1.2.0"),
+        .package(url: "https://github.com/tree-sitter/tree-sitter-bash", from: "0.25.1"),
+        .package(url: "https://github.com/tree-sitter-grammars/tree-sitter-markdown", from: "0.5.4"),
+        .package(url: "https://github.com/camdencheek/tree-sitter-dockerfile", from: "0.2.0"),
+        .package(url: "https://github.com/tree-sitter-grammars/tree-sitter-toml", from: "0.7.0"),
     ],
     targets: [
         .executableTarget(
@@ -39,9 +67,11 @@ let package = Package(
         ),
     ]
     + libraries.map { name in
-        name == "MeridianCore"
-            ? .target(name: name, dependencies: ["TOMLDecoder"])
-            : .target(name: name)
+        switch name {
+        case "MeridianCore": .target(name: name, dependencies: ["TOMLDecoder"])
+        case "MeridianSyntax": .target(name: name, dependencies: syntaxDependencies)
+        default: .target(name: name)
+        }
     }
     + libraries.map { .testTarget(name: "\($0)Tests", dependencies: [.target(name: $0)]) },
     swiftLanguageModes: [.v6]

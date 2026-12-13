@@ -43,17 +43,43 @@ it disagrees with the brief, **this file wins**.
 
 ## Window layout
 
-- **Sidebar** with modes: Files · Git · Tofu · AWS.
-- **Editor area** with tabs.
-- **Bottom panel** holding the embedded terminal.
-- **Toolbar**: project, branch, AWS profile and tofu workspace, each with a
-  clickable menu.
+- **Editor** on the left, showing one file at a time.
+- **One side pane** on the right: the current mode (Files · Git · Tofu ·
+  AWS) or the terminal, whichever was chosen last, filling the pane's
+  height. The terminal is never at the bottom of the window
+  ([ADR 0007](decisions/0007-single-side-pane.md)).
+- **Flat**: one background, split by draggable hairlines, not a
+  translucent split view ([ADR 0006](decisions/0006-flat-pane-layout.md)).
+- **Theme**: a white background, one calm teal accent for what is
+  selected or active, GitHub's Primer syntax colours, and Material Icon
+  Theme file type icons in the tree and tabs
+  ([ADR 0008](decisions/0008-theme-and-file-icons.md)).
+- **Title bar**: the editor's tabs over the editor, and the side pane's
+  title over the pane, aligned right. Each tab is the file's type icon and name;
+  the selected one sits on a light wash of the accent, the others have
+  none. No separator line between the
+  title bar and the editor or pane.
+- **Pane titles**: in the title bar, the name in bold: Explorer, Source
+  Control, OpenTofu, AWS, Terminal. The Explorer's title has the file
+  filter's magnifying glass at the far right; the Terminal's has New
+  Terminal.
+- **Status bar**: a thin bar along the bottom holds the controls that
+  switch the side pane (mode icons and terminal toggle, all drawn the same
+  size) and the status
+  (Git branch, AWS profile or "default", the file's path in the project,
+  caret, file format). Each feature's own actions live in its
+  pane, whose context menu matches its menu-bar menu.
 - No inspector panel. Details show in the main area or in popovers.
+- **Launch** reopens the most recently opened folder (after restoring any
+  windows); the welcome window shows only when there is no folder to open.
 
 ## Files
 
-- A lazy **sidebar tree** with git status badges, a filter field, a
-  hidden-files toggle and a **Favorites** (bookmarks) section.
+- A lazy **sidebar tree** with git status badges and a **Favorites**
+  (bookmarks) section; the filter is a magnifying glass at the right of
+  the Explorer's title row that expands into a field in that row. Dotfiles
+  always show. The pane has no buttons: file operations are keyboard
+  shortcuts (⌘N, ⇧⌘N, ⌘R, ⌘⌫) and context-menu items.
 - Single-click previews a file (a preview tab, replaced on the next
   single-click). Double-click opens it as a permanent tab.
 - Previews for Markdown (rendered), JSON, YAML, HCL, plain text and other
@@ -83,9 +109,10 @@ it disagrees with the brief, **this file wins**.
   commands *and* new sessions in the embedded terminal. It never touches the
   user's other shells or `~/.aws`.
 - **Remembered per project** and always visible: profile, account ID and
-  SSO/credential expiry, in the toolbar.
-- **Menu bar extra** showing the active profile and SSO expiry, with
-  one-click re-login.
+  SSO/credential expiry, in the AWS pane.
+- **No menu bar extra.** Meridian puts no icon in the menu bar; the AWS
+  pane shows the profile and expiry, with one-click re-login, and
+  notifications warn before expiry.
 - Secrets are never read into the app's own values, displayed or logged.
 
 ## OpenTofu (carried over)

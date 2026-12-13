@@ -5,7 +5,8 @@ import UserNotifications
 /// Receives the AppKit events SwiftUI has no scene API for: `meridian://`
 /// URLs from `mrd`, folders dropped on the Dock icon, `--project` launch
 /// arguments and Dock-icon clicks with no window open. Each becomes a call on
-/// the shared `AppModel`.
+/// the shared `AppModel`. A launch with nothing to open reopens the most
+/// recent folder.
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCenterDelegate {
     /// The app-wide model; scenes reach it through the delegate adaptor.
@@ -24,6 +25,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
             TerminalBenchmark.run(output: URL(fileURLWithPath: arguments[index + 1]), app: model)
         } else if let request = LaunchRequest(arguments: arguments) {
             model.open(request)
+        } else {
+            model.openMostRecentAtLaunch()
         }
     }
 
@@ -39,15 +42,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
     }
 
     /// Keeps the app running with no windows, like a document app: the Dock
-    /// icon, `mrd` and the menu bar extra can all bring a window back.
+    /// icon, `mrd` and the main menu can all bring a window back.
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {
         false
     }
 
-    /// A Dock-icon click with no visible window shows the welcome window.
+    /// A Dock-icon click with no visible window reopens the most recent
+    /// folder (or shows the welcome window when there is none). Returning
+    /// false then keeps SwiftUI from also opening its first scene, the
+    /// welcome window, on top.
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows: Bool) -> Bool {
-        if !hasVisibleWindows { model.showWelcome() }
-        return true
+        guard !hasVisibleWindows else { return true }
+        model.openMostRecent()
+        return false
     }
 
     // MARK: Opening

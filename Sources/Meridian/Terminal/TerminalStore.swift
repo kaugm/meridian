@@ -23,8 +23,10 @@ final class TerminalStore {
 
     /// The window, for sheets.
     @ObservationIgnored weak var window: NSWindow?
-    /// Shows the bottom panel; set by `ProjectModel`.
+    /// Shows the terminal pane; set by `ProjectModel`.
     @ObservationIgnored var showPanel: () -> Void = {}
+    /// Hides the terminal pane once its last tab closes; set by `ProjectModel`.
+    @ObservationIgnored var hidePanel: () -> Void = {}
     /// The window's current scope; set by `ProjectModel`.
     @ObservationIgnored var context: () -> ExecutionContext = { ExecutionContext() }
     @ObservationIgnored private let root: String
@@ -86,6 +88,9 @@ final class TerminalStore {
 
     private func add(_ session: TerminalSession) {
         session.view.applyAppearance(font: settings.terminalFont)
+        if session.kind == .shell {
+            session.onExit = { [weak self] in self?.shellExited($0) }
+        }
         sessions.append(session)
         selectedID = session.id
         pendingFocus = session.id
@@ -141,22 +146,42 @@ final class TerminalStore {
         if let window { alert.beginSheetModal(for: window, completionHandler: handler) } else { handler(alert.runModal()) }
     }
 
-    /// Closes a tab, ending its process.
+    /// Closes a tab, ending its process. Closing the last tab hides the
+    /// pane, so an empty pane is never left on screen; showing it again
+    /// opens a fresh shell (`focus()`).
     func close(_ session: TerminalSession) {
         guard let index = sessions.firstIndex(where: { $0.id == session.id }) else { return }
+        session.onExit = nil
         session.terminate()
         session.view.removeFromSuperview()
         sessions.remove(at: index)
         if selectedID == session.id {
             selectedID = sessions.isEmpty ? nil : sessions[min(index, sessions.count - 1)].id
         }
-        if sessions.isEmpty { poll?.cancel(); poll = nil }
+        if sessions.isEmpty {
+            poll?.cancel()
+            poll = nil
+            hidePanel()
+        }
     }
 
-    /// Ends every process; the window is closing.
+    /// A shell tab's shell ended (`exit`, Control-D). Once the shell reached
+    /// a prompt, or it exited cleanly, the user ended it: close the tab as
+    /// other terminals do. A shell that failed before its first prompt keeps
+    /// its tab, with the exit banner and whatever it printed.
+    private func shellExited(_ session: TerminalSession) {
+        guard session.hasIntegration || session.exitStatus == 0 else { return }
+        close(session)
+    }
+
+    /// Ends every process; the window is closing. Tabs stay in place (and
+    /// the pane's visibility is kept for next time).
     func shutdown() {
         poll?.cancel()
-        sessions.forEach { $0.terminate() }
+        sessions.forEach {
+            $0.onExit = nil
+            $0.terminate()
+        }
     }
 
     /// "Started with <profile>. New Terminal with <profile>": replaces a

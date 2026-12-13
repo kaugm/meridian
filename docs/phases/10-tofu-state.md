@@ -9,7 +9,7 @@ backends)
 ## Scope
 
 **In:** `MeridianTofu` (detection, workspace and state models), the Tofu
-sidebar (roots › workspaces › state tree), the toolbar workspace item,
+sidebar (roots › workspaces › state tree), the Tofu pane's workspace line,
 scoped workspace viewing vs confirmed switching, `tofu init` handling, the
 state tree with search, and the resource inspector with sensitive masking.
 
@@ -23,7 +23,7 @@ state tree with search, and the resource inspector with sensitive masking.
 - [ ] Init state: detect a missing `.terraform` or lock mismatch and offer
       `tofu init` (confirmed), run interactively in a terminal tab.
 - [ ] Workspaces: `tofu workspace list` / `show`. **View** sets
-      `TF_WORKSPACE` in the window context (toolbar `◇ staging`);
+      `TF_WORKSPACE` in the window context (Tofu pane `◇ staging`);
       **Switch for this folder** runs `tofu workspace select` after an
       alert explaining it affects all terminals; create and delete
       workspace (typed confirm).

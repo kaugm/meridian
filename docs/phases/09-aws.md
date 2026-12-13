@@ -8,9 +8,9 @@ expires, and re-login easily, all scoped to Meridian's own processes.
 ## Scope
 
 **In:** `MeridianAWS` (INI reader, profile model, STS, SSO expiry), the AWS
-sidebar mode, the toolbar profile item, per-project persistence, the
-`ExecutionContext` update and stale terminals, the `MenuBarExtra`, and
-expiry notifications.
+sidebar mode with its profile line, per-project persistence, the
+`ExecutionContext` update and stale terminals, and expiry notifications.
+No menu bar extra (REQUIREMENTS).
 
 **Out:** browsing AWS resources (not a goal).
 
@@ -33,11 +33,10 @@ expiry notifications.
 - [ ] SSO: expiry from `~/.aws/sso/cache` with the minimal Decodable
       (ADR 0004); **Log in with SSO** runs `aws sso login --profile X`
       through `TerminalStore.runInteractive`, then re-verifies.
-- [ ] Toolbar item `☁ profile · account · 3h12m`, with a warning style
-      when expired or when env credentials were detected at launch.
-- [ ] `MenuBarExtra`: the frontmost project's profile and countdown,
-      Verify, Re-login, and a Switch submenu. Hidden when no profile is
-      active (setting).
+- [ ] A line at the top of the AWS pane, `☁ profile · account · 3h12m`,
+      with a warning style when expired or when env credentials were
+      detected at launch (no toolbar items, ADR 0006; the pane already
+      shows the credential warning).
 - [ ] Notifier: 15 minutes before SSO expiry and at expiry (once each per
       session).
 - [ ] Tests: INI fixtures (comments, odd spacing, sso-session
@@ -51,7 +50,7 @@ expiry notifications.
 - [ ] Switching profiles in one window doesn't affect another window or
       any shell outside Meridian.
 - [ ] An expired SSO session shows clearly, and re-login is two clicks.
-- [ ] The menu bar extra and notifications work in the installed app.
+- [ ] Notifications work in the installed app.
 
 ## Kickoff prompt
 

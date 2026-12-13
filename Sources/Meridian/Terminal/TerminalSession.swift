@@ -44,6 +44,9 @@ final class TerminalSession: Identifiable {
     @ObservationIgnored let view: TerminalSessionView
     @ObservationIgnored private var delegateProxy: DelegateProxy?
     @ObservationIgnored private var exitWaiters: [CheckedContinuation<Int32, Never>] = []
+    /// Called once when the process ends; `TerminalStore` uses it to close
+    /// shell tabs the user exited.
+    @ObservationIgnored var onExit: ((TerminalSession) -> Void)?
 
     init(kind: Kind, directory: String, startedProfile: String?) {
         self.kind = kind
@@ -132,6 +135,7 @@ final class TerminalSession: Identifiable {
         let waiters = exitWaiters
         exitWaiters = []
         waiters.forEach { $0.resume(returning: exitStatus ?? 0) }
+        onExit?(self)
     }
 
     private static let localHost: String = {

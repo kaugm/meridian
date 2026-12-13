@@ -22,6 +22,34 @@
 - **Markdown preview**: cmark-gfm rendered into a `WKWebView` with page
   scripts off, ported from vtx's `MarkdownPane`.
 
+## Highlighting (Phase 04)
+
+- **Our own highlight queries** (`MeridianSyntax/HighlightQueries.swift`),
+  not the grammars' bundled `highlights.scm`. The bundled files target
+  different capture vocabularies (nvim-treesitter, Helix), and some grammar
+  packages don't ship them as SwiftPM resources. Ours map every capture to
+  one of 14 `SyntaxRole`s and are compiled and checked by the tests.
+- *(Superseded by [ADR 0008](0008-theme-and-file-icons.md): the editor
+  now uses GitHub's Primer light and dark palettes.)*
+  **Colours come from the terminal's ANSI palette**, not built-in themes:
+  keywords magenta, strings green, numbers and constants cyan, keys and
+  headings blue, types red, functions and labels yellow, comments bright
+  black. The editor then reads like the terminal beside it. Each colour is
+  dynamic: for the current appearance it keeps its hue and darkens or
+  lightens until it has 4.5:1 contrast with the editor background, so
+  light and dark both work with any palette. This replaces the "built-in
+  light and dark themes" in the Phase 04 plan.
+- **Rendering attributes**, not text-storage attributes: TextKit 2 asks for
+  colours per laid-out line, so only visible lines are ever coloured,
+  and colouring never touches undo or the dirty state.
+- **Parsing**: up to 256 KB synchronously on open; larger files parse in
+  the background and stay plain until the tree arrives. Edits reparse
+  incrementally on the main actor (measured ~4 ms per keystroke in a 5 MB
+  YAML), which keeps the tree and the text always in step.
+- Markdown uses the block grammar only (headings, fences, lists, quotes);
+  the inline grammar (emphasis, code spans, links in text) isn't injected
+  yet.
+
 ## Consequences
 
 C grammars add 1–3 MB to the app. Grammars load lazily, so launch time is

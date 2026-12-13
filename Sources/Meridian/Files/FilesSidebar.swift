@@ -2,8 +2,11 @@ import AppKit
 import MeridianCore
 import SwiftUI
 
-/// The Files sidebar mode: a filter field, the Favorites section, the file
-/// tree, and a footer with the hidden/ignored toggles.
+/// The Files sidebar mode: the Favorites section over the file tree, and
+/// nothing else. The pane's title row ("Explorer") holds the filter's
+/// magnifying glass, which expands into `FileFilterField`; every file
+/// operation is a keyboard shortcut or a context-menu item, so the tree
+/// carries no buttons (ADR 0006, ADR 0007).
 ///
 /// The tree is an `NSTableView` of flat `FileRow`s (`FileTreeTable`, ADR
 /// 0005). Selection is by path, so it survives reloads; selecting previews,
@@ -11,7 +14,7 @@ import SwiftUI
 struct FilesSidebar: View {
     @Bindable var project: ProjectModel
     let app: AppModel
-    /// The same store as `project.files`, bindable for the filter field and selection.
+    /// The same store as `project.files`, bindable for the selection.
     @Bindable var files: FilesStore
 
     init(project: ProjectModel, app: AppModel) {
@@ -21,9 +24,6 @@ struct FilesSidebar: View {
     }
 
     @Environment(\.undoManager) private var undoManager
-    @FocusState private var filterFocused: Bool
-    @State private var prompt: NamePrompt?
-    @State private var trashCandidate: String?
     @State private var operationError: String?
 
     private var context: ActionContext { ActionContext(app: app, project: project) }
@@ -33,16 +33,10 @@ struct FilesSidebar: View {
     }
 
     private var content: some View {
-        VStack(spacing: 0) {
-            filterField
-            list
-            Divider()
-            footer
-        }
-        .onChange(of: files.filterFocusRequest) { filterFocused = true }
-        .onChange(of: files.selection) { _, selection in
-            if let selection { project.preview(selection) }
-        }
+        list
+            .onChange(of: files.selection) { _, selection in
+                if let selection { project.preview(selection) }
+            }
     }
 
     // MARK: Dialogs
@@ -54,11 +48,11 @@ struct FilesSidebar: View {
     }
 
     private var isPrompting: Binding<Bool> {
-        Binding(get: { prompt != nil }, set: { if !$0 { prompt = nil } })
+        Binding(get: { files.namePrompt != nil }, set: { if !$0 { files.namePrompt = nil } })
     }
 
     private var isConfirmingTrash: Binding<Bool> {
-        Binding(get: { trashCandidate != nil }, set: { if !$0 { trashCandidate = nil } })
+        Binding(get: { files.trashCandidate != nil }, set: { if !$0 { files.trashCandidate = nil } })
     }
 
     private var hasError: Binding<Bool> {
@@ -66,17 +60,17 @@ struct FilesSidebar: View {
     }
 
     private func namePrompt(_ view: some View) -> some View {
-        view.alert(prompt?.title ?? "", isPresented: isPrompting, presenting: prompt) { (current: NamePrompt) in
+        view.alert(files.namePrompt?.title ?? "", isPresented: isPrompting, presenting: files.namePrompt) { (current: FileNamePrompt) in
             NamePromptFields(prompt: current) { name in commit(current, name: name) }
-        } message: { (current: NamePrompt) in
+        } message: { (current: FileNamePrompt) in
             Text(current.message)
         }
     }
 
     private func trashConfirmation(_ view: some View) -> some View {
-        let name = trashCandidate.map { ($0 as NSString).lastPathComponent } ?? ""
+        let name = files.trashCandidate.map { ($0 as NSString).lastPathComponent } ?? ""
         return view.confirmationDialog("Move “\(name)” to the Trash?", isPresented: isConfirmingTrash,
-                                       presenting: trashCandidate) { (path: String) in
+                                       presenting: files.trashCandidate) { (path: String) in
             Button("Move to Trash", role: .destructive) { trash(path) }
             Button("Cancel", role: .cancel) {}
         } message: { (_: String) in
@@ -90,46 +84,6 @@ struct FilesSidebar: View {
         } message: {
             Text(operationError ?? "")
         }
-    }
-
-    // MARK: Filter
-
-    private var filterField: some View {
-        HStack(spacing: 6) {
-            Image(systemName: "line.3.horizontal.decrease")
-                .foregroundStyle(.secondary)
-            TextField("Filter", text: $files.query)
-                .textFieldStyle(.plain)
-                .focused($filterFocused)
-                .onKeyPress(.escape) {
-                    files.query = ""
-                    filterFocused = false
-                    return .handled
-                }
-                .onKeyPress(.downArrow) {
-                    // Move into the results with the keyboard.
-                    filterFocused = false
-                    return .handled
-                }
-            if files.isIndexing {
-                ProgressView().controlSize(.mini)
-            }
-            if !files.query.isEmpty {
-                Button {
-                    files.query = ""
-                } label: {
-                    Image(systemName: "xmark.circle.fill")
-                }
-                .buttonStyle(.borderless)
-                .foregroundStyle(.secondary)
-                .help("Clear Filter")
-            }
-        }
-        .padding(.horizontal, 8)
-        .padding(.vertical, 5)
-        .background(.quaternary.opacity(0.6), in: .rect(cornerRadius: 6))
-        .padding(.horizontal, 10)
-        .padding(.bottom, 6)
     }
 
     // MARK: List
@@ -151,6 +105,7 @@ struct FilesSidebar: View {
                     rows: files.displayedRows,
                     selection: $files.selection,
                     favorites: Set(project.state.favorites),
+                    focusRequest: files.treeFocusRequest,
                     actions: treeActions
                 )
             }
@@ -191,6 +146,7 @@ struct FilesSidebar: View {
             activate: { activate($0) },
             fileURL: { url($0) },
             selectParent: { files.selectParent() },
+            trash: { files.requestTrash($0) },
             menu: { menu(for: $0) }
         )
     }
@@ -254,47 +210,23 @@ struct FilesSidebar: View {
         }
         let folder = isFolder ? path : FileEntry.parent(of: path)
         items += [
-            .action("New File…") { prompt = .newFile(in: folder) },
-            .action("New Folder…") { prompt = .newFolder(in: folder) },
+            .action("New File…", shortcut: .init("n")) { files.requestNewFile(in: folder) },
+            .action("New Folder…", shortcut: .init("n", [.command, .shift])) { files.requestNewFolder(in: folder) },
         ]
         if !path.isEmpty {
             items += [
                 .separator,
-                .action("Rename…") { prompt = .rename(path) },
-                .action("Move to Trash…", isDestructive: true) { trashCandidate = path },
+                .action("Rename…", shortcut: .init("r")) { files.requestRename(path) },
+                .action("Move to Trash…", isDestructive: true, shortcut: .init("\u{8}")) { files.requestTrash(path) },
             ]
         }
+        items += [
+            .separator,
+            .action(MeridianCommands.showIgnoredFiles.title(context)) {
+                MeridianCommands.showIgnoredFiles.perform(context)
+            },
+        ]
         return items
-    }
-
-    // MARK: Footer
-
-    private var footer: some View {
-        HStack(spacing: 12) {
-            Toggle(isOn: $project.state.showHidden) {
-                Image(systemName: project.state.showHidden ? "eye" : "eye.slash")
-            }
-            .help("Show Hidden Files (⇧⌘.)")
-            Toggle(isOn: $project.state.showIgnored) {
-                Image(systemName: "line.diagonal.arrow")
-            }
-            .help("Show Ignored Files")
-            Spacer()
-            Menu {
-                Button("New File…") { prompt = .newFile(in: "") }
-                Button("New Folder…") { prompt = .newFolder(in: "") }
-            } label: {
-                Image(systemName: "plus")
-            }
-            .menuIndicator(.hidden)
-            .fixedSize()
-            .help("New File or Folder at the Project Root")
-        }
-        .toggleStyle(.button)
-        .buttonStyle(.borderless)
-        .controlSize(.small)
-        .padding(.horizontal, 10)
-        .padding(.vertical, 6)
     }
 
     // MARK: Operations
@@ -309,7 +241,7 @@ struct FilesSidebar: View {
     }
 
     /// Carries out a confirmed name prompt and registers its undo.
-    private func commit(_ prompt: NamePrompt, name: String) {
+    private func commit(_ prompt: FileNamePrompt, name: String) {
         let folder = prompt.folder
         if case .rename(let path) = prompt, name == (path as NSString).lastPathComponent { return }
         if let problem = FileOperations.validate(name, in: url(folder)) {
@@ -386,33 +318,15 @@ private struct FavoriteRow: View {
                 .lineLimit(1)
                 .help(path)
         } icon: {
-            Image(systemName: isDirectory == true ? "folder" : FileIcon.symbol(for: path))
+            FileIconView(name: (path as NSString).lastPathComponent, isDirectory: isDirectory == true)
         }
-    }
-}
-
-/// SF Symbols for common infrastructure file types.
-enum FileIcon {
-    static func symbol(for name: String) -> String {
-        let lower = name.lowercased()
-        switch (lower as NSString).pathExtension {
-        case "tf", "tofu", "hcl", "tfvars": return "square.stack.3d.up"
-        case "yaml", "yml", "json", "toml": return "curlybraces"
-        case "md", "markdown": return "doc.richtext"
-        case "sh", "bash", "zsh": return "terminal"
-        case "png", "jpg", "jpeg", "gif", "svg", "icns": return "photo"
-        default: break
-        }
-        if lower == "dockerfile" || lower.hasPrefix("dockerfile.") { return "shippingbox" }
-        if lower == "makefile" { return "hammer" }
-        return "doc.text"
     }
 }
 
 // MARK: - Name prompts
 
 /// A file operation waiting for a name: New File, New Folder or Rename.
-private enum NamePrompt: Identifiable {
+enum FileNamePrompt: Identifiable {
     case newFile(in: String)
     case newFolder(in: String)
     case rename(String)
@@ -463,11 +377,11 @@ private enum NamePrompt: Identifiable {
 
 /// The text field and buttons inside a name prompt's alert.
 private struct NamePromptFields: View {
-    let prompt: NamePrompt
+    let prompt: FileNamePrompt
     let commit: (String) -> Void
     @State private var name: String
 
-    init(prompt: NamePrompt, commit: @escaping (String) -> Void) {
+    init(prompt: FileNamePrompt, commit: @escaping (String) -> Void) {
         self.prompt = prompt
         self.commit = commit
         _name = State(initialValue: prompt.initialName)

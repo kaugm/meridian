@@ -36,6 +36,12 @@ final class AppModel {
     @ObservationIgnored private var openWindowAction: OpenWindowAction?
     @ObservationIgnored private var dismissWindowAction: DismissWindowAction?
     @ObservationIgnored private var pending: [LaunchRequest] = []
+    /// Whether a folder was asked for (`mrd`, Dock drop, arguments, a menu)
+    /// since launch; if so, launching doesn't also reopen the last folder.
+    @ObservationIgnored private var hasOpenRequest = false
+    /// Set at a launch with nothing to open: once the first window is up,
+    /// reopen the most recent folder unless a window was restored.
+    @ObservationIgnored private var reopensMostRecent = false
 
     init() {
         recents = RecentProjects.load(from: AppPaths.recentsFile)
@@ -100,6 +106,15 @@ final class AppModel {
         let waiting = pending
         pending.removeAll()
         waiting.forEach(open)
+        if reopensMostRecent {
+            reopensMostRecent = false
+            Task { @MainActor in
+                // Restored windows appear in the same pass as the first one;
+                // give them a moment so the folder doesn't open twice.
+                try? await Task.sleep(for: .milliseconds(250))
+                if !hasOpenRequest && openProjects.isEmpty { openMostRecent() }
+            }
+        }
     }
 
     // MARK: Opening projects
@@ -107,6 +122,7 @@ final class AppModel {
     /// Opens the folder in `request`: focuses its window when it is already
     /// open, unless `newWindow` asks for another one.
     func open(_ request: LaunchRequest) {
+        hasOpenRequest = true
         guard let openWindow = openWindowAction else {
             pending.append(request)
             return
@@ -163,9 +179,32 @@ final class AppModel {
         }
     }
 
-    /// Shows the welcome window (Dock click with no windows, Window menu).
+    /// Shows the welcome window (Window menu, or no folder to reopen).
     func showWelcome() {
         openWindowAction?(id: WindowID.welcome)
+    }
+
+    /// Opens the most recently opened folder that still exists, like an
+    /// editor reopening its last workspace; with none, shows the welcome
+    /// window. Used at launch and for a Dock click with no window open.
+    func openMostRecent() {
+        if let path = recents.paths.first(where: ProjectRef.isDirectory) {
+            open(path: path)
+        } else {
+            showWelcome()
+        }
+    }
+
+    /// At launch with nothing to open: reopens the most recent folder once
+    /// the first window (the welcome window or a restored project window)
+    /// has lent its window actions, unless macOS restored project windows
+    /// or a `meridian://` URL from `mrd` arrived meanwhile.
+    func openMostRecentAtLaunch() {
+        if openWindowAction == nil {
+            reopensMostRecent = true
+        } else if !hasOpenRequest && openProjects.isEmpty {
+            openMostRecent()
+        }
     }
 
     /// File › Open Recent › Clear Menu.

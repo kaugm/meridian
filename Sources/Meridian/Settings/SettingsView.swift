@@ -31,18 +31,12 @@ struct SettingsView: View {
 
 // MARK: - General
 
-/// App-wide behavior: the menu bar extra and background notifications.
+/// App-wide behavior: background notifications.
 private struct GeneralSettings: View {
     @Bindable var settings: AppSettings
 
     var body: some View {
         Form {
-            Section {
-                Toggle("Show Meridian in the menu bar", isOn: $settings.showMenuBarExtra)
-            } footer: {
-                Text("Shows the active AWS profile and SSO expiry (from Phase 09).")
-                    .settingsFootnote()
-            }
             Section {
                 Toggle("Notify when long operations finish in the background", isOn: $settings.notifyInBackground)
             } footer: {

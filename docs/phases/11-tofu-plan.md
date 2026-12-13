@@ -15,7 +15,7 @@ view, save/copy hand-off, and notifications.
 
 ## Tasks
 
-- [ ] Validate: Tofu menu and toolbar button, run on demand and optionally
+- [ ] Validate: Tofu menu and Tofu pane context menu, run on demand and optionally
       on save (setting). `-json` diagnostics feed the 08 diagnostics
       pipeline (gutter, underline, Problems), with click-to-open at the
       range.

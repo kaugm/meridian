@@ -22,6 +22,8 @@ performance benchmark and the SwiftUI-vs-NSOutlineView decision.
       outside a repo, built-in excludes (`.git`, `.terraform`,
       `node_modules`) plus `.meridian.toml` `[files] exclude`. "Show
       ignored" and "Show hidden" toggles (View menu + sidebar footer).
+      *Later (ADR 0006): dotfiles always show, the footer is gone and the
+      filter field moved to the title bar.*
 - [x] FSEvents stream per project (`MeridianCore`), debounced at 150 ms;
       updates only the affected loaded nodes and keeps selection and
       expansion.

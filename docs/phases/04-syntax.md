@@ -20,15 +20,21 @@ Markdown preview ported from vtx.
 - [ ] **Folding spike first** (half a day at most): TextKit 2
       layout-fragment hiding vs placeholder-attachment fallback. Record
       the result in ADR 0002.
-- [ ] Language registry: detect by extension, filename (`Dockerfile`,
+- [x] Language registry: detect by extension, filename (`Dockerfile`,
       `.terraform.lock.hcl`), and shebang; grammars loaded lazily.
-- [ ] Incremental parsing: apply `NSTextStorage` edits as tree-sitter
+- [x] Incremental parsing: apply `NSTextStorage` edits as tree-sitter
       `InputEdit`s, then reparse off the main actor and apply the result
-      only if the text version still matches.
-- [ ] Highlighting: `highlights.scm` captures mapped to theme roles,
+      only if the text version still matches. *Done differently: the
+      first parse of a file over 256 KB runs off the main actor (version
+      checked); edits reparse incrementally on it, ~4 ms per keystroke in
+      a 5 MB YAML (ADR 0003).*
+- [x] Highlighting: `highlights.scm` captures mapped to theme roles,
       rendering attributes on the visible range plus a margin, refreshed
       on scroll and edit. Built-in light and dark themes follow system
-      appearance.
+      appearance. *Done with our own queries and the terminal's ANSI
+      palette, contrast-adjusted for light and dark (ADR 0003); since
+      replaced by GitHub's Primer light and dark palettes (ADR 0008). Markdown
+      inline highlighting (emphasis, code spans) is still to do.*
 - [ ] Folding: fold ranges from queries (YAML mappings/sequences, JSON
       objects/arrays, HCL blocks, Markdown sections), gutter chevrons,
       Fold/Unfold/Fold All/Unfold All (Format menu, Cmd-Option-[ / ]).
@@ -42,13 +48,15 @@ Markdown preview ported from vtx.
       table; page scripts off; theme CSS) into a `WKWebView` representable.
       Toggle rendered/source (Cmd-Shift-V), live update on edit (debounced),
       and keep the scroll position.
-- [ ] Previews from 02 now use highlighting.
+- [x] Previews from 02 now use highlighting.
 
 ## Acceptance criteria
 
 - [ ] YAML, JSON, HCL, Markdown, shell and Dockerfile highlight correctly
       in light and dark.
-- [ ] Typing in a 5 MB YAML keeps highlighting correct with no visible lag.
+- [x] Typing in a 5 MB YAML keeps highlighting correct with no visible lag.
+      *(~4 ms per keystroke, release build; edits match a fresh parse in
+      the tests.)*
 - [ ] Folding works by gutter click and menu; breadcrumbs track the cursor.
 - [ ] The Markdown preview matches vtx's rendering and updates while
       typing.

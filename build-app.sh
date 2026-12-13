@@ -18,6 +18,8 @@ mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources/bin"
 cp "$BIN/Meridian" "$APP/Contents/MacOS/Meridian"
 cp "$BIN/mrd" "$APP/Contents/Resources/bin/mrd"
 cp Resources/AppIcon.icns "$APP/Contents/Resources/AppIcon.icns"
+# File type icons (Material Icon Theme, MIT) for the Files tree and tabs.
+cp -R Resources/FileIcons "$APP/Contents/Resources/FileIcons"
 
 # CFBundleDocumentTypes (public.folder) lets folders be dropped on the Dock
 # icon; CFBundleURLTypes registers the meridian:// scheme mrd sends.

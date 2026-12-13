@@ -10,17 +10,16 @@ Read with [REQUIREMENTS.md](REQUIREMENTS.md) and the ADRs in
                           │  application(_:open:) → openWindow(value: ProjectRef)
                           ▼
  ┌─ Project window ───────────────────────────────────────────────────────┐
- │ Toolbar:  infra ▾   ⎇ main ▾   ☁ prod-admin · 1234… · 3h ▾   ◇ staging ▾│
- ├───────────┬────────────────────────────────────────────────────────────┤
- │ Sidebar   │  Editor tabs  [main.tf] [values.yaml●] [README.md]         │
- │ Files     │  breadcrumb: spec › template › containers[0]               │
- │ Git       │  ┌gutter┬──────────────────────────────────────────┐       │
- │ Tofu      │  │  12  │ …                                         │       │
- │ AWS       │  └──────┴──────────────────────────────────────────┘       │
- │           ├────────────────────────────────────────────────────────────┤
- │           │  Terminal panel  [zsh — prod-admin] [+]                    │
- └───────────┴────────────────────────────────────────────────────────────┘
- MenuBarExtra: ☁ prod-admin · expires 3h  (Re-login, Verify, Switch…)
+ │ ● ● ●  ╭main.tf╮  values.yaml●                 │ Explorer            ⌕ │
+ │  12 │ …                                        │ ▸ modules             │
+ │  13 │ …                                        │   main.tf             │
+ │     │                                          │                       │
+ ├────────────────────────────────────────────────┴───────────────────────┤
+ │ ⎇ main ☁ dev  envs/dev/main.tf  Ln 12, Col 4      HCL  LF  ▤ ⎇ ◇ ☁ ▭ │
+ └────────────────────────────────────────────────────────────────────────┘
+   editor tabs and the pane's title share the title bar; one side pane
+   (a mode or the terminal, filling it); controls in the status bar;
+   1 pt draggable separators (ADR 0006, ADR 0007)
 ```
 
 - **One `ProjectModel` per window** (`@MainActor @Observable`). It owns the
@@ -30,8 +29,8 @@ Read with [REQUIREMENTS.md](REQUIREMENTS.md) and the ADRs in
   `AWSService`), which run CLI tools through `Exec`. Results return as
   value types, and stores publish them.
 - **Laziness**: a feature's service starts on first use (opening its sidebar
-  mode, or the toolbar needing it). At window open the only call is
-  `git rev-parse` for the branch item. AWS identity is checked after a
+  mode). At window open the only call is `git rev-parse`, which the file
+  tree needs to know whether it is in a repository. AWS identity is checked after a
   profile is chosen or restored, never on a timer.
 - **Idle cost ≈ 0**: no polling. Updates come from FSEvents, process exit
   and user actions. The only timer is the SSO-expiry countdown, which ticks
@@ -43,12 +42,12 @@ Read with [REQUIREMENTS.md](REQUIREMENTS.md) and the ADRs in
 meridian/
 ├── Package.swift
 ├── build-app.sh                  release build → build/Meridian.app (+ --install)
-├── Resources/                    AppIcon.svg/.icns, highlight themes, Markdown CSS
+├── Resources/                    AppIcon.svg/.icns, Markdown CSS
 ├── Sources/
-│   ├── Meridian/                 app target: @main App, scenes, MenuBarExtra
+│   ├── Meridian/                 app target: @main App, scenes
 │   │   ├── Commands/             MeridianAction + MeridianCommands (every action, the menu bar)
 │   │   ├── Settings/             the Settings window over AppSettings
-│   │   ├── Shell/                ProjectModel, window, sidebar, toolbar, bottom panel, CommandFailure
+│   │   ├── Shell/                ProjectModel, window, side pane, separators, TitleBar, StatusBar, CommandFailure
 │   │   ├── Files/  Editor/  Git/  Tofu/  AWS/  Terminal/   feature UI (SwiftUI + representables)
 │   │   ├── Debug/                smoke test, exec check, file tree benchmark
 │   ├── mrd/                      CLI launcher (tiny, Foundation only)
@@ -101,8 +100,12 @@ editor at line:col) goes through `ProjectModel.open(_ location:)`.
 
 There is no palette. Every action lives in the **menu bar**, with its
 shortcut, in `File/Edit/View/Go/Git/Tofu/AWS/Window` menus defined with
-`CommandMenu`. Actions are also reachable from **toolbar items**, **context
-menus** and **inline buttons** in each view. One `MeridianCommands` type
+`CommandMenu`. Actions are also reachable from **context menus** and
+**inline buttons** in each view; each feature pane's context menu shows
+the same list as its menu (`MeridianCommands.actions(for:)`), the title
+bar carries only the editor's tabs, and the status bar the controls that
+switch the side pane (ADR 0007). Icon-only buttons pass `iconSize` to
+`ActionButton`, which fits SF Symbols and drawn `ModeGlyph`s to one square. One `MeridianCommands` type
 defines each action once (a `MeridianAction`: title, shortcut, enablement,
 optional checkmark, and the phase it arrives in), and `ActionMenuItem` and
 `ActionButton` render it in menus, context menus and buttons, so labels and
@@ -150,8 +153,12 @@ to dirty buffers.
   line, never descended into), refreshed after file changes. The built-in
   excludes (`.terraform`, `node_modules`) and `.meridian.toml`'s `[files]
   exclude` count as ignored too; `.git` and `.DS_Store` are never shown.
-  View › Show Hidden Files and Show Ignored Files (dimmed) are per project.
-- A filter field (Shift-Command-O) fuzzy-matches names across the whole
+  Dotfiles always show; View › Show Ignored Files (dimmed) is per project.
+- Rows are indented per level, with no indent guide lines, and each has
+  its file type icon (`FileIcon`, bundled Material Icon Theme SVGs). The
+  selection is a rounded accent wash drawn by `FileRowView` (ADR 0008).
+- A filter field, behind a magnifying glass at the right of the
+  Explorer's title row, which it replaces while open (Shift-Command-O), fuzzy-matches names across the whole
   project, from an index built on first use (`git ls-files -co
   --exclude-standard`, or a walk outside a repo), and shows matches with
   their folders. Favorites appear as a section above the tree, saved per
@@ -185,6 +192,20 @@ snapshots left over offers to restore them. Closing a tab, a window
 commands (Toggle Comment, Shift Right/Left) are responder-chain actions on
 `CodeTextView`; Find uses the native `NSTextFinder` bar.
 
+**Highlighting** (ADR 0003). `MeridianSyntax.SyntaxHighlighter` keeps one
+tree-sitter tree per buffer: files up to 256 KB parse on the main actor
+when opened, larger ones in the background (shown plain until the tree
+arrives, under a second for 5 MB); each edit is then applied to the tree and
+reparsed incrementally on the main actor (about 4 ms per keystroke in a
+5 MB YAML, release build). Highlight queries are our own, per language, and
+map captures to a small set of `SyntaxRole`s. `CodeEditorView` doesn't know
+about tree-sitter: it asks a `TextColoring` (the app's `SyntaxColoring`)
+for colours through TextKit 2's `renderingAttributesValidator`, which runs
+only for laid-out (visible) lines and doesn't touch the text storage or
+undo. When the tree changes, the changed range is recoloured; the visible
+lines in it are redrawn at once. Colours are GitHub's Primer light and
+dark palettes (`SyntaxTheme`, ADR 0008).
+
 JSON/YAML tools appear in an **editor toolbar strip** and the **Format
 menu**: Validate, Format, Minify, Re-indent, Fold all / Unfold all, and Go
 to key… (a popover listing key paths). Diagnostics appear in the gutter, as
@@ -192,10 +213,11 @@ underlines, and in a **Problems** popover.
 
 ### Terminal
 
-- A bottom panel with tabs (`TerminalStore`), each a `TerminalSession`
-  owning a SwiftTerm `LocalProcessTerminalView` subclass ported from vtx's
-  `TerminalPane` (no split tree). The session keeps its view while the tab
-  is open, so hiding the panel or switching tabs keeps the screen. Each tab
+- A pane right of the editor with tabs (`TerminalStore`), each a
+  `TerminalSession` owning a SwiftTerm `LocalProcessTerminalView` subclass
+  ported from vtx's `TerminalPane` (no split tree). The session keeps its
+  view while the tab is open, so hiding the pane or switching tabs keeps
+  the screen. Each tab
   starts the user's login shell in the project root (or the folder of
   "Open in Terminal Here").
 - `MeridianCore.ShellLaunch` (vtx's **shell integration**) builds the
@@ -210,6 +232,9 @@ underlines, and in a **Problems** popover.
   "something is running" questions on closing a tab, window or the app.
 - `runInteractive(_:context:)` runs one command (`shell -l -c`, arguments
   quoted) in a new tab and returns its exit status; the tab stays open.
+- A shell tab closes when its shell exits after reaching a prompt (or
+  exits 0); one that fails earlier keeps its tab with the exit status.
+  Closing the last tab hides the pane; showing it again opens a shell.
 - Colors come from Terminal.app's default profile (vtx's `TerminalProfile`)
   and follow light/dark mode.
 - A profile change marks existing tabs as stale (ADR 0004): a banner
@@ -251,9 +276,9 @@ underlines, and in a **Problems** popover.
   `aws sts get-caller-identity --output json` (account, ARN, user ID), the
   SSO session's expiry, and fix buttons matched to the error class
   (**Log in with SSO** opens `aws sso login --profile X` in a terminal tab).
-- **Menu bar extra** shows the active profile of the frontmost project
-  window, a countdown, Verify and Re-login. A notification fires 15 minutes
-  before expiry and again at expiry.
+- No menu bar extra: the profile line in the AWS pane carries the
+  countdown, Verify and Re-login. A notification fires 15 minutes before
+  expiry and again at expiry.
 
 ### Tofu
 
@@ -286,7 +311,7 @@ underlines, and in a **Problems** popover.
 | Idle CPU | ~0%, no polling |
 | Idle memory | < 120 MB for a window with no files open |
 | Expanding a 10k-entry directory | < 100 ms to first rows, 60 fps scrolling |
-| Typing in a 5 MB YAML | no visible latency (highlight only visible range) |
+| Typing in a 5 MB YAML | no visible latency (highlight only visible range; measured ~4 ms per keystroke) |
 | Tofu state with 5k resources | tree visible < 1 s after `tofu show -json` returns |
 | Git status on a 10k-file repo | never blocks the UI; stale badges are acceptable briefly |
 
@@ -299,7 +324,7 @@ Instruments.
 |---|---|---|
 | [SwiftTerm](https://github.com/migueldeicaza/SwiftTerm) | embedded terminal | Already proven in vtx. |
 | [swift-cmark](https://github.com/swiftlang/swift-cmark) | Markdown → HTML | Already in vtx. |
-| [SwiftTreeSitter](https://github.com/ChimeHQ/SwiftTreeSitter) + grammar packages | highlighting, folding, outline | C code, +1–3 MB. Standard choice for Swift editors. |
+| [SwiftTreeSitter](https://github.com/ChimeHQ/SwiftTreeSitter) + grammar packages | highlighting, folding, outline | C code, +1–3 MB. Standard choice for Swift editors. tree-sitter-yaml is pinned to 0.7.0: from 0.7.1 its manifest leaves out the external scanner when built as a dependency. |
 | [Yams](https://github.com/jpsim/Yams) | YAML validation | libyaml (C). Used for validation only, never for re-serializing. |
 | TOMLDecoder (pure Swift) | `.meridian.toml` | Small, Codable. |
 

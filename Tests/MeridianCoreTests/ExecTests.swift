@@ -9,6 +9,25 @@ import Testing
         Exec(baseEnvironment: base, loginShellPATH: { "/usr/bin:/bin" })
     }
 
+    /// A program started elsewhere while an `Exec` pipe is open (as the
+    /// terminal forks shells) must not keep the pipe's write end: the read
+    /// end would then never reach end of file. `posix_spawn` without
+    /// `POSIX_SPAWN_CLOEXEC_DEFAULT` inherits descriptors the way `forkpty`
+    /// does.
+    @Test func pipesAreNotInheritedByOtherPrograms() throws {
+        let pipe = Pipe.closingOnExec()
+        var pid: pid_t = 0
+        let arguments: [UnsafeMutablePointer<CChar>?] = [strdup("/bin/sleep"), strdup("3"), nil]
+        defer { arguments.forEach { free($0) } }
+        #expect(posix_spawn(&pid, "/bin/sleep", nil, nil, arguments, environ) == 0)
+        defer { kill(pid, SIGKILL); waitpid(pid, nil, 0) }
+
+        try pipe.fileHandleForWriting.close()
+        let start = ContinuousClock.now
+        _ = pipe.fileHandleForReading.readDataToEndOfFile()
+        #expect(ContinuousClock.now - start < .seconds(1))
+    }
+
     @Test func runsAndCapturesOutput() async throws {
         let result = try await makeExec().run("echo", ["hello", "world"])
         #expect(result.output == "hello world\n")

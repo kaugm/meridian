@@ -1,6 +1,7 @@
 import AppKit
 import MeridianCore
 import MeridianEditor
+import MeridianSyntax
 
 /// One open file in the editor: its text view, its on-disk baseline and
 /// whether the two differ.
@@ -137,6 +138,7 @@ final class Buffer: Identifiable {
             adopt(contents)
             let view = editorView ?? makeEditorView()
             view.setText(contents.text)
+            updateColoring()
             content = .text
         case .binary(let size):
             content = .binary(fileSize: size)
@@ -180,8 +182,28 @@ final class Buffer: Identifiable {
     private func makeEditorView() -> CodeEditorView {
         let view = CodeEditorView(configuration: configuration)
         view.delegate = self
+        // The window's theme (PaneStyle): white background, teal caret and selection.
+        view.textView.backgroundColor = PaneStyle.backgroundColor
+        view.scrollView.backgroundColor = PaneStyle.backgroundColor
+        view.gutter.backgroundColor = PaneStyle.backgroundColor
+        view.textView.insertionPointColor = PaneStyle.accentColor
+        view.textView.selectedTextAttributes = [.backgroundColor: PaneStyle.textSelectionColor]
+        view.textView.currentLineColor = PaneStyle.currentLineColor
         editorView = view
         return view
+    }
+
+    /// Syntax colours for the file's language (by name, or a `#!` line),
+    /// none in large-file mode. Kept when the language didn't change, so a
+    /// rename doesn't reparse.
+    private func updateColoring() {
+        guard let view = editorView, let storage = view.textView.textStorage else { return }
+        let text = storage.mutableString
+        let firstLine = text.substring(with: text.lineRange(for: NSRange(location: 0, length: 0)))
+        let language = isLargeFile ? nil
+            : SyntaxLanguage.detect(fileName: url.lastPathComponent, firstLine: String(firstLine.prefix(200)))
+        guard (view.coloring as? SyntaxColoring)?.language != language else { return }
+        view.coloring = language.map(SyntaxColoring.init)
     }
 
     // MARK: Editing
@@ -265,6 +287,7 @@ final class Buffer: Identifiable {
     private func moved() {
         language = Language.detect(fileName: url.lastPathComponent)
         editorView?.update(configuration)
+        updateColoring()
         startWatching()
     }
 

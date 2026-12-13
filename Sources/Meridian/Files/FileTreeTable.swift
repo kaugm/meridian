@@ -6,8 +6,20 @@ import SwiftUI
 /// One entry in the tree's context menu, built by `FilesSidebar` and turned
 /// into an `NSMenu` by the table.
 enum FileMenuItem {
-    case action(String, isEnabled: Bool = true, isDestructive: Bool = false, perform: @MainActor () -> Void)
+    case action(String, isEnabled: Bool = true, isDestructive: Bool = false, shortcut: Shortcut? = nil,
+                perform: @MainActor () -> Void)
     case separator
+
+    /// A key shown beside an item, so the menu teaches the shortcut. Only
+    /// shown: the menu bar or the tree's own key handling performs it.
+    struct Shortcut {
+        let key: String
+        let modifiers: NSEvent.ModifierFlags
+        init(_ key: String, _ modifiers: NSEvent.ModifierFlags = .command) {
+            self.key = key
+            self.modifiers = modifiers
+        }
+    }
 }
 
 /// What the table asks of its owner. Closures rather than a delegate
@@ -24,6 +36,8 @@ struct FileTreeActions {
     var fileURL: (String) -> URL
     /// Command-Up.
     var selectParent: () -> Void
+    /// Command-Delete: move to the Trash, after confirming.
+    var trash: (String) -> Void
     /// The context menu for a path ("" for empty space: the project root).
     var menu: (String) -> [FileMenuItem]
 }
@@ -40,6 +54,8 @@ struct FileTreeTable: NSViewRepresentable {
     let rows: [FileRow]
     @Binding var selection: String?
     let favorites: Set<String>
+    /// Changes when the table should become first responder.
+    var focusRequest = 0
     let actions: FileTreeActions
 
     func makeCoordinator() -> Coordinator {
@@ -48,7 +64,9 @@ struct FileTreeTable: NSViewRepresentable {
 
     func makeNSView(context: Context) -> NSScrollView {
         let table = FileTableView()
-        table.style = .sourceList
+        // Plain, not a source list: a source list tints the selected row's
+        // text with the system accent; `FileRowView` draws the selection.
+        table.style = .plain
         table.headerView = nil
         table.rowSizeStyle = .default
         table.allowsMultipleSelection = false
@@ -77,6 +95,7 @@ struct FileTreeTable: NSViewRepresentable {
         scroll.drawsBackground = false
 
         context.coordinator.table = table
+        context.coordinator.focusRequest = focusRequest
         context.coordinator.update(self)
         return scroll
     }
@@ -100,6 +119,9 @@ struct FileTreeTable: NSViewRepresentable {
         private var applyingSelection = false
         /// Keeps menu actions alive while the menu is open.
         private var menuTargets: [MenuTarget] = []
+        /// The last focus request handled. Starts at the view's, so a
+        /// table made after a request (a mode switch) doesn't act on it.
+        var focusRequest = 0
 
         /// Brings the table up to date with `view`, touching only the rows
         /// that changed.
@@ -133,6 +155,13 @@ struct FileTreeTable: NSViewRepresentable {
                 table.reloadData(forRowIndexes: IndexSet(integersIn: 0..<rows.count), columnIndexes: [0])
             }
             syncSelection(view.selection)
+            if focusRequest != view.focusRequest {
+                focusRequest = view.focusRequest
+                if table.selectedRow < 0 && !rows.isEmpty {
+                    table.selectRowIndexes([0], byExtendingSelection: false)
+                }
+                table.window?.makeFirstResponder(table)
+            }
         }
 
         /// Selects the row for `path` (or none), scrolling it into view when
@@ -173,6 +202,15 @@ struct FileTreeTable: NSViewRepresentable {
 
         func tableView(_ tableView: NSTableView, heightOfRow row: Int) -> CGFloat { 24 }
 
+        func tableView(_ tableView: NSTableView, rowViewForRow row: Int) -> NSTableRowView? {
+            let identifier = NSUserInterfaceItemIdentifier("FileRow")
+            return tableView.makeView(withIdentifier: identifier, owner: nil) as? FileRowView ?? {
+                let view = FileRowView()
+                view.identifier = identifier
+                return view
+            }()
+        }
+
         /// The selected row's file, for Quick Look.
         var selectedURL: URL? {
             guard let table, table.selectedRow >= 0, table.selectedRow < rows.count else { return nil }
@@ -211,6 +249,9 @@ struct FileTreeTable: NSViewRepresentable {
                 actions.activate(selected.path)
             case 126 where command: // Command-Up
                 actions.selectParent()
+            case 51 where command: // Command-Delete, as in Finder
+                guard let selected else { return false }
+                actions.trash(selected.path)
             case 124: // Right
                 guard let selected else { return false }
                 actions.setExpanded(selected.path, true)
@@ -235,10 +276,12 @@ struct FileTreeTable: NSViewRepresentable {
                 switch item {
                 case .separator:
                     if let last = menu.items.last, !last.isSeparatorItem { menu.addItem(.separator()) }
-                case .action(let title, let isEnabled, let isDestructive, let perform):
+                case .action(let title, let isEnabled, let isDestructive, let shortcut, let perform):
                     let target = MenuTarget(perform)
                     menuTargets.append(target)
-                    let menuItem = NSMenuItem(title: title, action: #selector(MenuTarget.invoke), keyEquivalent: "")
+                    let menuItem = NSMenuItem(title: title, action: #selector(MenuTarget.invoke),
+                                              keyEquivalent: shortcut?.key ?? "")
+                    if let shortcut { menuItem.keyEquivalentModifierMask = shortcut.modifiers }
                     menuItem.target = target
                     menuItem.isEnabled = isEnabled
                     if isDestructive {
@@ -271,7 +314,9 @@ protocol FileTableKeyHandler: AnyObject {
 }
 
 /// `NSTableView` with the tree's keyboard: Return and Command-Down open,
-/// Command-Up goes to the parent, Left/Right collapse and expand, Space
+/// Command-Up goes to the parent, Left/Right collapse and expand,
+/// Command-Delete moves to the Trash (here, not in the menu bar, where it
+/// would take the key from the editor's delete-to-line-start), Space
 /// toggles Quick Look (`QLPreviewPanel`; SwiftUI's `quickLookPreview` is a
 /// cross-import overlay that `test.sh` builds without). Everything else
 /// (arrows, type-to-select) is the table's own.
@@ -329,8 +374,9 @@ final class FileTableView: NSTableView, @MainActor QLPreviewPanelDataSource {
     }
 }
 
-/// One tree row: indentation, disclosure chevron, icon, name (with filter
-/// matches highlighted) and small badges.
+/// One tree row: disclosure chevron, file type icon, name (with filter
+/// matches highlighted) and small badges. Depth shows by indentation
+/// alone; there are no indent guide lines.
 final class FileCellView: NSTableCellView {
     private let chevron = NSButton()
     private let icon = NSImageView()
@@ -339,9 +385,13 @@ final class FileCellView: NSTableCellView {
     private let spinner = NSProgressIndicator()
     private var leading: NSLayoutConstraint!
     private var onToggle: (() -> Void)?
+    private var row: FileRow?
 
     /// Indentation per level, in points.
     static let indent: CGFloat = 12
+    /// The chevron's distance from the cell's leading edge at depth 0.
+    static let inset: CGFloat = 10
+    static let chevronWidth: CGFloat = 14
 
     override init(frame: NSRect) {
         super.init(frame: frame)
@@ -353,9 +403,12 @@ final class FileCellView: NSTableCellView {
         chevron.action = #selector(toggle)
         chevron.setAccessibilityLabel("Expand")
 
-        icon.symbolConfiguration = .init(pointSize: 13, weight: .regular)
+        icon.imageScaling = .scaleProportionallyUpOrDown
+        // One line; `title(_:)` sets the truncation, since an attributed
+        // value's paragraph style overrides the field's line break mode.
+        label.maximumNumberOfLines = 1
+        label.usesSingleLineMode = true
         label.lineBreakMode = .byTruncatingMiddle
-        label.cell?.truncatesLastVisibleLine = true
         textField = label
         imageView = icon
 
@@ -369,16 +422,17 @@ final class FileCellView: NSTableCellView {
             view.translatesAutoresizingMaskIntoConstraints = false
             addSubview(view)
         }
-        leading = chevron.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 2)
+        leading = chevron.leadingAnchor.constraint(equalTo: leadingAnchor, constant: Self.inset)
         label.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         NSLayoutConstraint.activate([
             leading,
             chevron.centerYAnchor.constraint(equalTo: centerYAnchor),
-            chevron.widthAnchor.constraint(equalToConstant: 14),
-            chevron.heightAnchor.constraint(equalToConstant: 14),
+            chevron.widthAnchor.constraint(equalToConstant: Self.chevronWidth),
+            chevron.heightAnchor.constraint(equalToConstant: Self.chevronWidth),
             icon.leadingAnchor.constraint(equalTo: chevron.trailingAnchor, constant: 3),
             icon.centerYAnchor.constraint(equalTo: centerYAnchor),
-            icon.widthAnchor.constraint(equalToConstant: 18),
+            icon.widthAnchor.constraint(equalToConstant: FileIcon.size),
+            icon.heightAnchor.constraint(equalToConstant: FileIcon.size),
             label.leadingAnchor.constraint(equalTo: icon.trailingAnchor, constant: 4),
             label.centerYAnchor.constraint(equalTo: centerYAnchor),
             badges.leadingAnchor.constraint(equalTo: label.trailingAnchor, constant: 4),
@@ -391,17 +445,15 @@ final class FileCellView: NSTableCellView {
 
     func configure(_ row: FileRow, isFavorite: Bool, toggle: @escaping () -> Void) {
         onToggle = toggle
-        leading.constant = 2 + CGFloat(row.depth) * Self.indent
+        self.row = row
+        leading.constant = Self.inset + CGFloat(row.depth) * Self.indent
         chevron.isHidden = !row.isDirectory
         chevron.image = NSImage(systemSymbolName: row.isExpanded ? "chevron.down" : "chevron.right",
                                 accessibilityDescription: row.isExpanded ? "Collapse" : "Expand")?
             .withSymbolConfiguration(.init(pointSize: 9, weight: .semibold))
 
-        let symbol = row.isDirectory ? (row.isExpanded ? "folder.fill" : "folder") : FileIcon.symbol(for: row.name)
-        icon.image = NSImage(systemSymbolName: symbol, accessibilityDescription: nil)
-        icon.contentTintColor = row.isDirectory ? .controlAccentColor : .secondaryLabelColor
-
-        label.attributedStringValue = Self.title(row)
+        icon.image = FileIcon.image(for: row.name, isDirectory: row.isDirectory, isExpanded: row.isExpanded)
+        applyColors()
         alphaValue = row.isIgnored ? 0.5 : 1
         toolTip = row.path
 
@@ -418,6 +470,22 @@ final class FileCellView: NSTableCellView {
 
     @objc private func toggle() { onToggle?() }
 
+    /// The table sets `.emphasized` on a selected row in a focused table;
+    /// the attributed name doesn't follow it by itself, and accent-coloured
+    /// matches would vanish into the accent-coloured highlight.
+    override var backgroundStyle: NSView.BackgroundStyle {
+        didSet { if backgroundStyle != oldValue { applyColors() } }
+    }
+
+    private func applyColors() {
+        guard let row else { return }
+        let emphasized = backgroundStyle == .emphasized
+        // Bundled icons keep their own colours; the SF Symbol fallback is a template.
+        icon.contentTintColor = icon.image?.isTemplate == true ? .secondaryLabelColor : nil
+        chevron.contentTintColor = emphasized ? .alternateSelectedControlTextColor : .secondaryLabelColor
+        label.attributedStringValue = Self.title(row, emphasized: emphasized)
+    }
+
     private static func badge(_ symbol: String, _ color: NSColor) -> NSImageView {
         let view = NSImageView(image: NSImage(systemSymbolName: symbol, accessibilityDescription: nil) ?? NSImage())
         view.symbolConfiguration = .init(pointSize: 9, weight: .regular)
@@ -425,10 +493,23 @@ final class FileCellView: NSTableCellView {
         return view
     }
 
-    /// The name, with the filter's matched characters bold and tinted.
-    private static func title(_ row: FileRow) -> NSAttributedString {
+    /// One line, truncated in the middle. Without it the attributed string's
+    /// default paragraph style wraps a long name onto a second line, which
+    /// spilled over the next row.
+    private static let paragraph: NSParagraphStyle = {
+        let style = NSMutableParagraphStyle()
+        style.lineBreakMode = .byTruncatingMiddle
+        return style
+    }()
+
+    /// The name, with the filter's matched characters bold (and tinted,
+    /// unless the row is highlighted).
+    private static func title(_ row: FileRow, emphasized: Bool) -> NSAttributedString {
         let font = NSFont.systemFont(ofSize: NSFont.systemFontSize)
-        let text = NSMutableAttributedString(string: row.name, attributes: [.font: font, .foregroundColor: NSColor.labelColor])
+        let color: NSColor = emphasized ? .alternateSelectedControlTextColor : .labelColor
+        let text = NSMutableAttributedString(string: row.name, attributes: [
+            .font: font, .foregroundColor: color, .paragraphStyle: paragraph,
+        ])
         guard !row.matches.isEmpty else { return text }
         let matched = Set(row.matches)
         var offset = 0
@@ -436,10 +517,31 @@ final class FileCellView: NSTableCellView {
             if matched.contains(offset) {
                 let range = NSRange(index..<row.name.index(after: index), in: row.name)
                 text.addAttributes([.font: NSFont.boldSystemFont(ofSize: NSFont.systemFontSize),
-                                    .foregroundColor: NSColor.controlAccentColor], range: range)
+                                    .foregroundColor: emphasized ? color : PaneStyle.accentColor], range: range)
             }
             offset += 1
         }
         return text
+    }
+}
+
+/// A tree row's background: the selection is a rounded wash of the accent
+/// (`PaneStyle`) rather than the system's solid highlight, and the row's
+/// contents keep their normal colours on it.
+final class FileRowView: NSTableRowView {
+    override func drawSelection(in dirtyRect: NSRect) {
+        guard selectionHighlightStyle != .none else { return }
+        PaneStyle.accentWashColor.setFill()
+        NSBezierPath(roundedRect: bounds.insetBy(dx: 6, dy: 1), xRadius: 5, yRadius: 5).fill()
+    }
+
+    /// Normal, not emphasized: the wash is light, so text stays dark on it.
+    override var interiorBackgroundStyle: NSView.BackgroundStyle { .normal }
+
+    /// Never emphasized, so a source list doesn't tint the selected row's
+    /// text with the system accent.
+    override var isEmphasized: Bool {
+        get { false }
+        set {}
     }
 }

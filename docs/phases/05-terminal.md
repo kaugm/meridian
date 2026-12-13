@@ -26,9 +26,11 @@ features.
 - [x] Port `TerminalProfile` for colors; follow light/dark; font from
       Settings › Terminal.
 - [x] `TerminalStore`: tabs (new Cmd-T when the panel is focused, close,
-      rename), titles from the working directory or running command, an
-      exit status on a closed shell, and processes terminated on window
-      close (with a confirmation if something is running).
+      rename), titles from the working directory or running command, a
+      shell tab that closes when its shell exits (an exit status if it
+      failed before its first prompt), the pane hidden when its last tab
+      closes, and processes terminated on window close (with a
+      confirmation if something is running).
 - [x] `TerminalStore.runInteractive(command:context:) async -> Int32`:
       opens a tab, runs the command, reports its exit status, and keeps
       the tab open.
@@ -55,6 +57,8 @@ features.
 - The tab model is `TerminalSession`, which owns `TerminalSessionView` (the
   `LocalProcessTerminalView` subclass); `TerminalPanel` hosts the selected
   one.
+- After this phase the terminal moved from the bottom panel to a pane on
+  the right of the editor ([ADR 0006](../decisions/0006-flat-pane-layout.md)).
 - Command-K is View › Clear Terminal: SwiftTerm doesn't let a subclass
   override `performKeyEquivalent`.
 - `Meridian --benchmark-terminal out.json` checks each installed shell (prompt,

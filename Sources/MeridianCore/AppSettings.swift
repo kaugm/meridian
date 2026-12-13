@@ -18,7 +18,6 @@ public final class AppSettings {
     /// UserDefaults keys. Existing keys must never be renamed, or users lose
     /// their settings.
     public enum Key {
-        public static let showMenuBarExtra = "ShowMenuBarExtra"
         public static let notifyInBackground = "NotifyInBackground"
         public static let editorFontName = "Editor.FontName"
         public static let editorFontSize = "Editor.FontSize"
@@ -45,8 +44,6 @@ public final class AppSettings {
 
     // MARK: General
 
-    /// Show the menu bar extra (AWS profile and SSO expiry from Phase 09).
-    public var showMenuBarExtra: Bool { didSet { defaults.set(showMenuBarExtra, forKey: Key.showMenuBarExtra) } }
     /// Post a notification when a long operation finishes while Meridian is
     /// in the background (plan, push, pull, fetch).
     public var notifyInBackground: Bool { didSet { defaults.set(notifyInBackground, forKey: Key.notifyInBackground) } }
@@ -106,7 +103,6 @@ public final class AppSettings {
     /// Loads every value from `defaults`, falling back to the built-in default.
     public init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
-        showMenuBarExtra = defaults.object(forKey: Key.showMenuBarExtra) as? Bool ?? true
         notifyInBackground = defaults.object(forKey: Key.notifyInBackground) as? Bool ?? true
         editorFontName = defaults.string(forKey: Key.editorFontName) ?? ""
         editorFontSize = defaults.object(forKey: Key.editorFontSize) as? Double ?? Default.fontSize

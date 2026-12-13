@@ -21,7 +21,7 @@ app for daily use.
       conveyed by color alone, Dynamic Type for sidebar and lists where
       supported, full keyboard access.
 - [ ] Menu audit: every action is reachable from a menu, shortcuts are
-      unique and shown, and help tags exist on toolbar items.
+      unique and shown, and help tags exist on title bar and pane buttons.
 - [ ] Session restore: windows, tabs, panel sizes and sidebar mode reopen
       after relaunch.
 - [ ] Real app icon; About window (version, copyright); `README.md` with

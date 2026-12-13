@@ -24,34 +24,55 @@ struct ProjectWindow: View {
             }
         }
         .frame(minWidth: 640, minHeight: 400)
+        // Named for the Window menu and Mission Control; the title bar
+        // itself shows only the editor's tabs (ADR 0007).
         .navigationTitle(ref?.name ?? "Meridian")
-        .navigationSubtitle(ref?.displayPath ?? "")
         .onAppear { if let ref { app.projectWindowAppeared(ref) } }
         .onDisappear { if let ref { app.projectWindowDisappeared(ref) } }
     }
 }
 
-/// The window's layout (REQUIREMENTS, Window layout): sidebar with modes,
-/// editor area, collapsible bottom panel, and toolbar. Sizes and visibility
-/// live in `ProjectState`, so they come back on relaunch.
+/// The window's layout (REQUIREMENTS, Window layout; ADR 0007): the editor
+/// column beside a single side pane on the right, then the status bar. The
+/// title bar is split along the same line: the editor's tabs over the
+/// editor, the pane's title over the pane. The pane holds either the
+/// current mode's content or the terminal, whichever was chosen last. One
+/// flat background throughout; hairlines split the editor from the pane
+/// (title bar included) and the status bar, but nothing runs under the
+/// title bar. The pane's width lives in `ProjectState`, so it comes back on
+/// relaunch.
 private struct ProjectWorkspace: View {
     @Bindable var project: ProjectModel
     let app: AppModel
 
-    private var context: ActionContext { ActionContext(app: app, project: project) }
+    /// The editor keeps at least this much width when the pane grows.
+    private static let minEditorWidth: Double = 280
 
     var body: some View {
-        NavigationSplitView(columnVisibility: sidebarVisibility) {
-            ProjectSidebar(project: project, app: app)
-                .navigationSplitViewColumnWidth(min: 180, ideal: project.initialSidebarWidth, max: 480)
-        } detail: {
-            ProjectDetail(project: project, app: app)
+        GeometryReader { outer in
+            let titleHeight = TitleBar.height(systemHeight: outer.safeAreaInsets.top)
+            VStack(spacing: 0) {
+                GeometryReader { geometry in
+                    let range = Self.paneRange(total: geometry.size.width)
+                    HStack(spacing: 0) {
+                        editorColumn(systemHeight: outer.safeAreaInsets.top)
+                            .frame(maxWidth: .infinity, maxHeight: .infinity)
+                            .layoutPriority(1)
+                        if project.isSidePaneVisible {
+                            PaneSeparator(width: $project.state.paneWidth, range: range,
+                                          resizes: .trailing, label: "Side pane divider")
+                            SidePane(project: project, app: app, titleHeight: titleHeight)
+                                .frame(width: project.state.paneWidth.clamped(to: range))
+                        }
+                    }
+                }
+                Hairline()
+                StatusBar(project: project, app: app)
+            }
+            .ignoresSafeArea(.container, edges: .top)
         }
-        .toolbar { ProjectToolbar(project: project, app: app) }
-        .toolbarTitleMenu {
-            ActionMenuItem(MeridianCommands.revealInFinder, context)
-            ActionMenuItem(MeridianCommands.copyPath, context)
-        }
+        .background(PaneStyle.background)
+        .tint(PaneStyle.accent)
         .focusedSceneValue(\.project, project)
         .background(WindowReader { project.attach($0) })
         .onChange(of: project.editor.hasUnsavedChanges, initial: true) { _, dirty in
@@ -61,62 +82,149 @@ private struct ProjectWorkspace: View {
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
             // The user may have edited .meridian.toml in another app.
             project.reloadConfig()
+            project.git.refresh()
         }
     }
 
-    /// The split view's column visibility, stored as a Bool per project.
-    private var sidebarVisibility: Binding<NavigationSplitViewVisibility> {
-        Binding(
-            get: { project.state.sidebarVisible ? .all : .detailOnly },
-            set: { project.state.sidebarVisible = $0 != .detailOnly }
-        )
+    /// The editor's tabs (after the traffic lights), the configuration
+    /// banner if any, and the editor. No hairline under the tabs: they sit
+    /// on the editor's background and run straight into it.
+    private func editorColumn(systemHeight: CGFloat) -> some View {
+        VStack(spacing: 0) {
+            TitleBar(project: project, systemHeight: systemHeight)
+            if !project.configProblems.isEmpty && !project.configBannerDismissed {
+                ConfigBanner(project: project)
+                Hairline()
+            }
+            EditorArea(project: project, settings: app.settings)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+        }
+    }
+
+    /// The widths the side pane may take in a window `total` points wide:
+    /// its limits, capped so the editor keeps `minEditorWidth`. The stored
+    /// width is left alone, so a pane squeezed by a narrow window grows
+    /// back when the window does.
+    private static func paneRange(total: Double) -> ClosedRange<Double> {
+        let room = max(0, total - minEditorWidth)
+        let upper = max(ProjectState.minPaneWidth, min(ProjectState.maxPaneWidth, room))
+        return ProjectState.minPaneWidth...upper
     }
 }
 
-// MARK: - Sidebar
+/// A one-point horizontal line between stacked regions.
+struct Hairline: View {
+    var body: some View {
+        PaneStyle.separator.frame(height: 1)
+    }
+}
 
-/// The sidebar: a segmented mode switcher (Command-1…4) over the current
-/// mode's content.
-private struct ProjectSidebar: View {
-    @Bindable var project: ProjectModel
+// MARK: - Side pane
+
+/// The one pane beside the editor, on the right: its title row, level with
+/// the editor's tabs in the title bar, over either the current mode's
+/// content (Files, Git, Tofu or AWS) or the terminal. Whichever shows fills
+/// the pane; the controls that switch between them are in the status bar.
+private struct SidePane: View {
+    let project: ProjectModel
     let app: AppModel
+    /// The title bar's height, which the title row matches.
+    let titleHeight: CGFloat
 
     var body: some View {
         VStack(spacing: 0) {
-            Picker("Sidebar Mode", selection: $project.state.sidebarMode) {
-                ForEach(Array(ProjectState.SidebarMode.allCases.enumerated()), id: \.element) { index, mode in
-                    Image(systemName: mode.systemImage)
-                        .accessibilityLabel(mode.title)
-                        .help("\(mode.title) (⌘\(index + 1))")
-                        .tag(mode)
+            PaneHeader(project: project, app: app)
+                .frame(height: titleHeight)
+            Group {
+                if project.state.terminalVisible {
+                    TerminalPanel(project: project, app: app)
+                } else if project.state.sidebarMode == .files {
+                    FilesSidebar(project: project, app: app)
+                } else {
+                    SidebarModeContent(mode: project.state.sidebarMode, project: project, app: app)
                 }
             }
-            .pickerStyle(.segmented)
-            .labelsHidden()
-            .padding(.horizontal, 10)
-            .padding(.vertical, 8)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            // Backgrounds reach into the safe area by default, which here is
+            // the title bar: unclipped, the terminal's would cover the title.
+            .clipped()
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+}
 
-            if project.state.sidebarMode == .files {
-                FilesSidebar(project: project, app: app)
+/// The side pane's title row, which sits in the title bar: the pane's name
+/// in bold ("Explorer" for Files, "Terminal" for the terminal), centred
+/// vertically and aligned right, just before its one action at the far
+/// right: the file filter's magnifying glass, or New
+/// Terminal. The glass expands into the filter field, which takes the
+/// whole row while it is open; closing the field (x, Escape, or focus
+/// leaving it empty) brings the title back. Empty space drags the window,
+/// like the rest of the title bar.
+private struct PaneHeader: View {
+    let project: ProjectModel
+    let app: AppModel
+
+    private var context: ActionContext { ActionContext(app: app, project: project) }
+
+    var body: some View {
+        let terminal = project.state.terminalVisible
+        let mode = project.state.sidebarMode
+        let filtering = !terminal && mode == .files && project.files.isFilterOpen
+        HStack(spacing: 8) {
+            if filtering {
+                FileFilterField(project: project)
+                    .padding(.leading, 8)
             } else {
-                SidebarModeContent(mode: project.state.sidebarMode, app: app)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                Spacer(minLength: 12)
+                Text(terminal ? "Terminal" : mode.paneTitle)
+                    .font(.callout.bold())
+                    .lineLimit(1)
+                    .accessibilityAddTraits(.isHeader)
+                if terminal {
+                    action(MeridianCommands.newTerminal)
+                } else if mode == .files {
+                    action(MeridianCommands.filterFiles)
+                }
             }
         }
-        .onGeometryChange(for: Double.self) { $0.size.width } action: { width in
-            // A collapsed sidebar reports 0; keep the last real width.
-            if width > 0 { project.state.sidebarWidth = width.rounded() }
-        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .trailing)
+        .padding(.trailing, 14)
+        .background { TitleBarBackground(window: project.window) }
+    }
+
+    private func action(_ action: MeridianAction) -> some View {
+        ActionButton(action, context, iconSize: StatusBar.iconSize)
+            .buttonStyle(.borderless)
+            .foregroundStyle(.secondary)
     }
 }
 
 /// A non-Files mode's content: a placeholder until its phase, or the install
-/// hint when its tool is missing.
+/// hint when its tool is missing. The mode's actions (the same list as its
+/// menu-bar menu) are in the pane's context menu, and the AWS pane shows
+/// the credential warning: the title bar carries neither (ADR 0006).
 private struct SidebarModeContent: View {
     let mode: ProjectState.SidebarMode
+    let project: ProjectModel
     let app: AppModel
 
     var body: some View {
+        VStack(spacing: 0) {
+            if mode == .aws && !app.environmentCredentialNames.isEmpty {
+                CredentialWarning(app: app)
+                Divider()
+            }
+            content
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+        }
+        .contentShape(Rectangle())
+        .contextMenu {
+            ActionMenuItems(MeridianCommands.actions(for: mode), ActionContext(app: app, project: project))
+        }
+    }
+
+    @ViewBuilder private var content: some View {
         if let tool = mode.tool {
             Group {
                 switch app.tools.status(of: tool) {
@@ -144,63 +252,23 @@ private struct SidebarModeContent: View {
     }
 }
 
-// MARK: - Detail
-
-/// The configuration banner, editor area and bottom panel, stacked.
-private struct ProjectDetail: View {
-    @Bindable var project: ProjectModel
+/// Credential variables found in the environment override AWS profiles
+/// (ADR 0004). Shown at the top of the AWS pane, and as a dot on its mode
+/// icon, so it is never out of sight.
+struct CredentialWarning: View {
     let app: AppModel
 
-    /// The editor keeps at least this much height when the panel grows.
-    private static let minEditorHeight: Double = 120
-
-    var body: some View {
-        VStack(spacing: 0) {
-            if !project.configProblems.isEmpty && !project.configBannerDismissed {
-                ConfigBanner(project: project)
-                Divider()
-            }
-            GeometryReader { geometry in
-                let maxPanel = max(ProjectState.minPanelHeight, geometry.size.height - Self.minEditorHeight)
-                VStack(spacing: 0) {
-                    EditorArea(project: project, settings: app.settings)
-                        .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    if project.state.bottomPanelVisible {
-                        PanelDivider(height: $project.state.bottomPanelHeight, range: ProjectState.minPanelHeight...maxPanel)
-                        TerminalPanel(project: project, app: app)
-                            .frame(height: min(max(project.state.bottomPanelHeight, ProjectState.minPanelHeight), maxPanel))
-                    }
-                }
-            }
-        }
+    static func text(_ app: AppModel) -> String {
+        "\(app.environmentCredentialNames.joined(separator: ", ")) set in the environment. "
+            + "They override AWS profiles, so Meridian removes them once you choose a profile."
     }
-}
-
-/// The draggable line above the bottom panel. Dragging up makes the panel
-/// taller; the height is saved with the project state.
-private struct PanelDivider: View {
-    @Binding var height: Double
-    let range: ClosedRange<Double>
-
-    @State private var startHeight: Double?
 
     var body: some View {
-        Divider()
-            .frame(maxWidth: .infinity)
-            .padding(.vertical, 3)
-            .contentShape(Rectangle())
-            .pointerStyle(.rowResize)
-            .gesture(
-                DragGesture(minimumDistance: 1, coordinateSpace: .global)
-                    .onChanged { value in
-                        let start = startHeight ?? min(max(height, range.lowerBound), range.upperBound)
-                        startHeight = start
-                        height = min(max(start - value.translation.height, range.lowerBound), range.upperBound).rounded()
-                    }
-                    .onEnded { _ in startHeight = nil }
-            )
-            .padding(.vertical, -3)
-            .accessibilityLabel("Bottom panel divider")
+        Label(Self.text(app), systemImage: "exclamationmark.triangle.fill")
+            .font(.callout)
+            .symbolRenderingMode(.multicolor)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(10)
     }
 }
 
@@ -248,65 +316,5 @@ private struct ConfigBanner: View {
         .padding(.horizontal, 12)
         .padding(.vertical, 8)
         .background(isError ? AnyShapeStyle(.orange.opacity(0.12)) : AnyShapeStyle(.quaternary.opacity(0.4)))
-    }
-}
-
-// MARK: - Toolbar
-
-/// The toolbar (REQUIREMENTS, Window layout): branch, AWS profile and tofu
-/// workspace, each a menu of its actions, plus the bottom panel toggle. The
-/// project item is the window title's menu. Values are stubs until their
-/// phases fill them in.
-private struct ProjectToolbar: ToolbarContent {
-    let project: ProjectModel
-    let app: AppModel
-
-    private var context: ActionContext { ActionContext(app: app, project: project) }
-
-    var body: some ToolbarContent {
-        ToolbarItemGroup(placement: .primaryAction) {
-            Menu {
-                ActionMenuItem(MeridianCommands.switchBranch, context)
-                ActionMenuItem(MeridianCommands.newBranch, context)
-                Divider()
-                ActionMenuItem(MeridianCommands.fetch, context)
-                ActionMenuItem(MeridianCommands.pull, context)
-                ActionMenuItem(MeridianCommands.push, context)
-            } label: {
-                Label("Branch", systemImage: "arrow.triangle.branch")
-            }
-            .help("Branch")
-
-            Menu {
-                if !app.environmentCredentialNames.isEmpty {
-                    Text(credentialWarning)
-                    Divider()
-                }
-                ActionMenuItem(MeridianCommands.switchProfile, context)
-                ActionMenuItem(MeridianCommands.verifyIdentity, context)
-                ActionMenuItem(MeridianCommands.ssoLogin, context)
-            } label: {
-                Label(project.executionContext.awsProfile ?? "No Profile",
-                      systemImage: app.environmentCredentialNames.isEmpty ? "cloud" : "exclamationmark.triangle")
-            }
-            .help(app.environmentCredentialNames.isEmpty ? "AWS profile" : credentialWarning)
-
-            Menu {
-                ActionMenuItem(MeridianCommands.selectWorkspace, context)
-                ActionMenuItem(MeridianCommands.refreshState, context)
-            } label: {
-                Label(project.state.tofuWorkspace ?? "default", systemImage: "square.stack.3d.up")
-            }
-            .help("Tofu workspace")
-        }
-        ToolbarItem(placement: .primaryAction) {
-            ActionButton(MeridianCommands.toggleBottomPanel, context)
-        }
-    }
-
-    /// Explains the credential variables found in the environment (ADR 0004).
-    private var credentialWarning: String {
-        "\(app.environmentCredentialNames.joined(separator: ", ")) set in the environment. "
-            + "They override AWS profiles, so Meridian removes them once you choose a profile."
     }
 }
