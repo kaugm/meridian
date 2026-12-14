@@ -49,10 +49,10 @@ it disagrees with the brief, **this file wins**.
   height. The terminal is never at the bottom of the window
   ([ADR 0007](decisions/0007-single-side-pane.md)).
 - **Flat**: one background, not a translucent split view
-  ([ADR 0006](decisions/0006-flat-pane-layout.md)). The editor and side
-  pane meet with no visible line, at an invisible divider that still
-  drags; a hairline sits above the status bar
-  ([ADR 0010](decisions/0010-ui-refinements.md)).
+  ([ADR 0006](decisions/0006-flat-pane-layout.md)). Faint lines (sRGB
+  0.93 grey in light mode) run under the title bar and between the editor
+  and side pane, where the divider drags; a hairline sits above the status
+  bar ([ADR 0012](decisions/0012-title-bar-height-and-dividers.md)).
 - **Theme**: ayu's colours throughout (Ayu Light, Ayu Dark in dark
   mode): background, text, accent, selection, syntax and terminal, taken
   from ayu-theme/vscode-ayu. Plain outline folder icons and Material Icon
@@ -62,17 +62,22 @@ it disagrees with the brief, **this file wins**.
 - **Title bar**: the editor's tabs over the editor, and the side pane's
   title over the pane, aligned left. Each tab is the file's type icon and name;
   the selected one sits on a light wash of the accent, the others have
-  none. No separator line between the
-  title bar and the editor or pane.
+  none. The title bar is 6 points taller than the system's, with the
+  traffic lights moved to its middle, so the 22-point tabs have room
+  around them.
 - **Pane titles**: in the title bar, the name in bold: Explorer, Source
-  Control, OpenTofu, AWS, Terminal. The Explorer's title has the file
-  filter's magnifying glass at the far right; the Terminal's has New
-  Terminal.
+  Control, OpenTofu, AWS. The Explorer's title has the file filter's
+  magnifying glass at the far right. The terminal shows a tab switcher
+  instead of a title (the current tab, styled like a selected editor tab,
+  with a menu of all tabs) and New Terminal at the far right; it has no
+  tab row of its own
+  ([ADR 0011](decisions/0011-terminal-tab-switcher.md)).
 - **Status bar**: a thin bar along the bottom holds the controls that
-  switch the side pane (mode icons and terminal toggle, all drawn the same
-  size) and the status
-  (Git branch, AWS profile or "default", the file's path in the project,
-  caret, who last edited the caret's line, file format). Each feature's own actions live in its
+  switch the side pane (Files and Tofu mode icons and terminal toggle, all
+  drawn the same size; the Git branch and AWS profile open their panes, so
+  they have no icon) and the status (left: Git branch, AWS profile or
+  "default", caret, who last edited the caret's line; right: the file's
+  path in the project and its format). Each feature's own actions live in its
   pane, whose context menu matches its menu-bar menu.
 - No inspector panel. Details show in the main area or in popovers.
 - **Launch** reopens the most recently opened folder (after restoring any

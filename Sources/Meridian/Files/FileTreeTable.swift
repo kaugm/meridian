@@ -296,9 +296,10 @@ struct FileTreeTable: NSViewRepresentable {
     }
 }
 
-/// Wraps a closure as an Objective-C menu action.
+/// Wraps a closure as an Objective-C menu action. Also used by the
+/// terminal's tab menu (`TerminalSwitcher`).
 @MainActor
-private final class MenuTarget: NSObject {
+final class MenuTarget: NSObject {
     private let perform: @MainActor () -> Void
     init(_ perform: @escaping @MainActor () -> Void) { self.perform = perform }
     @objc func invoke() { perform() }

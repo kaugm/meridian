@@ -2,22 +2,19 @@ import AppKit
 import MeridianCore
 import SwiftUI
 
-/// The terminal, filling the side pane under its title row: terminal
-/// tabs, a banner for stale or finished tabs, and the selected tab's
-/// terminal. New Terminal is in the pane's title row.
+/// The terminal, filling the side pane under its title row: a banner for
+/// a stale or finished tab, and the selected tab's terminal. There is no
+/// tab row: the title row's `TerminalSwitcher` picks the tab and has New
+/// Terminal beside it (ADR 0011), so the terminal starts right under the
+/// title bar.
 struct TerminalPanel: View {
     let project: ProjectModel
     let app: AppModel
-
-    @State private var renaming: TerminalSession?
-    @State private var newName = ""
 
     private var terminal: TerminalStore { project.terminal }
 
     var body: some View {
         VStack(spacing: 0) {
-            header
-            Divider()
             if let session = terminal.selected {
                 if let banner = SessionBanner(session: session, project: project) {
                     banner
@@ -38,6 +35,51 @@ struct TerminalPanel: View {
             if terminal.sessions.isEmpty { terminal.newShell() }
         }
         .onChange(of: app.settings.terminalFont) { _, font in terminal.applyFont(font) }
+    }
+}
+
+/// The terminal's tab switcher, in the side pane's title row where other
+/// panes show their name (ADR 0011). It looks like a selected editor tab
+/// (icon, title, the same rounded wash) with a chevron, and clicking it
+/// opens a menu of the tabs, with a checkmark on the current one, then
+/// Rename Tab, Close Tab and New Terminal Tab. With more than one tab a
+/// small "2/3" beside it says how many there are. The menu is an `NSMenu`
+/// popped up under the label: a SwiftUI `Menu` would draw its label as a
+/// pop-up button and drop the tab styling.
+struct TerminalSwitcher: View {
+    let project: ProjectModel
+    let app: AppModel
+
+    @State private var anchor = MenuAnchor()
+    @State private var renaming: TerminalSession?
+    @State private var newName = ""
+
+    private static let shape = RoundedRectangle(cornerRadius: 6, style: .continuous)
+
+    private var terminal: TerminalStore { project.terminal }
+
+    var body: some View {
+        HStack(spacing: 8) {
+            if let session = terminal.selected {
+                Button(action: showMenu) { label(session) }
+                    .buttonStyle(.plain)
+                    .background(MenuAnchorView(anchor: anchor))
+                    .help(isStale(session) ? "\(session.directoryDescription). Started with a different AWS profile"
+                                           : session.directoryDescription)
+                    .accessibilityLabel("Terminal tab \(session.title)")
+                    .accessibilityHint("Shows the terminal tabs")
+                if terminal.sessions.count > 1, let index = terminal.sessions.firstIndex(where: { $0.id == session.id }) {
+                    Text("\(index + 1)/\(terminal.sessions.count)")
+                        .font(PaneStyle.chromeFont(size: 11))
+                        .foregroundStyle(.secondary)
+                        .accessibilityLabel("Tab \(index + 1) of \(terminal.sessions.count)")
+                }
+            } else {
+                Text("Terminal")
+                    .font(.callout.bold())
+                    .padding(.leading, 6)
+            }
+        }
         .alert("Rename Tab", isPresented: Binding(get: { renaming != nil }, set: { if !$0 { renaming = nil } })) {
             TextField("Name", text: $newName)
             Button("Rename") {
@@ -50,77 +92,118 @@ struct TerminalPanel: View {
         }
     }
 
-    private var header: some View {
-        HStack(spacing: 0) {
-            ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 0) {
-                    ForEach(terminal.sessions) { session in
-                        TerminalTab(session: session, isSelected: session.id == terminal.selectedID,
-                                    isStale: session.startedProfile != project.executionContext.awsProfile,
-                                    select: { terminal.select(session) },
-                                    rename: {
-                                        newName = session.customTitle ?? ""
-                                        renaming = session
-                                    },
-                                    close: { terminal.requestClose(session) })
-                        Divider()
-                    }
-                }
-            }
-            // No buttons here: New Terminal is in the pane's title row, and
-            // the status bar's terminal toggle (Command-J) hides the pane.
-            Spacer(minLength: 0)
+    private func label(_ session: TerminalSession) -> some View {
+        HStack(spacing: 5) {
+            Image(systemName: Self.symbol(for: session, stale: isStale(session)))
+                .font(.caption)
+                .foregroundStyle(isStale(session) ? Color.orange : Color.secondary)
+            Text(session.title)
+                .lineLimit(1)
+                .truncationMode(.middle)
+                .foregroundStyle(session.isRunning ? .primary : .secondary)
+            Image(systemName: "chevron.down")
+                .font(.system(size: 8, weight: .bold))
+                .foregroundStyle(.secondary)
         }
-        .frame(height: 30)
-        .background(PaneStyle.background)
+        .font(PaneStyle.chromeFont(size: 11.5))
+        .padding(.leading, 8)
+        .padding(.trailing, 7)
+        .frame(height: 22)
+        .background(Self.shape.fill(PaneStyle.selectedTab))
+        .contentShape(Self.shape)
+    }
+
+    /// Whether the tab's shell runs with another AWS profile than the
+    /// window's (ADR 0004).
+    private func isStale(_ session: TerminalSession) -> Bool {
+        session.isRunning && session.startedProfile != project.executionContext.awsProfile
+    }
+
+    /// The tab's icon: a warning when stale, a stop sign once it ended.
+    private static func symbol(for session: TerminalSession, stale: Bool) -> String {
+        if stale { return "exclamationmark.triangle.fill" }
+        return session.isRunning ? "apple.terminal" : "stop.circle"
+    }
+
+    // MARK: Menu
+
+    /// Pops up the tab menu with its top-left corner just under the label.
+    private func showMenu() {
+        guard let view = anchor.view else { return }
+        let menu = NSMenu()
+        menu.autoenablesItems = false
+        menu.minimumWidth = view.bounds.width
+        let selectedID = terminal.selectedID
+        for session in terminal.sessions {
+            let stale = isStale(session)
+            let item = Self.item(session.title) { [terminal] in terminal.select(session) }
+            item.state = session.id == selectedID ? .on : .off
+            var image = NSImage(systemSymbolName: Self.symbol(for: session, stale: stale), accessibilityDescription: nil)
+            if stale { image = image?.withSymbolConfiguration(.init(paletteColors: [.systemOrange])) }
+            item.image = image
+            item.toolTip = stale ? "Started with a different AWS profile" : session.directoryDescription
+            menu.addItem(item)
+        }
+        menu.addItem(.separator())
+        if let session = terminal.selected {
+            menu.addItem(Self.item("Rename Tab…") {
+                newName = session.customTitle ?? ""
+                renaming = session
+            })
+            menu.addItem(Self.item("Close Tab") { [terminal] in terminal.requestClose(session) })
+        }
+        let new = MeridianCommands.newTerminal
+        let context = ActionContext(app: app, project: project)
+        let newItem = Self.item(new.title(context)) { new.perform(context) }
+        if let shortcut = new.shortcut {
+            newItem.keyEquivalent = String(shortcut.key.character)
+            newItem.keyEquivalentModifierMask = Self.modifierFlags(shortcut.modifiers)
+        }
+        menu.addItem(newItem)
+        let origin = NSPoint(x: 0, y: view.isFlipped ? view.bounds.height + 4 : -4)
+        menu.popUp(positioning: nil, at: origin, in: view)
+    }
+
+    /// A menu item that runs `perform`; the item holds its target, since
+    /// `target` is weak.
+    private static func item(_ title: String, perform: @escaping @MainActor () -> Void) -> NSMenuItem {
+        let target = MenuTarget(perform)
+        let item = NSMenuItem(title: title, action: #selector(MenuTarget.invoke), keyEquivalent: "")
+        item.target = target
+        item.representedObject = target
+        return item
+    }
+
+    /// SwiftUI's modifiers as AppKit's, to show an action's shortcut.
+    private static func modifierFlags(_ modifiers: EventModifiers) -> NSEvent.ModifierFlags {
+        var flags: NSEvent.ModifierFlags = []
+        if modifiers.contains(.command) { flags.insert(.command) }
+        if modifiers.contains(.shift) { flags.insert(.shift) }
+        if modifiers.contains(.option) { flags.insert(.option) }
+        if modifiers.contains(.control) { flags.insert(.control) }
+        return flags
     }
 }
 
-/// One terminal tab: an icon, the title (folder or running program), and
-/// a close button. Double-click renames.
-private struct TerminalTab: View {
-    let session: TerminalSession
-    let isSelected: Bool
-    let isStale: Bool
-    let select: () -> Void
-    let rename: () -> Void
-    let close: () -> Void
+/// Holds the switcher label's AppKit view, which the tab menu pops up from.
+@MainActor
+private final class MenuAnchor {
+    weak var view: NSView?
+}
 
-    @State private var hovering = false
+/// An empty view behind the switcher label, so the menu can be placed
+/// against the label's frame.
+private struct MenuAnchorView: NSViewRepresentable {
+    let anchor: MenuAnchor
 
-    var body: some View {
-        HStack(spacing: 6) {
-            Image(systemName: session.isRunning ? "apple.terminal" : "stop.circle")
-                .font(.caption)
-                .foregroundStyle(.secondary)
-            Text(session.title)
-                .lineLimit(1)
-                .foregroundStyle(session.isRunning && isSelected ? .primary : .secondary)
-            if isStale && session.isRunning {
-                Image(systemName: "exclamationmark.triangle.fill")
-                    .font(.caption2)
-                    .foregroundStyle(.orange)
-                    .help("Started with a different AWS profile")
-            }
-            Button(action: close) {
-                Image(systemName: "xmark")
-                    .font(.caption2.weight(.semibold))
-                    .frame(width: 14, height: 14)
-            }
-            .buttonStyle(.borderless)
-            .opacity(hovering || isSelected ? 1 : 0)
-            .help("Close Tab")
-            .accessibilityLabel("Close \(session.title)")
-        }
-        .font(PaneStyle.chromeFont(size: 11.5))
-        .padding(.horizontal, 10)
-        .frame(maxHeight: .infinity)
-        .background(isSelected ? PaneStyle.selectedTab : .clear)
-        .contentShape(Rectangle())
-        .onTapGesture(count: 2, perform: rename)
-        .onTapGesture(perform: select)
-        .onHover { hovering = $0 }
-        .help(session.directoryDescription)
+    func makeNSView(context: Context) -> NSView {
+        let view = NSView()
+        anchor.view = view
+        return view
+    }
+
+    func updateNSView(_ view: NSView, context: Context) {
+        anchor.view = view
     }
 }
 

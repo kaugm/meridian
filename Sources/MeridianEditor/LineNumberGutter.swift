@@ -37,6 +37,9 @@ public final class LineNumberGutter: NSView {
 
     private static let markerWidth: CGFloat = 4
     private static let padding: CGFloat = 8
+    /// Extra room between the numbers and the text, so the first column
+    /// doesn't read as part of the line number.
+    private static let textGap: CGFloat = 8
 
     override public var isFlipped: Bool { true }
 
@@ -56,7 +59,7 @@ public final class LineNumberGutter: NSView {
     var requiredWidth: CGFloat {
         let digits = max(3, String(lineIndex.lineCount).count)
         let digitWidth = ("0" as NSString).size(withAttributes: [.font: font]).width
-        return ceil(CGFloat(digits) * digitWidth + Self.padding * 2 + Self.markerWidth)
+        return ceil(CGFloat(digits) * digitWidth + Self.padding * 2 + Self.textGap + Self.markerWidth)
     }
 
     override public func draw(_ dirtyRect: NSRect) {
@@ -81,7 +84,7 @@ public final class LineNumberGutter: NSView {
             let label = String(line + 1) as NSString
             let size = label.size(withAttributes: attributes)
             let y = top + shift + (height - size.height) / 2
-            label.draw(at: NSPoint(x: bounds.width - Self.padding - size.width, y: y), withAttributes: attributes)
+            label.draw(at: NSPoint(x: bounds.width - Self.padding - Self.textGap - size.width, y: y), withAttributes: attributes)
             if let marker = markersByLine[line] {
                 marker.color.setFill()
                 NSBezierPath(roundedRect: NSRect(x: 2, y: top + shift + 1, width: Self.markerWidth, height: height - 2),

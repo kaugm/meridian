@@ -5,12 +5,12 @@ import SwiftUI
 
 /// The thin bar along the bottom of the window, and the one place for
 /// controls that change what the window shows (ADR 0007). On the left the
-/// Git branch, the AWS profile, the selected file's path, the caret and
-/// who last edited the caret's line; on
-/// the right the selected file's language and
-/// format menus, then the side pane's controls: the mode icons (Files,
-/// Git, Tofu, AWS) and the terminal toggle, all drawn at `iconSize`. The
-/// file filter's magnifying glass is in the Explorer's title row.
+/// Git branch, the AWS profile, the caret and who last edited the caret's
+/// line; on the right the selected file's path, language and format menus,
+/// then the side pane's controls: the Files and Tofu mode icons and the
+/// terminal toggle, all drawn at `iconSize`. Git and AWS have no icon
+/// there: the branch and profile on the left open those panes. The file
+/// filter's magnifying glass is in the Explorer's title row.
 struct StatusBar: View {
     let project: ProjectModel
     let app: AppModel
@@ -29,13 +29,6 @@ struct StatusBar: View {
         HStack(spacing: 14) {
             branch
             awsProfile
-            if let buffer = project.editor.selected {
-                Text(buffer.path)
-                    .lineLimit(1)
-                    .truncationMode(.head)
-                    .layoutPriority(-1)
-                    .help(buffer.path)
-            }
             if let buffer = textBuffer {
                 CaretStatus(buffer: buffer)
                 if project.git.isRepository && !buffer.isLargeFile {
@@ -43,6 +36,13 @@ struct StatusBar: View {
                 }
             }
             Spacer(minLength: 8)
+            if let buffer = project.editor.selected {
+                Text(buffer.path)
+                    .lineLimit(1)
+                    .truncationMode(.head)
+                    .layoutPriority(-1)
+                    .help(buffer.path)
+            }
             if let buffer = textBuffer {
                 FormatMenus(buffer: buffer, settings: app.settings)
             }
@@ -85,11 +85,19 @@ struct StatusBar: View {
         } label: {
             HStack(spacing: 4) {
                 Image(systemName: ProjectState.SidebarMode.aws.systemImage)
+                    .overlay(alignment: .topTrailing) {
+                        if !app.environmentCredentialNames.isEmpty {
+                            // ADR 0004: the warning stays in sight with the AWS pane closed.
+                            Circle().fill(.orange).frame(width: 5, height: 5).offset(x: 3, y: -2)
+                        }
+                    }
                 Text(profile ?? "default").lineLimit(1)
             }
         }
-        .help(profile.map { "AWS profile \($0). Click to show the AWS pane." }
-              ?? "No AWS profile chosen: the AWS CLI uses its default. Click to show the AWS pane.")
+        .help(app.environmentCredentialNames.isEmpty
+              ? (profile.map { "AWS profile \($0). Click to show the AWS pane." }
+                 ?? "No AWS profile chosen: the AWS CLI uses its default. Click to show the AWS pane.")
+              : CredentialWarning.text(app))
     }
 
     private static func branchHelp(_ head: GitHead) -> String {
@@ -99,20 +107,17 @@ struct StatusBar: View {
         }
     }
 
+    /// Modes without a status item of their own on the left.
+    private static let iconModes: [ProjectState.SidebarMode] = [.files, .tofu]
+
     /// Modes and terminal: icon-only buttons, the active one in the accent.
     private var paneControls: some View {
         HStack(spacing: 2) {
-            ForEach(Array(ProjectState.SidebarMode.allCases.enumerated()), id: \.element) { index, mode in
+            ForEach(Self.iconModes, id: \.self) { mode in
                 // `sidebarModes` is built from `allCases`, in order.
+                let index = ProjectState.SidebarMode.allCases.firstIndex(of: mode)!
                 control(MeridianCommands.sidebarModes[index],
                         active: project.state.sidebarVisible && project.state.sidebarMode == mode)
-                    .overlay(alignment: .topTrailing) {
-                        if mode == .aws && !app.environmentCredentialNames.isEmpty {
-                            // ADR 0004: the warning stays in sight with the AWS pane closed.
-                            Circle().fill(.orange).frame(width: 5, height: 5).offset(x: -4, y: 3)
-                                .help(CredentialWarning.text(app))
-                        }
-                    }
             }
             control(MeridianCommands.toggleTerminalPane, active: project.state.terminalVisible)
         }

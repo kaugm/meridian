@@ -37,9 +37,9 @@ struct ProjectWindow: View {
 /// title bar is split along the same line: the editor's tabs over the
 /// editor, the pane's title over the pane. The pane holds either the
 /// current mode's content or the terminal, whichever was chosen last. One
-/// flat background throughout: no line between the editor and the pane
-/// (only an invisible, draggable divider) or under the title bar; a
-/// hairline sits above the status bar. The pane's width lives in `ProjectState`, so it comes back on
+/// flat background throughout, with faint lines under the title bar and
+/// between the editor and the pane (the draggable divider, ADR 0012) and a
+/// hairline above the status bar. The pane's width lives in `ProjectState`, so it comes back on
 /// relaunch.
 private struct ProjectWorkspace: View {
     @Bindable var project: ProjectModel
@@ -86,12 +86,12 @@ private struct ProjectWorkspace: View {
         }
     }
 
-    /// The editor's tabs (after the traffic lights), the configuration
-    /// banner if any, and the editor. No hairline under the tabs: they sit
-    /// on the editor's background and run straight into it.
+    /// The editor's tabs (after the traffic lights), a faint line under
+    /// them (ADR 0012), the configuration banner if any, and the editor.
     private func editorColumn(systemHeight: CGFloat) -> some View {
         VStack(spacing: 0) {
             TitleBar(project: project, systemHeight: systemHeight)
+            Hairline(color: PaneStyle.divider)
             if !project.configProblems.isEmpty && !project.configBannerDismissed {
                 ConfigBanner(project: project)
                 Hairline()
@@ -112,10 +112,13 @@ private struct ProjectWorkspace: View {
     }
 }
 
-/// A one-point horizontal line between stacked regions.
+/// A one-point horizontal line between stacked regions: the separator
+/// colour by default, `PaneStyle.divider` under the title bar.
 struct Hairline: View {
+    var color = PaneStyle.separator
+
     var body: some View {
-        PaneStyle.separator.frame(height: 1)
+        color.frame(height: 1)
     }
 }
 
@@ -135,6 +138,7 @@ private struct SidePane: View {
         VStack(spacing: 0) {
             PaneHeader(project: project, app: app)
                 .frame(height: titleHeight)
+            Hairline(color: PaneStyle.divider)
             Group {
                 if project.state.terminalVisible {
                     TerminalPanel(project: project, app: app)
@@ -154,12 +158,13 @@ private struct SidePane: View {
 }
 
 /// The side pane's title row, which sits in the title bar: the pane's name
-/// in bold ("Explorer" for Files, "Terminal" for the terminal), centred
+/// in bold ("Explorer" for Files), or for the terminal its tab switcher
+/// (`TerminalSwitcher`, ADR 0011), centred
 /// vertically and aligned left, and its one action at the far right: the file filter's magnifying glass, or New
 /// Terminal. The glass expands into the filter field, which takes the
 /// whole row while it is open; closing the field (x, Escape, or focus
-/// leaving it empty) brings the title back. Empty space drags the window,
-/// like the rest of the title bar.
+/// leaving it empty) brings the title back. The empty space between title
+/// and action drags the window, like the rest of the title bar.
 private struct PaneHeader: View {
     let project: ProjectModel
     let app: AppModel
@@ -175,11 +180,18 @@ private struct PaneHeader: View {
                 FileFilterField(project: project)
                     .padding(.leading, 8)
             } else {
-                Text(terminal ? "Terminal" : mode.paneTitle)
-                    .font(.callout.bold())
-                    .lineLimit(1)
-                    .accessibilityAddTraits(.isHeader)
-                Spacer(minLength: 8)
+                if terminal {
+                    TerminalSwitcher(project: project, app: app)
+                } else {
+                    Text(mode.paneTitle)
+                        .font(.callout.bold())
+                        .lineLimit(1)
+                        .accessibilityAddTraits(.isHeader)
+                }
+                // Only the empty space drags the window: a drag area under the
+                // buttons takes their clicks (`TitleBarBackground`).
+                TitleBarBackground(window: project.window)
+                    .frame(minWidth: 8, maxWidth: .infinity, maxHeight: .infinity)
                 if terminal {
                     action(MeridianCommands.newTerminal)
                 } else if mode == .files {
@@ -187,10 +199,12 @@ private struct PaneHeader: View {
                 }
             }
         }
-        .padding(.leading, filtering ? 0 : 12)
+        // The switcher's wash starts closer to the edge, so its text lines
+        // up with the other panes' titles.
+        .padding(.leading, filtering ? 0 : terminal ? 6 : 12)
         .padding(.trailing, 14)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background { TitleBarBackground(window: project.window) }
+        .background(PaneStyle.background)
     }
 
     private func action(_ action: MeridianAction) -> some View {

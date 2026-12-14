@@ -67,21 +67,22 @@ are remembered per project.
 
 The title bar holds the editor's tabs over the editor, each the file's
 type icon and name with the selected one on a light wash, and the
-side pane's bold title, at the left over the pane: Explorer, Source Control, OpenTofu, AWS or Terminal.
-No line separates it from the editor.
+side pane's bold title, at the left over the pane: Explorer, Source Control, OpenTofu or AWS
+(the terminal shows its tab switcher there instead). A faint line runs
+under the title bar and between the editor and the side pane.
 
 The thin status bar along the bottom holds every control that changes the
 window. On the left: the Git branch (click it for the Git pane), the AWS
 profile the window uses, or *default* when none is chosen (click it for
-the AWS pane), the selected file's path within the project folder, the
-caret position, and who last edited the caret's line and when (from `git
+the AWS pane), the caret position, and who last edited the caret's line and when (from `git
 blame`, like VS Code; hover for the commit's date, summary and hash;
-edited lines read *Not committed yet*). On the right: the file's language, indentation, encoding
-and line endings, then the Files, Git, Tofu and AWS mode icons (click the showing mode to hide it; ⌘1–⌘4 do the same) and the
-terminal toggle (⌘J). Git, Tofu and AWS live in their panes: right-click a
+edited lines read *Not committed yet*). On the right: the selected file's
+path within the project folder, its language, indentation, encoding and
+line endings, then the Files and Tofu mode icons (click the showing mode
+to hide it; ⌘1–⌘4 toggle all four modes) and the terminal toggle (⌘J). Git, Tofu and AWS live in their panes: right-click a
 pane for its actions (the same as its menu in the menu bar). If AWS
 credential variables are set in Meridian's environment, the AWS pane
-explains it and the AWS icon shows an orange dot.
+explains it and the AWS profile in the status bar shows an orange dot.
 
 ## Files
 
@@ -168,12 +169,15 @@ terminal tabs running your login shell in the project folder: zsh, bash or
 fish, or the shell set in Settings › Terminal, with your own startup
 files, prompt and `PATH`. Colors are ayu's, like the rest of the window,
 and follow light and dark mode (the cursor shape follows Terminal.app's
-default profile); the font is set in Settings › Terminal. Its title row has
-a new-tab button, and its tabs sit just below: ⌘J or the status bar's
-terminal button hides it.
+default profile); the font is set in Settings › Terminal. Its title row
+shows the current tab with a ▾ (and "2/3" with several tabs) and a new-tab
+button; there is no separate tab row. ⌘J or the status bar's terminal
+button hides it.
 
 - **Tabs**: ⌘T opens one; the title follows `cd` (or shows the running
-  program, like `vim` or `tofu`). Double-click a tab to rename it. With the
+  program, like `vim` or `tofu`). Click the current tab in the title row
+  for a menu of all tabs, with Rename Tab, Close Tab and New Terminal Tab.
+  With the
   terminal focused, ⌘W closes the tab and ⇧⌘[ / ⇧⌘] switch tabs. ⌘K clears
   the screen and scrollback.
 - **Open in Terminal Here** in the Files pane's context menu opens a

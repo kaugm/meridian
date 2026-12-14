@@ -40,23 +40,25 @@ thin status bar.
   width). Left: the Git branch (read from `HEAD` by `GitHead` and reread
   when the git folder changes; clicking it shows the Git pane), the AWS
   profile the window uses ("default" when none is chosen; clicking it
-  shows the AWS pane), the selected file's path relative to the project
-  folder, then line, column and selection, then who last edited the
+  shows the AWS pane), then line, column and selection, then who last edited the
   caret's line (`git blame` of the buffer's text, kept per file and
-  rerun after edits or a change in the git folder). Right: language, indentation, encoding and line
-  endings of the selected file, then the four mode icons and the terminal
-  toggle, each fitted to the same 13-point square (`StatusBar.iconSize`). Choosing the mode that is
+  rerun after edits or a change in the git folder). Right: the selected
+  file's path relative to the project folder, its language, indentation,
+  encoding and line endings, then the Files and Tofu mode icons and the
+  terminal toggle (Git and AWS have none: the branch and profile on the
+  left open those panes), each fitted to the same 13-point square (`StatusBar.iconSize`). Choosing the mode that is
   already showing hides the pane's top section, as VS Code's activity
-  bar does. The AWS credential dot (ADR 0004) moved onto the status bar's
-  AWS icon.
+  bar does. The AWS credential dot (ADR 0004) sits on the status bar's
+  AWS profile.
 - **Pane titles.** The pane's title row (`PaneHeader`) sits in the title
   bar, level with the editor's tabs and as high: the pane's name in bold,
   aligned left (ADR 0008)
   (Explorer, Source Control, OpenTofu, AWS, Terminal). The Explorer's row
   has the file filter's magnifying glass at the far right; it expands into
   the filter field, which takes the row while open. The Terminal's row has
-  New Terminal there; the terminal's own tab row stays under it, inside
-  the pane.
+  New Terminal there; the terminal's own tab row stayed under it, inside
+  the pane, until ADR 0011 replaced the row's title and the tab row with
+  a tab switcher.
 - **No separator under the title bar.** The tabs run straight into the
   editor and pane on the one flat background; a hairline remains above
   the status bar (and, until ADR 0010, between the editor and the pane).

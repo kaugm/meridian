@@ -37,6 +37,13 @@ enum PaneStyle {
     static let activeLineNumberColor = Ayu.lineNumberActive.color
     /// Hairlines (`panel.border`).
     static let separatorColor = Ayu.border.color
+    /// The lines under the title bar and between the editor and the side
+    /// pane (ADR 0012): sRGB 0.93 grey in light mode, so they show but stay
+    /// faint; ayu's `panel.border` in dark mode.
+    static let dividerColor = NSColor(name: nil) { appearance in
+        appearance.isDark ? Ayu.rgba(Ayu.border.dark)
+                          : NSColor(srgbRed: 0.93, green: 0.93, blue: 0.93, alpha: 1)
+    }
 
     // MARK: Fonts
 
@@ -60,6 +67,7 @@ enum PaneStyle {
     static let background = Color(nsColor: backgroundColor)
     static let text = Color(nsColor: textColor)
     static let separator = Color(nsColor: separatorColor)
+    static let divider = Color(nsColor: dividerColor)
     static let accent = Color(nsColor: accentColor)
     /// The fill behind the selected editor or terminal tab.
     static let selectedTab = Color(nsColor: accentWashColor)
@@ -70,10 +78,10 @@ extension NSAppearance {
     var isDark: Bool { bestMatch(from: [.aqua, .darkAqua]) == .darkAqua }
 }
 
-/// The draggable divider between two side-by-side panes. It draws nothing
-/// (the editor and side pane meet on the one flat background with no line
-/// between them, ADR 0010) but takes drags a few points either side of its
-/// one-point column, showing the resize pointer, and it resizes
+/// The draggable divider between two side-by-side panes: a one-point line
+/// in `PaneStyle.divider` (ADR 0012; ADR 0010 had hidden it) that takes
+/// drags a few points either side of it, showing the resize pointer, and
+/// it resizes
 /// the pane on its `resizes` side: dragging away from that pane makes it
 /// wider. The width is saved with the project state.
 struct PaneSeparator: View {
@@ -91,7 +99,7 @@ struct PaneSeparator: View {
     @State private var startWidth: Double?
 
     var body: some View {
-        Color.clear
+        PaneStyle.divider
             .frame(width: 1)
             .overlay {
                 Color.clear
