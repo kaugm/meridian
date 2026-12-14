@@ -1,6 +1,8 @@
 # ADR 0007: One side pane, tabs in the title bar, a status bar for controls
 
 **Status:** Accepted (2026-12-13). Supersedes the layout parts of ADR 0006.
+The status bar's mode icons, the pane titles and the filter field are
+amended by [ADR 0015](0015-pane-switcher-search-and-tofu-item.md).
 
 ## Context
 

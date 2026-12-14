@@ -39,6 +39,52 @@ import Testing
         #expect(nested == [FileEntry(name: "inner", path: "zdir/inner", isDirectory: true)])
     }
 
+    @Test func reportsFileSizes() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        try FileManager.default.createDirectory(at: root.appendingPathComponent("dir"), withIntermediateDirectories: true)
+        FileManager.default.createFile(atPath: root.appendingPathComponent("empty").path, contents: Data())
+        FileManager.default.createFile(atPath: root.appendingPathComponent("big.bin").path,
+                                       contents: Data(repeating: 7, count: 12_345))
+        try FileManager.default.createSymbolicLink(at: root.appendingPathComponent("link"),
+                                                   withDestinationURL: root.appendingPathComponent("big.bin"))
+        try FileManager.default.createSymbolicLink(at: root.appendingPathComponent("broken"),
+                                                   withDestinationURL: root.appendingPathComponent("missing"))
+
+        let entries = try DirectoryReader.list(root: root, relativePath: "")
+        let sizes = Dictionary(uniqueKeysWithValues: entries.map { ($0.name, $0.size) })
+        #expect(sizes["dir"] == .some(nil))
+        #expect(sizes["empty"] == 0)
+        #expect(sizes["big.bin"] == 12_345)
+        #expect(sizes["link"] == 12_345)
+        #expect(sizes["broken"] == .some(nil))
+    }
+
+    /// The `readdir` fallback must list exactly what `getattrlistbulk` does.
+    @Test func fallbackMatchesBulkListing() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        try FileManager.default.createDirectory(at: root.appendingPathComponent("a/b"), withIntermediateDirectories: true)
+        for (index, name) in ["x.tf", ".env", "ünïcode.yaml", "file 10", "file2"].enumerated() {
+            FileManager.default.createFile(atPath: root.appendingPathComponent("a/" + name).path,
+                                           contents: Data(repeating: 1, count: index * 100))
+        }
+        try FileManager.default.createSymbolicLink(at: root.appendingPathComponent("a/up"), withDestinationURL: root)
+
+        let folder = root.appendingPathComponent("a").path
+        let bulk = try #require(try DirectoryReader.listInBulk(folder: folder, relativePath: "a"))
+        let fallback = try DirectoryReader.listWithReaddir(folder: folder, relativePath: "a")
+        #expect(bulk.sorted(by: DirectoryReader.displayOrder) == fallback.sorted(by: DirectoryReader.displayOrder))
+        #expect(bulk.count == 7)
+    }
+
+    @Test func rowsCarryFileSizes() {
+        var tree = FileTree()
+        tree.setChildren([FileEntry(name: "d", path: "d", isDirectory: true),
+                          FileEntry(name: "f", path: "f", isDirectory: false, size: 42)], of: "")
+        #expect(tree.rows().map(\.size) == [nil, 42])
+    }
+
     @Test func missingFolderThrows() {
         #expect(throws: (any Error).self) {
             try DirectoryReader.list(root: URL(fileURLWithPath: "/nonexistent-meridian"), relativePath: "")

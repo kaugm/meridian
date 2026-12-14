@@ -89,7 +89,7 @@ Sources/
   MeridianCore/          Exec, ExecutionContext, SearchPath, AppSettings, ProjectConfig,
                          ProjectState, ProjectRef, LaunchRequest, MrdArguments, RecentProjects,
                          FileTree, DirectoryReader, DirectoryWatcher, FileWatcher, FileVisibility,
-                         FuzzyMatch, FileOperations, FileIndex, TextFile, RecoveryStore, ShellLaunch
+                         FuzzyMatch, FileTypeQuery, FileOperations, FileIndex, TextFile, RecoveryStore, ShellLaunch
   MeridianEditor/        CodeEditorView (TextKit 2 NSTextView + gutter), LineIndex, TextEditing
   MeridianSyntax/ MeridianFormats/
   MeridianGit/ MeridianAWS/ MeridianTofu/      stubs until their phases

@@ -6,39 +6,87 @@ import SwiftUI
 /// lights, on the same flat background as everything else (ADR 0007). The
 /// side pane's title row continues the title bar over the pane. Empty
 /// space drags the window, and a double-click there zooms or minimizes it
-/// as the system setting says.
+/// as the system setting says. At its right end are the search control
+/// (`SearchField`, ADR 0015) and, while the side pane is hidden, the
+/// `sidebar.right` button that brings it back; with the pane showing, that
+/// button sits at the pane's top right instead.
 struct TitleBar: View {
     let project: ProjectModel
-    /// The system title bar's height, from the safe area. The row is a
-    /// little taller (`extraHeight`), and `TrafficLights` moves the close,
-    /// minimize and zoom buttons down to its middle so the tabs still line
-    /// up with them. Zero in full screen.
+    let app: AppModel
+    /// The system title bar's height, from the safe area; zero in full
+    /// screen, where the close, minimize and zoom buttons aren't shown, so
+    /// the tabs need no room for them.
     let systemHeight: CGFloat
 
-    /// Room left for the close, minimize and zoom buttons, plus a gap so
-    /// the first tab doesn't crowd the zoom button.
-    private static let trafficLightsWidth: CGFloat = 100
+    // Sizes measured from Claude Code's title bar (ADR 0018): 44 points
+    // high, every control centred 22 points down, the close button 17
+    // points from the window's left edge, the first control about 12
+    // points after the zoom button and the last 14 from the right edge.
+
+    /// The title bar's height, in and out of full screen. `TrafficLights`
+    /// makes AppKit's title bar the same height, so the window's buttons
+    /// are centred on the same line as everything drawn here.
+    static let height: CGFloat = 44
+    /// Where the first tab starts: the window buttons end 77 points in.
+    private static let trafficLightsWidth: CGFloat = 88
     /// Space before the first tab in full screen, and after the last tab.
-    static let horizontalPadding: CGFloat = 16
-    /// The row's height when the system reports none (full screen).
-    static let minimumHeight: CGFloat = 32
-    /// How much taller than the system's the title bar is, for more room
-    /// around the 22-point tabs (ADR 0012).
-    static let extraHeight: CGFloat = 6
+    static let horizontalPadding: CGFloat = 14
+    /// The height of everything that sits in the title bar on a wash: the
+    /// editor's tabs, the pane's mode and OpenTofu chips and the terminal
+    /// switcher, so they line up across the editor and the pane. Claude
+    /// Code's hover washes and segmented control are this high.
+    static let itemHeight: CGFloat = 28
+    /// The font size of those items' names.
+    static let itemFontSize: CGFloat = 12.5
+    /// Every icon-only control in the title bar (the search glass, the
+    /// panel button) fits this square, so SF Symbols and drawn glyphs
+    /// match in size. Two points over Claude Code's 16 (ADR 0019): at 16
+    /// they read faint and small beside the tabs' names.
+    static let iconSize: CGFloat = 18
+    /// The colour of the icon-only buttons (the search glass and the panel
+    /// button): darker than `.secondary`, which left them faint against
+    /// the tabs' text.
+    static let iconColor = Color.primary.opacity(0.75)
 
     private var editor: EditorStore { project.editor }
 
-    /// The title bar's height for a system title bar `systemHeight` high;
-    /// the side pane's title row uses it too, so both line up.
-    static func height(systemHeight: CGFloat) -> CGFloat {
-        max(systemHeight, minimumHeight) + extraHeight
+    var body: some View {
+        HStack(spacing: 10) {
+            tabs
+            SearchField(project: project, app: app)
+            if !project.isSidePaneVisible {
+                ActionButton(MeridianCommands.togglePane, ActionContext(app: app, project: project),
+                             iconSize: TitleBar.iconSize)
+                    .buttonStyle(.borderless)
+                    .foregroundStyle(TitleBar.iconColor)
+            }
+        }
+        .padding(.trailing, Self.controlsPadding)
+        .padding(.leading, systemHeight > 0 ? Self.trafficLightsWidth : Self.horizontalPadding)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .frame(height: Self.height)
+        .background { TitleBarBackground(window: project.window) }
+        .background { TrafficLights(titleHeight: Self.height) }
+        .animation(.easeOut(duration: 0.15), value: project.files.isSearchOpen)
     }
 
-    var body: some View {
-        ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: 2) {
+    /// Space after the search control and pane button, as at the pane's
+    /// top right, so the two right-hand edges line up: Claude Code's 14.
+    static let controlsPadding: CGFloat = 14
+
+    /// Space between tabs.
+    private static let tabSpacing: CGFloat = 2
+
+    /// The tabs, scrolling sideways when they don't fit. While the search
+    /// field is open they shrink to their icons and take only the width
+    /// those need, so the field fills the rest of the title bar (ADR 0019).
+    private var tabs: some View {
+        let compact = project.files.isSearchOpen
+        let compactWidth = CGFloat(editor.tabs.count) * (TitleBar.itemHeight + Self.tabSpacing)
+        return ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: Self.tabSpacing) {
                 ForEach(editor.tabs) { buffer in
-                    EditorTab(buffer: buffer, isSelected: buffer.id == editor.selectedID,
+                    EditorTab(buffer: buffer, isSelected: buffer.id == editor.selectedID, isCompact: compact,
                               select: { editor.select(buffer) },
                               keep: { buffer.isPreview = false },
                               close: { editor.requestClose(buffer) })
@@ -50,28 +98,27 @@ struct TitleBar: View {
                         }
                 }
             }
-            .padding(.trailing, Self.horizontalPadding)
+            .padding(.trailing, compact ? 0 : Self.horizontalPadding)
             .frame(maxHeight: .infinity)
         }
         .scrollBounceBehavior(.basedOnSize)
-        .padding(.leading, systemHeight > 0 ? Self.trafficLightsWidth : Self.horizontalPadding)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .frame(height: Self.height(systemHeight: systemHeight))
-        .background { TitleBarBackground(window: project.window) }
-        .background {
-            if systemHeight > 0 {
-                TrafficLights(titleHeight: Self.height(systemHeight: systemHeight))
-            }
-        }
+        .frame(maxWidth: compact ? compactWidth : .infinity, alignment: .leading)
     }
 }
 
-/// Centres the window's close, minimize and zoom buttons in a title bar
-/// taller than the system's (`TitleBar.extraHeight`). AppKit puts them
-/// back whenever it lays out its own title bar (resizing, key changes), so
-/// the view watches the buttons' frames and moves them again each time.
-/// The shift is a few points, which keeps the buttons inside AppKit's title
-/// bar view, where they still get clicks.
+/// Makes AppKit's title bar `titleHeight` high and centres the close,
+/// minimize and zoom buttons in it, `leadingInset` from the window's left
+/// edge, so they sit on the same line as the tabs and icons drawn in the
+/// title bar (ADR 0018).
+///
+/// Moving the buttons alone failed on macOS 26: the zoom button goes back
+/// to where AppKit lays it out in its title bar view. So, as Electron does
+/// for Claude Code (`WindowButtonsProxy`), this first resizes the title
+/// bar's container view to the full height, pinned to the window's top,
+/// then places the buttons in it. AppKit resets both whenever it lays out
+/// its title bar (resizing, key changes, leaving full screen), so the view
+/// watches their frames and the window's size and redoes it each time.
+/// Nothing is moved in full screen, where AppKit shows its own title bar.
 struct TrafficLights: NSViewRepresentable {
     let titleHeight: CGFloat
 
@@ -91,34 +138,54 @@ struct TrafficLights: NSViewRepresentable {
         private var observers: [NSObjectProtocol] = []
 
         private static let kinds: [NSWindow.ButtonType] = [.closeButton, .miniaturizeButton, .zoomButton]
+        /// The close button's left edge, from the window's: Claude Code's.
+        private static let leadingInset: CGFloat = 17
+        /// From one button's left edge to the next's: AppKit's own.
+        private static let spacing: CGFloat = 23
 
         override func viewDidMoveToWindow() {
             super.viewDidMoveToWindow()
             observers.forEach(NotificationCenter.default.removeObserver)
             observers = []
             guard let window else { return }
-            for kind in Self.kinds {
-                guard let button = window.standardWindowButton(kind) else { continue }
-                button.postsFrameChangedNotifications = true
-                observers.append(NotificationCenter.default.addObserver(
-                    forName: NSView.frameDidChangeNotification, object: button, queue: .main
-                ) { [weak self] _ in
-                    MainActor.assumeIsolated { self?.place() }
-                })
+            var watched: [NSView] = Self.kinds.compactMap { window.standardWindowButton($0) }
+            if let container = window.standardWindowButton(.closeButton)?.superview?.superview {
+                watched.append(container)
+            }
+            for view in watched {
+                view.postsFrameChangedNotifications = true
+                observe(NSView.frameDidChangeNotification, view)
+            }
+            for name in [NSWindow.didResizeNotification, NSWindow.didExitFullScreenNotification,
+                         NSWindow.didBecomeKeyNotification, NSWindow.didResignKeyNotification] {
+                observe(name, window)
             }
             place()
         }
 
-        /// Moves each button so its centre sits `titleHeight / 2` below the
-        /// top of the window. Setting the same origin again posts nothing,
-        /// so the frame notifications don't loop.
+        private func observe(_ name: Notification.Name, _ object: AnyObject) {
+            observers.append(NotificationCenter.default.addObserver(forName: name, object: object, queue: .main) {
+                [weak self] _ in MainActor.assumeIsolated { self?.place() }
+            })
+        }
+
+        /// Resizes the title bar container, then centres the buttons in
+        /// it. Setting the same frames again posts nothing, so the frame
+        /// notifications don't loop.
         private func place() {
-            guard let window, titleHeight > 0 else { return }
-            for kind in Self.kinds {
-                guard let button = window.standardWindowButton(kind), let bar = button.superview else { continue }
-                let fromTop = (titleHeight - button.frame.height) / 2
-                let y = bar.isFlipped ? fromTop : bar.bounds.height - fromTop - button.frame.height
-                let origin = NSPoint(x: button.frame.origin.x, y: max(0, y))
+            guard let window, titleHeight > 0, !window.styleMask.contains(.fullScreen),
+                  let bar = window.standardWindowButton(.closeButton)?.superview,
+                  let container = bar.superview, let frameView = container.superview
+            else { return }
+            var frame = container.frame
+            frame.size.height = titleHeight
+            frame.origin.y = frameView.isFlipped ? 0 : frameView.bounds.height - titleHeight
+            if container.frame != frame { container.frame = frame }
+            for (index, kind) in Self.kinds.enumerated() {
+                guard let button = window.standardWindowButton(kind), let superview = button.superview else { continue }
+                let size = button.frame.size
+                let y = ((superview.bounds.height - size.height) / 2).rounded()
+                let origin = NSPoint(x: Self.leadingInset + CGFloat(index) * Self.spacing, y: y)
                 if button.frame.origin != origin { button.setFrameOrigin(origin) }
             }
         }
@@ -159,10 +226,13 @@ struct TitleBarBackground: View {
 /// a rounded wash of the accent; the others have none and read as plain
 /// title bar text. Preview tabs are
 /// italic; a dot marks unsaved changes and turns into the close button on
-/// hover.
+/// hover. A compact tab (while the search field is open) is the icon
+/// alone in a square, with the unsaved dot in its corner; its tooltip
+/// still names the file.
 private struct EditorTab: View {
     let buffer: Buffer
     let isSelected: Bool
+    var isCompact = false
     let select: () -> Void
     let keep: () -> Void
     let close: () -> Void
@@ -172,18 +242,48 @@ private struct EditorTab: View {
     private static let shape = RoundedRectangle(cornerRadius: 6, style: .continuous)
 
     var body: some View {
+        if isCompact {
+            compactBody
+        } else {
+            fullBody
+        }
+    }
+
+    private var compactBody: some View {
+        FileIconView(name: buffer.name, size: FileIcon.size - 1)
+            .frame(width: TitleBar.itemHeight, height: TitleBar.itemHeight)
+            .overlay(alignment: .topTrailing) {
+                if buffer.isDirty {
+                    Circle().fill(.secondary).frame(width: 5, height: 5).offset(x: -4, y: 4)
+                }
+            }
+            .background {
+                if isSelected {
+                    Self.shape.fill(PaneStyle.selectedTab)
+                }
+            }
+            .contentShape(Self.shape)
+            .onTapGesture(count: 2, perform: keep)
+            .onTapGesture(perform: select)
+            .help(buffer.path)
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(buffer.isDirty ? "\(buffer.name), unsaved changes" : buffer.name)
+            .accessibilityAddTraits(isSelected ? [.isSelected, .isButton] : .isButton)
+    }
+
+    private var fullBody: some View {
         HStack(spacing: 5) {
-            FileIconView(name: buffer.name)
+            FileIconView(name: buffer.name, size: FileIcon.size - 1)
             Text(buffer.name)
                 .italic(buffer.isPreview)
                 .lineLimit(1)
                 .foregroundStyle(isSelected ? .primary : .secondary)
             closeButton
         }
-        .font(PaneStyle.chromeFont(size: 11.5))
+        .font(PaneStyle.chromeFont(size: TitleBar.itemFontSize))
         .padding(.leading, 8)
         .padding(.trailing, 4)
-        .frame(height: 22)
+        .frame(height: TitleBar.itemHeight)
         .background {
             if isSelected {
                 Self.shape.fill(PaneStyle.selectedTab)

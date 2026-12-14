@@ -44,10 +44,13 @@ public final class CodeEditorView: NSView, NSTextViewDelegate, @MainActor NSText
     private var longestLine = 0
     /// The widest the view gets without wrapping; longer lines wrap.
     private static let maximumWidth: CGFloat = 1_000_000
+    /// The text container's inset without a header, as `CodeTextView` sets it.
+    private let baseInset: NSSize
 
     public init(configuration: EditorConfiguration) {
         self.configuration = configuration
         textView = CodeTextView.make()
+        baseInset = textView.textContainerInset
         scrollView = NSScrollView()
         super.init(frame: .zero)
 
@@ -64,6 +67,7 @@ public final class CodeEditorView: NSView, NSTextViewDelegate, @MainActor NSText
         textView.delegate = self
         textView.textStorage?.delegate = self
         gutter.textView = textView
+        textView.gutter = gutter
         // TextKit asks for a fragment's rendering attributes just before
         // drawing it, so only visible lines are ever coloured.
         textView.textLayoutManager?.renderingAttributesValidator = { [weak self] manager, fragment in
@@ -144,14 +148,38 @@ public final class CodeEditorView: NSView, NSTextViewDelegate, @MainActor NSText
         window?.makeFirstResponder(textView)
     }
 
-    /// How far from this view's left edge the text starts: the gutter, the
-    /// text container's inset and its line padding. The app lines up views
-    /// it draws next to the editor (the blame line above the first line)
-    /// with the code by it.
-    public var textLeadingOffset: CGFloat {
-        (gutter.isHidden ? 0 : gutter.requiredWidth)
-            + textView.textContainerInset.width
-            + (textView.textContainer?.lineFragmentPadding ?? 0)
+    // MARK: Header
+
+    /// A view above the first line that scrolls with the text, as if it
+    /// were part of the document: the app's file path and blame line.
+    ///
+    /// It is a subview of the text view, at the top of the document and
+    /// lined up with the code's first column, and the text container's
+    /// top inset grows by its height so the first line starts below it.
+    /// The gutter places its numbers from the container's origin, so they
+    /// move down with the text. Its height is its `fittingSize`, taken on
+    /// each layout (a font change changes it).
+    public var headerView: NSView? {
+        didSet {
+            guard headerView !== oldValue else { return }
+            oldValue?.removeFromSuperview()
+            if let headerView { textView.addSubview(headerView) }
+            layoutHeader()
+        }
+    }
+
+    /// Sizes and places `headerView` and makes room for it above the text.
+    private func layoutHeader() {
+        let height = headerView.map { ceil($0.fittingSize.height) } ?? 0
+        let inset = NSSize(width: baseInset.width, height: baseInset.height + height)
+        if textView.textContainerInset != inset {
+            textView.textContainerInset = inset
+            gutter.needsDisplay = true
+        }
+        guard let headerView else { return }
+        let x = inset.width + (textView.textContainer?.lineFragmentPadding ?? 0)
+        let frame = NSRect(x: x, y: 0, width: max(0, scrollView.contentSize.width - x), height: height)
+        if headerView.frame != frame { headerView.frame = frame }
     }
 
     // MARK: Configuration
@@ -249,6 +277,7 @@ public final class CodeEditorView: NSView, NSTextViewDelegate, @MainActor NSText
         gutter.frame = NSRect(x: 0, y: 0, width: width, height: bounds.height)
         scrollView.frame = NSRect(x: width, y: 0, width: max(0, bounds.width - width), height: bounds.height)
         updateTextWidth()
+        layoutHeader()
     }
 
     @objc private func viewMoved(_ notification: Notification) {

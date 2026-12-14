@@ -12,6 +12,12 @@ enum ModeGlyph {
     /// OpenTofu's mark: a block of tofu seen corner-on, an isometric cube
     /// with a shaded top.
     case tofu
+    /// The side pane's show/hide button, copied from the "SidebarRight"
+    /// glyph of Claude Code's icon font: a rounded, nearly square window
+    /// outline with a short vertical bar floating inside it near the right
+    /// edge. The bar stops short of the outline, unlike the full divider
+    /// (and list lines) of `sidebar.right`.
+    case panelRight
 
     /// The glyph sized to sit beside SF Symbols in a `Label`.
     var view: some View { icon(size: 16) }
@@ -31,6 +37,9 @@ enum ModeGlyph {
                     TofuGlyphShape()
                         .stroke(style: StrokeStyle(lineWidth: lineWidth, lineCap: .round, lineJoin: .round))
                 }
+            case .panelRight:
+                PanelRightGlyphShape()
+                    .stroke(style: StrokeStyle(lineWidth: lineWidth, lineCap: .round, lineJoin: .round))
             }
         }
         .frame(width: size, height: size)
@@ -57,6 +66,26 @@ private struct GitGlyphShape: Shape {
         // The branch from the right dot, curving down into the stem.
         path.move(to: p(11.5, 6.75))
         path.addCurve(to: p(4.5, 11.25), control1: p(11.5, 9.5), control2: p(6.5, 9))
+        return path
+    }
+}
+
+/// The outline of `ModeGlyph.panelRight`: a 14 by 12 rounded rectangle
+/// centred on the 16-point grid, and a bar 3.6 points long three-quarters
+/// of the way across, centred vertically: the proportions of Claude Code's
+/// glyph, measured from its icon font, at the size its title bar shows it
+/// (about 16 by 14 points with the stroke).
+private struct PanelRightGlyphShape: Shape {
+    func path(in rect: CGRect) -> Path {
+        let s = min(rect.width, rect.height) / 16
+        func p(_ x: Double, _ y: Double) -> CGPoint {
+            CGPoint(x: rect.minX + x * s, y: rect.minY + y * s)
+        }
+        var path = Path()
+        path.addRoundedRect(in: CGRect(origin: p(1, 2), size: CGSize(width: 14 * s, height: 12 * s)),
+                            cornerSize: CGSize(width: 2.6 * s, height: 2.6 * s), style: .continuous)
+        path.move(to: p(11.5, 6.2))
+        path.addLine(to: p(11.5, 9.8))
         return path
     }
 }

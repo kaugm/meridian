@@ -10,15 +10,16 @@ import Foundation
 /// in the repo (that is `.meridian.toml`). Every field is optional in the
 /// JSON so files written by older builds still load.
 public struct ProjectState: Codable, Equatable, Sendable {
-    /// The sidebar's modes (REQUIREMENTS, Window layout). Raw values are
-    /// stored, so they must not change.
+    /// The side pane's modes (REQUIREMENTS, Window layout). Raw values are
+    /// stored, so they must not change. AWS had a mode until ADR 0017;
+    /// state saved with it decodes as `files` (an unknown mode falls back).
     public enum SidebarMode: String, Codable, CaseIterable, Identifiable, Sendable {
-        case files, git, tofu, aws
+        case files, git, tofu
         public var id: String { rawValue }
     }
 
     /// Default and limits for the width of the side pane on the right,
-    /// which holds either the current mode's content (Files…AWS) or the
+    /// which holds either the current mode's content (Files, Git, OpenTofu) or the
     /// terminal.
     public static let defaultPaneWidth: Double = 360
     public static let minPaneWidth: Double = 220

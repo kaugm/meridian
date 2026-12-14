@@ -178,17 +178,32 @@ public final class CodeTextView: NSTextView {
 
     override public func setSelectedRanges(_ ranges: [NSValue], affinity: NSSelectionAffinity, stillSelecting: Bool) {
         super.setSelectedRanges(ranges, affinity: affinity, stillSelecting: stillSelecting)
-        if configuration?.highlightsCurrentLine == true { setNeedsDisplay(visibleRect) }
+        if configuration?.highlightsCurrentLine == true {
+            setNeedsDisplay(visibleRect)
+            gutter?.needsDisplay = true
+        }
     }
+
+    /// The gutter beside this view, which continues the current-line band
+    /// to the editor's left edge (`LineNumberGutter`).
+    weak var gutter: LineNumberGutter?
 
     /// The band behind the caret's line; the app sets its theme's colour.
     public var currentLineColor: NSColor = NSColor.labelColor.withAlphaComponent(0.06) {
-        didSet { needsDisplay = true }
+        didSet { needsDisplay = true; gutter?.needsDisplay = true }
+    }
+
+    /// The current-line band in this view's coordinates, or nil when the
+    /// highlight is off or the selection spans lines. The gutter draws the
+    /// same band so the two meet.
+    func currentLineBand() -> NSRect? {
+        guard configuration?.highlightsCurrentLine == true else { return nil }
+        return currentLineRect()
     }
 
     override public func drawBackground(in rect: NSRect) {
         super.drawBackground(in: rect)
-        guard configuration?.highlightsCurrentLine == true, let line = currentLineRect(), line.intersects(rect) else { return }
+        guard let line = currentLineBand(), line.intersects(rect) else { return }
         currentLineColor.setFill()
         line.fill()
     }

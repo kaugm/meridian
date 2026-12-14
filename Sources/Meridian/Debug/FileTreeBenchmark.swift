@@ -99,7 +99,23 @@ enum FileTreeBenchmark {
     private static func measureCore(root: URL) -> [String: Any] {
         let big = root.appendingPathComponent("big")
         var entries: [FileEntry] = []
-        let readdir = median { entries = (try? DirectoryReader.list(root: root, relativePath: "big")) ?? [] }
+        let listAndSort = median { entries = (try? DirectoryReader.list(root: root, relativePath: "big")) ?? [] }
+        // The listing alone, three ways (ADR 0020): getattrlistbulk with
+        // sizes, the readdir + stat fallback, and bare readdir with no sizes
+        // (how the tree listed folders before sizes were shown).
+        let bulkList = median { _ = try? DirectoryReader.listInBulk(folder: big.path, relativePath: "big") }
+        let readdirStatList = median { _ = try? DirectoryReader.listWithReaddir(folder: big.path, relativePath: "big") }
+        let readdirOnlyList = median {
+            guard let dir = opendir(big.path) else { return }
+            var names: [String] = []
+            while let item = readdir(dir) {
+                names.append(withUnsafePointer(to: item.pointee.d_name) {
+                    $0.withMemoryRebound(to: CChar.self, capacity: Int(item.pointee.d_namlen) + 1) { String(cString: $0) }
+                })
+            }
+            closedir(dir)
+            _ = names
+        }
 
         let keys: [URLResourceKey] = [.isDirectoryKey, .isSymbolicLinkKey]
         let fileManager = median {
@@ -129,7 +145,10 @@ enum FileTreeBenchmark {
 
         return [
             "entries": entries.count,
-            "readdirListAndSortMs": readdir,
+            "listAndSortMs": listAndSort,
+            "bulkListMs": bulkList,
+            "readdirStatListMs": readdirStatList,
+            "readdirOnlyListMs": readdirOnlyList,
             "fileManagerListMs": fileManager,
             "naturalSortMs": naturalSort,
             "localizedStandardCompareSortMs": localizedSort,

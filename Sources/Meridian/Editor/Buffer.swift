@@ -112,6 +112,24 @@ final class Buffer: Identifiable {
         )
     }
 
+    // MARK: Revealing
+
+    /// Puts the caret on `line` and `column` (1-based, UTF-16), as a text
+    /// search result asks. A tab that was just opened has no text or
+    /// window yet, so this waits for both, for a second at most.
+    func reveal(line: Int, column: Int) {
+        Task {
+            for _ in 0..<40 {
+                if content == .text, let view = editorView, view.window != nil {
+                    view.goTo(line: line, column: column)
+                    return
+                }
+                if content != .text && content != .loading { return }
+                try? await Task.sleep(for: .milliseconds(25))
+            }
+        }
+    }
+
     // MARK: Loading
 
     /// Reads the file off the main actor and shows it.

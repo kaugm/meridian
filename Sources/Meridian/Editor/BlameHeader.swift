@@ -3,13 +3,14 @@ import MeridianEditor
 import MeridianGit
 import SwiftUI
 
-/// Who last changed the caret's line and when, VS Code's "last edited by"
-/// item: "Ada Lovelace (3 weeks ago)" beside a commit glyph, with the
-/// commit's address, date, hash and summary in the tooltip. It sits in a
-/// strip of its own just above the editor's first line, lined up with the
-/// code, a little smaller and fainter than the code so it reads as a note
-/// about the text rather than part of it. The strip doesn't scroll, so the
-/// note stays in sight wherever the caret is.
+/// The file's path within the project, then who last changed the caret's
+/// line and when, VS Code's "last edited by" item: "Ada Lovelace (3 weeks
+/// ago)" beside a commit glyph, with the commit's address, date, hash and
+/// summary in the tooltip. It sits just above the editor's first line,
+/// lined up with the code, a little smaller and fainter than the code so
+/// it reads as a note about the text rather than part of it. It is the
+/// editor's `headerView`, so it scrolls with the code and is out of the
+/// way once the reader scrolls down (ADR 0017).
 ///
 /// The strip keeps its height while the blame loads and for files git
 /// doesn't track (they read "Not committed yet"), so the text never jumps
@@ -24,6 +25,9 @@ struct BlameHeader: View {
     let buffer: Buffer
     let git: GitStore
     let context: ExecutionContext
+    /// False outside a git repository and for large files, where the row
+    /// shows only the path.
+    let showsBlame: Bool
 
     /// What a blame was taken of; a different key means it is out of date.
     private struct Key: Equatable {
@@ -46,6 +50,7 @@ struct BlameHeader: View {
         let url: URL
         let cursor: Buffer.Cursor
         let isDirty: Bool
+        let showsBlame: Bool
         let revision: Int
     }
 
@@ -53,12 +58,20 @@ struct BlameHeader: View {
 
     /// The code's size less this, so the note reads as secondary.
     private static let sizeReduction: CGFloat = 1.5
+    /// Space above and below the row, the same on both sides.
+    private static let verticalPadding: CGFloat = 6
 
     var body: some View {
         let codeFont = buffer.configuration.font
         let size = max(9, codeFont.pointSize - Self.sizeReduction)
         HStack(spacing: 5) {
-            if let blamed, blamed.key.buffer == buffer.id {
+            Text(buffer.path)
+                .lineLimit(1)
+                .truncationMode(.head)
+                .layoutPriority(-1)
+                .help(buffer.path)
+                .padding(.trailing, 7)
+            if showsBlame, let blamed, blamed.key.buffer == buffer.id {
                 let commit = blamed.blame?.commit(atLine: buffer.cursor.line)
                 CommitGlyph()
                     .stroke(style: StrokeStyle(lineWidth: 1.25 * size / 16, lineCap: .round))
@@ -69,11 +82,11 @@ struct BlameHeader: View {
         }
         .font(Font(codeFont.withSize(size)))
         .foregroundStyle(Color(nsColor: PaneStyle.lineNumberColor))
-        .padding(.leading, buffer.editorView?.textLeadingOffset ?? 0)
-        .padding(.top, 4)
-        .frame(maxWidth: .infinity, minHeight: size + 8, alignment: .leading)
+        .padding(.trailing, 12)
+        .padding(.vertical, Self.verticalPadding)
+        .frame(maxWidth: .infinity, alignment: .leading)
         .task(id: TaskID(buffer: buffer.id, url: buffer.url, cursor: buffer.cursor,
-                         isDirty: buffer.isDirty, revision: git.revision)) {
+                         isDirty: buffer.isDirty, showsBlame: showsBlame, revision: git.revision)) {
             await refresh()
         }
     }
@@ -82,6 +95,7 @@ struct BlameHeader: View {
     /// a newly selected file, after a pause for edits (so typing doesn't run
     /// git on every key; the next caret move cancels the wait).
     private func refresh() async {
+        guard showsBlame else { return }
         let key = Key(buffer: buffer.id, url: buffer.url, generation: buffer.generation, revision: git.revision)
         guard blamed?.key != key else { return }
         if blamed?.key.buffer == key.buffer && blamed?.key.url == key.url {

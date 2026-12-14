@@ -30,8 +30,14 @@ enum PaneStyle {
     static let accentWashColor = Ayu.listSelection.color
     /// Selected text in the editor (`editor.selectionBackground`).
     static let textSelectionColor = Ayu.selection.color
-    /// The editor's current-line band (`editor.lineHighlightBackground`).
-    static let currentLineColor = Ayu.lineHighlight.color
+    /// The editor's current-line band, across the gutter and the text: in
+    /// light mode sRGB (0.909, 0.917, 0.926), a cool grey that reads
+    /// clearly on the 0.987 background without ayu's translucent blue; in dark mode
+    /// ayu's `editor.lineHighlightBackground`.
+    static let currentLineColor = NSColor(name: nil) { appearance in
+        appearance.isDark ? Ayu.rgba(Ayu.lineHighlight.dark)
+                          : NSColor(srgbRed: 0.909, green: 0.917, blue: 0.926, alpha: 1)
+    }
     /// Line numbers, and the current line's.
     static let lineNumberColor = Ayu.lineNumber.color
     static let activeLineNumberColor = Ayu.lineNumberActive.color
@@ -71,6 +77,17 @@ enum PaneStyle {
     static let accent = Color(nsColor: accentColor)
     /// The fill behind the selected editor or terminal tab.
     static let selectedTab = Color(nsColor: accentWashColor)
+    /// Behind a row under the pointer in the side pane (tree rows, the
+    /// root folder, text search lines): the selection wash, lighter, across
+    /// the row's whole width.
+    static let hoverColor = NSColor(name: nil) { appearance in
+        var resolved = accentWashColor
+        appearance.performAsCurrentDrawingAppearance {
+            resolved = accentWashColor.usingColorSpace(.sRGB) ?? accentWashColor
+        }
+        return resolved.withAlphaComponent(resolved.alphaComponent * 0.55)
+    }
+    static let hover = Color(nsColor: hoverColor)
 }
 
 extension NSAppearance {

@@ -3,10 +3,11 @@ import MeridianCore
 import SwiftUI
 
 /// The Files sidebar mode: the Favorites section over the file tree, and
-/// nothing else. The pane's title row ("Explorer") holds the filter's
-/// magnifying glass, which expands into `FileFilterField`; every file
-/// operation is a keyboard shortcut or a context-menu item, so the tree
-/// carries no buttons (ADR 0006, ADR 0007).
+/// nothing else. The title bar's search field (`SearchField`, ADR 0015)
+/// filters the tree by name, or, in its Text scope, replaces the tree with
+/// the matching lines (`TextSearchResults`). Every file operation is a
+/// keyboard shortcut or a context-menu item, so the tree carries no
+/// buttons (ADR 0006, ADR 0007).
 ///
 /// The tree is an `NSTableView` of flat `FileRow`s (`FileTreeTable`, ADR
 /// 0005). Selection is by path, so it survives reloads; selecting previews,
@@ -88,12 +89,21 @@ struct FilesSidebar: View {
 
     // MARK: List
 
-    private var list: some View {
+    @ViewBuilder private var list: some View {
+        if files.showsTextSearch {
+            TextSearchResults(project: project, files: files)
+        } else {
+            tree
+        }
+    }
+
+    private var tree: some View {
         VStack(spacing: 0) {
             if !project.state.favorites.isEmpty && files.filterRows == nil {
                 favoritesList
                 Divider()
             }
+            RootFolderRow(name: project.ref.name, path: project.ref.displayPath, menu: menu(for: ""))
             if let error = files.rootError {
                 ContentUnavailableView("Can’t Read Folder", systemImage: "exclamationmark.triangle",
                                        description: Text(error))
@@ -306,6 +316,57 @@ struct FilesSidebar: View {
 
 // MARK: - Rows
 
+/// The folder the window opened, at the top of the tree: an open folder
+/// and its name, set like a tree row at depth zero so the tree reads as
+/// its contents (VS Code names the root the same way). It stays put while
+/// the tree scrolls under it. Its context menu is the one for the empty
+/// space below the rows, which acts on the project root.
+private struct RootFolderRow: View {
+    let name: String
+    /// The full path, for the tooltip.
+    let path: String
+    let menu: [FileMenuItem]
+
+    @State private var hovering = false
+
+    var body: some View {
+        HStack(spacing: 4) {
+            Image(nsImage: FileIcon.image(for: name, isDirectory: true, isExpanded: true))
+                .resizable()
+                .scaledToFit()
+                .frame(width: FileIcon.size, height: FileIcon.size)
+            Text(name)
+                .font(PaneStyle.chromeFont(size: 12, weight: .semibold))
+                .lineLimit(1)
+                .truncationMode(.middle)
+            Spacer(minLength: 0)
+        }
+        // Where a depth-zero row's chevron starts, so the icon sits over
+        // the top-level rows' chevrons.
+        .padding(.leading, FileCellView.inset)
+        .padding(.trailing, 12)
+        .frame(height: 24)
+        .frame(maxWidth: .infinity)
+        .background(hovering ? PaneStyle.hover : .clear)
+        .contentShape(Rectangle())
+        .onHover { hovering = $0 }
+        .help(path)
+        .contextMenu {
+            ForEach(Array(menu.enumerated()), id: \.offset) { _, item in
+                switch item {
+                case .separator:
+                    Divider()
+                case .action(let title, let isEnabled, let isDestructive, _, let perform):
+                    Button(title, role: isDestructive ? .destructive : nil) { perform() }
+                        .disabled(!isEnabled)
+                }
+            }
+        }
+        .accessibilityElement(children: .combine)
+        .accessibilityAddTraits(.isHeader)
+    }
+}
+
 /// A row in the Favorites section.
 private struct FavoriteRow: View {
     let path: String
@@ -391,5 +452,136 @@ private struct NamePromptFields: View {
         TextField("Name", text: $name)
         Button(prompt.isRename ? "Rename" : "Create") { commit(name) }
         Button("Cancel", role: .cancel) {}
+    }
+}
+
+// MARK: - Text search results
+
+/// The Text scope's results, in the tree's place: a summary line, then each
+/// file with its matching lines under it, the matches highlighted. Clicking
+/// a line opens the file with the caret on the match. At most
+/// `TextSearch.matchLimit` lines, so a lazy SwiftUI stack is enough here;
+/// the 10k-row lists of ADR 0005 stay in AppKit.
+private struct TextSearchResults: View {
+    let project: ProjectModel
+    let files: FilesStore
+
+    var body: some View {
+        if let error = files.textSearchError {
+            ContentUnavailableView(error, systemImage: "exclamationmark.magnifyingglass")
+        } else if let result = files.textResult {
+            if result.files.isEmpty {
+                ContentUnavailableView(files.isSearchingText ? "Searching…" : "No Matches",
+                                       systemImage: "text.magnifyingglass")
+            } else {
+                list(result)
+            }
+        } else {
+            ContentUnavailableView("Searching…", systemImage: "text.magnifyingglass")
+        }
+    }
+
+    private func list(_ result: TextSearch.Result) -> some View {
+        ScrollView {
+            LazyVStack(alignment: .leading, spacing: 0) {
+                Text(Self.summary(result))
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 6)
+                ForEach(result.files) { file in
+                    FileHeader(file: file)
+                    ForEach(file.matches, id: \.line) { match in
+                        MatchRow(match: match) {
+                            project.open(file.path, line: match.line, column: match.column)
+                        }
+                    }
+                }
+            }
+            .padding(.bottom, 8)
+        }
+    }
+
+    private static func summary(_ result: TextSearch.Result) -> String {
+        let fileCount = result.files.count
+        let files = "\(fileCount) \(fileCount == 1 ? "file" : "files")"
+        if result.isTruncated { return "First \(result.matchCount.formatted()) matches, in \(files)" }
+        return "\(result.matchCount) \(result.matchCount == 1 ? "match" : "matches") in \(files)"
+    }
+}
+
+/// A file in the results: its icon and name, its folder dimmed, and how
+/// many lines matched.
+private struct FileHeader: View {
+    let file: TextSearch.FileMatches
+
+    var body: some View {
+        let name = (file.path as NSString).lastPathComponent
+        let folder = (file.path as NSString).deletingLastPathComponent
+        HStack(spacing: 5) {
+            FileIconView(name: name)
+            Text(name).lineLimit(1)
+            if !folder.isEmpty {
+                Text(folder)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+                    .truncationMode(.head)
+            }
+            Spacer(minLength: 4)
+            Text("\(file.matches.count)")
+                .foregroundStyle(.secondary)
+                .monospacedDigit()
+        }
+        .font(PaneStyle.chromeFont(size: 11.5))
+        .padding(.horizontal, 12)
+        .frame(height: 24)
+        .help(file.path)
+    }
+}
+
+/// One matching line: its number and the line, the matches on the
+/// selected-tab wash. Highlights on hover, as tree rows do.
+private struct MatchRow: View {
+    let match: TextSearch.Match
+    let open: () -> Void
+
+    @State private var hovering = false
+
+    var body: some View {
+        Button(action: open) {
+            HStack(alignment: .firstTextBaseline, spacing: 8) {
+                Text("\(match.line)")
+                    .foregroundStyle(.tertiary)
+                    .monospacedDigit()
+                    .frame(minWidth: 28, alignment: .trailing)
+                Text(Self.highlighted(match))
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+                Spacer(minLength: 0)
+            }
+            .font(PaneStyle.chromeFont(size: 11))
+            .padding(.leading, 18)
+            .padding(.trailing, 12)
+            .frame(height: 22)
+            .background(hovering ? PaneStyle.hover : .clear)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .onHover { hovering = $0 }
+    }
+
+    /// The preview with each match on the accent wash.
+    private static func highlighted(_ match: TextSearch.Match) -> AttributedString {
+        var text = AttributedString(match.preview)
+        let utf16 = match.preview.utf16
+        for range in match.ranges {
+            guard let lower = utf16.index(utf16.startIndex, offsetBy: range.lowerBound, limitedBy: utf16.endIndex),
+                  let upper = utf16.index(utf16.startIndex, offsetBy: range.upperBound, limitedBy: utf16.endIndex),
+                  let start = AttributedString.Index(lower, within: text),
+                  let end = AttributedString.Index(upper, within: text) else { continue }
+            text[start..<end].backgroundColor = PaneStyle.accent.opacity(0.3)
+            text[start..<end].foregroundColor = .primary
+        }
+        return text
     }
 }

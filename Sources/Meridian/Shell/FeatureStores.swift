@@ -1,6 +1,7 @@
 import Foundation
 import MeridianCore
 import MeridianGit
+import MeridianTofu
 import Observation
 
 // The per-window feature stores (ARCHITECTURE §1) that are still empty:
@@ -160,8 +161,27 @@ import Observation
     private(set) var warningCount = 0
 }
 
-/// Root modules, workspaces, state and plans (Phases 10, 11).
-@MainActor @Observable final class TofuStore {}
+/// Root modules, workspaces, state and plans (Phases 10, 11). For now it
+/// only knows whether the project has OpenTofu configuration at all, which
+/// decides whether the side pane's title row shows its OpenTofu tab (ADR
+/// 0016).
+@MainActor @Observable final class TofuStore {
+    /// Whether any `*.tf` or `*.tofu` file is near the top of the project;
+    /// false until the first look finishes.
+    private(set) var hasConfiguration = false
+
+    /// Looks for configuration off the main actor. Called when the window
+    /// opens and when it becomes active again, since the user may have
+    /// added the first `.tf` file in the meantime.
+    func detect(root: URL) {
+        Task {
+            let found = await Task.detached(priority: .utility) {
+                TofuDetection.containsConfiguration(in: root)
+            }.value
+            if found != hasConfiguration { hasConfiguration = found }
+        }
+    }
+}
 
 /// Profiles, identity and SSO expiry (Phase 09).
 @MainActor @Observable final class AWSStore {}

@@ -12,12 +12,17 @@ public struct FileEntry: Hashable, Sendable {
     public let isDirectory: Bool
     /// A symbolic link (to a file or a folder).
     public let isSymlink: Bool
+    /// A file's size in bytes, shown at the right of its row; for a symlink,
+    /// the size of the file it points to. Nil for folders, and for entries
+    /// whose size could not be read (a broken link).
+    public let size: Int64?
 
-    public init(name: String, path: String, isDirectory: Bool, isSymlink: Bool = false) {
+    public init(name: String, path: String, isDirectory: Bool, isSymlink: Bool = false, size: Int64? = nil) {
         self.name = name
         self.path = path
         self.isDirectory = isDirectory
         self.isSymlink = isSymlink
+        self.size = size
     }
 
     /// Dotfiles. The app always shows them; `FileVisibility` can still hide them.
@@ -35,22 +40,125 @@ public struct FileEntry: Hashable, Sendable {
     }
 }
 
-/// Lists one folder, fast enough for a 10k-entry directory (ARCHITECTURE §5:
-/// under 100 ms to first rows).
+/// Lists one folder with each file's size, fast enough for a 10k-entry
+/// directory (ARCHITECTURE §5: under 100 ms to first rows).
 ///
-/// It uses `readdir` directly, whose `d_type` tells files from folders
-/// without a `stat` per entry; only symlinks are `stat`ed, to see whether
-/// they point at a folder. Listing 10k entries this way takes about 1 ms;
-/// `FileManager` with resource values takes about 30 ms (ADR 0005).
+/// It uses `getattrlistbulk`, which returns name, type and size for many
+/// entries per system call, so sizes cost about as much as a bare `readdir`
+/// rather than a `stat` per file (ADR 0020). Only symlinks are `stat`ed, to
+/// see what they point at. Volumes that don't support the call (some
+/// network and FUSE file systems) fall back to `readdir` plus `stat`.
 public enum DirectoryReader {
     /// Lists the folder at `relativePath` under `root`, sorted for display:
     /// folders first, then natural order (`file2` before `file10`).
     public static func list(root: URL, relativePath: String) throws -> [FileEntry] {
         let folder = relativePath.isEmpty ? root.path : root.path + "/" + relativePath
-        guard let dir = opendir(folder) else {
-            throw CocoaError(.fileReadNoSuchFile, userInfo: [NSFilePathErrorKey: folder,
-                                                            NSUnderlyingErrorKey: POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)])
+        var entries = try listInBulk(folder: folder, relativePath: relativePath)
+            ?? listWithReaddir(folder: folder, relativePath: relativePath)
+        entries.sort(by: displayOrder)
+        return entries
+    }
+
+    /// Folders before files, then `NaturalOrder`.
+    public static func displayOrder(_ a: FileEntry, _ b: FileEntry) -> Bool {
+        if a.isDirectory != b.isDirectory { return a.isDirectory }
+        return NaturalOrder.compare(a.name, b.name) == .orderedAscending
+    }
+
+    // MARK: getattrlistbulk
+
+    /// The attributes asked of each entry. The kernel packs them per entry
+    /// in this order: length, the returned set, then (when returned) the
+    /// error, the name reference, the object type and the file's data length.
+    private static let attributes: attrlist = {
+        var list = attrlist()
+        list.bitmapcount = u_short(ATTR_BIT_MAP_COUNT)
+        list.commonattr = attrgroup_t(ATTR_CMN_RETURNED_ATTRS) | attrgroup_t(ATTR_CMN_NAME)
+            | attrgroup_t(ATTR_CMN_ERROR) | attrgroup_t(ATTR_CMN_OBJTYPE)
+        list.fileattr = attrgroup_t(ATTR_FILE_DATALENGTH)
+        return list
+    }()
+
+    /// Lists with `getattrlistbulk`, unsorted. Returns nil when the volume
+    /// doesn't support the call, so the caller falls back to `readdir`.
+    public static func listInBulk(folder: String, relativePath: String) throws -> [FileEntry]? {
+        let fd = open(folder, O_RDONLY | O_DIRECTORY | O_CLOEXEC)
+        guard fd >= 0 else { throw readError(folder) }
+        defer { close(fd) }
+
+        var request = attributes
+        // 64 KiB holds a few hundred entries per call.
+        let capacity = 64 * 1024
+        let buffer = UnsafeMutableRawPointer.allocate(byteCount: capacity, alignment: 8)
+        defer { buffer.deallocate() }
+
+        var entries: [FileEntry] = []
+        while true {
+            let count = getattrlistbulk(fd, &request, buffer, capacity, 0)
+            if count == 0 { break }
+            if count < 0 {
+                if entries.isEmpty && (errno == ENOTSUP || errno == EINVAL) { return nil }
+                throw readError(folder)
+            }
+            var cursor = buffer
+            for _ in 0..<count {
+                let length = Int(cursor.loadUnaligned(as: UInt32.self))
+                if let entry = entry(at: cursor, folder: folder, relativePath: relativePath) {
+                    entries.append(entry)
+                }
+                cursor += length
+            }
         }
+        return entries
+    }
+
+    /// Decodes one packed entry, following the layout in `attributes`.
+    private static func entry(at start: UnsafeMutableRawPointer, folder: String, relativePath: String) -> FileEntry? {
+        var field = start + MemoryLayout<UInt32>.size
+        let returned = field.loadUnaligned(as: attribute_set_t.self)
+        field += MemoryLayout<attribute_set_t>.size
+        if returned.commonattr & attrgroup_t(ATTR_CMN_ERROR) != 0 {
+            field += MemoryLayout<UInt32>.size
+        }
+        guard returned.commonattr & attrgroup_t(ATTR_CMN_NAME) != 0 else { return nil }
+        let reference = field.loadUnaligned(as: attrreference_t.self)
+        let name = String(cString: (field + Int(reference.attr_dataoffset)).assumingMemoryBound(to: CChar.self))
+        field += MemoryLayout<attrreference_t>.size
+        if name == "." || name == ".." { return nil }
+
+        var type: UInt32?
+        if returned.commonattr & attrgroup_t(ATTR_CMN_OBJTYPE) != 0 {
+            type = field.loadUnaligned(as: UInt32.self)
+            field += MemoryLayout<UInt32>.size
+        }
+        let path = FileEntry.join(relativePath, name)
+        switch type {
+        case UInt32(VDIR.rawValue):
+            return FileEntry(name: name, path: path, isDirectory: true)
+        case UInt32(VREG.rawValue):
+            var size: Int64?
+            if returned.fileattr & attrgroup_t(ATTR_FILE_DATALENGTH) != 0 {
+                size = field.loadUnaligned(as: off_t.self)
+            }
+            return FileEntry(name: name, path: path, isDirectory: false, size: size)
+        case UInt32(VLNK.rawValue):
+            return statEntry(name: name, path: path, folder: folder, isSymlink: true)
+        case nil:
+            // The entry reported an error instead of its type: ask `stat`.
+            return statEntry(name: name, path: path, folder: folder, isSymlink: false)
+        default:
+            // Sockets, pipes, devices: listed as files with no size.
+            return FileEntry(name: name, path: path, isDirectory: false)
+        }
+    }
+
+    // MARK: readdir fallback
+
+    /// Lists with `readdir`, unsorted, `stat`ing each file for its size.
+    /// Used where `getattrlistbulk` isn't supported; public for the tests
+    /// and the file tree benchmark, which compare the two.
+    public static func listWithReaddir(folder: String, relativePath: String) throws -> [FileEntry] {
+        guard let dir = opendir(folder) else { throw readError(folder) }
         defer { closedir(dir) }
 
         var entries: [FileEntry] = []
@@ -66,26 +174,34 @@ public enum DirectoryReader {
             case DT_DIR:
                 entries.append(FileEntry(name: name, path: path, isDirectory: true))
             case DT_LNK:
-                var info = stat()
-                let isDir = stat(folder + "/" + name, &info) == 0 && (info.st_mode & S_IFMT) == S_IFDIR
-                entries.append(FileEntry(name: name, path: path, isDirectory: isDir, isSymlink: true))
-            case DT_UNKNOWN:
-                // Some file systems (network, FUSE) don't fill d_type.
-                var info = stat()
-                let isDir = stat(folder + "/" + name, &info) == 0 && (info.st_mode & S_IFMT) == S_IFDIR
-                entries.append(FileEntry(name: name, path: path, isDirectory: isDir))
+                entries.append(statEntry(name: name, path: path, folder: folder, isSymlink: true))
             default:
-                entries.append(FileEntry(name: name, path: path, isDirectory: false))
+                // Regular files, and DT_UNKNOWN on file systems that don't
+                // fill d_type (network, FUSE).
+                entries.append(statEntry(name: name, path: path, folder: folder, isSymlink: false))
             }
         }
-        entries.sort(by: displayOrder)
         return entries
     }
 
-    /// Folders before files, then `NaturalOrder`.
-    public static func displayOrder(_ a: FileEntry, _ b: FileEntry) -> Bool {
-        if a.isDirectory != b.isDirectory { return a.isDirectory }
-        return NaturalOrder.compare(a.name, b.name) == .orderedAscending
+    // MARK: Helpers
+
+    /// An entry described by `stat`, which follows symlinks: a link to a
+    /// folder can be expanded, a link to a file shows that file's size.
+    private static func statEntry(name: String, path: String, folder: String, isSymlink: Bool) -> FileEntry {
+        var info = stat()
+        guard stat(folder + "/" + name, &info) == 0 else {
+            return FileEntry(name: name, path: path, isDirectory: false, isSymlink: isSymlink)
+        }
+        let kind = info.st_mode & S_IFMT
+        return FileEntry(name: name, path: path, isDirectory: kind == S_IFDIR, isSymlink: isSymlink,
+                         size: kind == S_IFREG ? Int64(info.st_size) : nil)
+    }
+
+    /// The error for a folder that can't be read, carrying `errno`.
+    private static func readError(_ folder: String) -> CocoaError {
+        CocoaError(.fileReadNoSuchFile, userInfo: [NSFilePathErrorKey: folder,
+                                                   NSUnderlyingErrorKey: POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)])
     }
 }
 

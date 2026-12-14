@@ -22,6 +22,8 @@ public struct GutterMarker: Equatable {
 /// the text view's ruler machinery is TextKit 1 territory. It draws only the
 /// layout fragments that are visible, so its cost doesn't grow with the
 /// file, and it redraws when the clip view scrolls or the text changes.
+/// It also draws the text view's current-line band behind its numbers, so
+/// the band runs the editor's whole width rather than stopping at the text.
 public final class LineNumberGutter: NSView {
     weak var textView: CodeTextView?
     /// Line starts, owned by `CodeEditorView`.
@@ -65,10 +67,15 @@ public final class LineNumberGutter: NSView {
     override public func draw(_ dirtyRect: NSRect) {
         backgroundColor.setFill()
         dirtyRect.intersection(bounds).fill()
-        guard let textView, let layout = textView.textLayoutManager,
+        guard let textView else { return }
+        let visible = textView.visibleRect
+        if let band = textView.currentLineBand() {
+            textView.currentLineColor.setFill()
+            NSRect(x: 0, y: band.minY - visible.minY, width: bounds.width, height: band.height).fill()
+        }
+        guard let layout = textView.textLayoutManager,
               let storage = layout.textContentManager as? NSTextContentStorage else { return }
 
-        let visible = textView.visibleRect
         let origin = textView.textContainerOrigin
         // Gutter y = text view y - visible.minY (both flipped, same height).
         let shift = origin.y - visible.minY

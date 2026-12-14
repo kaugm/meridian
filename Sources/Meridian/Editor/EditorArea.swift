@@ -6,8 +6,8 @@ import SwiftUI
 /// The editor area: the recovery banner and the selected tab's content
 /// with its conflict banner. Its tabs are in the title bar (`TitleBar`) and
 /// its caret position and file format menus in the window's status bar
-/// (`StatusBar`); above the text, who last edited the caret's line
-/// (`BlameHeader`).
+/// (`StatusBar`); above the first line, scrolling with the text, the
+/// file's path and who last edited the caret's line (`BlameHeader`).
 struct EditorArea: View {
     let project: ProjectModel
     let settings: AppSettings
@@ -64,10 +64,9 @@ private struct BufferContent: View {
                     DiskBanner(buffer: buffer, editor: project.editor)
                     Divider()
                 }
-                if project.git.isRepository && !buffer.isLargeFile {
-                    BlameHeader(buffer: buffer, git: project.git, context: project.executionContext)
-                }
                 EditorHost(buffer: buffer, configuration: buffer.configuration,
+                           header: BlameHeader(buffer: buffer, git: project.git, context: project.executionContext,
+                                               showsBlame: project.git.isRepository && !buffer.isLargeFile),
                            wantsFocus: project.editor.pendingFocus == buffer.id) {
                     project.editor.pendingFocus = nil
                 }
@@ -164,12 +163,36 @@ private struct RecoveryBanner: View {
 /// Puts the selected buffer's `CodeEditorView` on screen. The views
 /// themselves belong to the buffers; this container only swaps which one
 /// it shows, so a tab switch keeps everything about the other tabs.
+///
+/// It also hosts `header` (the path and blame line) as the shown editor's
+/// `headerView`, so it scrolls with the text. One hosting view moves from
+/// editor to editor; the editor it leaves drops its header and the room
+/// it kept for it.
 private struct EditorHost: NSViewRepresentable {
     let buffer: Buffer
     let configuration: EditorConfiguration
+    let header: BlameHeader
     /// Opening a tab (rather than previewing it) puts focus in the editor.
     let wantsFocus: Bool
     let focused: () -> Void
+
+    /// The header's hosting view and the editor it is in.
+    @MainActor final class Coordinator {
+        let header: NSHostingView<BlameHeader>
+        weak var editor: CodeEditorView?
+
+        init(header: BlameHeader) {
+            self.header = NSHostingView(rootView: header)
+            // The editor sets its frame from its fitting size, which needs
+            // the intrinsic size; without it the height came out near zero
+            // and the text spilled out above the frame.
+            self.header.sizingOptions = [.intrinsicContentSize]
+        }
+    }
+
+    func makeCoordinator() -> Coordinator {
+        Coordinator(header: header)
+    }
 
     func makeNSView(context: Context) -> NSView {
         NSView()
@@ -178,6 +201,13 @@ private struct EditorHost: NSViewRepresentable {
     func updateNSView(_ container: NSView, context: Context) {
         guard let editor = buffer.editorView else { return }
         editor.update(configuration)
+        let coordinator = context.coordinator
+        coordinator.header.rootView = header
+        if coordinator.editor !== editor {
+            coordinator.editor?.headerView = nil
+            editor.headerView = coordinator.header
+            coordinator.editor = editor
+        }
         if editor.superview !== container {
             container.subviews.forEach { $0.removeFromSuperview() }
             editor.frame = container.bounds

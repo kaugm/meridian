@@ -12,6 +12,13 @@ sidebar mode with its profile line, per-project persistence, the
 `ExecutionContext` update and stale terminals, and expiry notifications.
 No menu bar extra (REQUIREMENTS).
 
+> **Changed by [ADR 0017](../decisions/0017-scrolling-blame-and-no-aws-pane.md):**
+> the AWS side pane mode and the AWS menu were removed before this phase.
+> The tasks below that mention "the AWS sidebar" or "the AWS pane" need a
+> new home, decided at the start of the phase: a popover or menu on the
+> status bar's AWS item is the likely one. The actions already defined
+> (`switchProfile`, `verifyIdentity`, `ssoLogin`) are not shown anywhere yet.
+
 **Out:** browsing AWS resources (not a goal).
 
 ## Tasks

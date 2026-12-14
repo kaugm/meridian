@@ -52,7 +52,7 @@ meridian/
 │   │   ├── Debug/                smoke test, exec check, file tree benchmark
 │   ├── mrd/                      CLI launcher (tiny, Foundation only)
 │   ├── MeridianCore/             Exec, ExecutionContext, SearchPath, AppSettings, ProjectConfig (.meridian.toml),
-│   │                             FileTree, DirectoryReader, FileVisibility, FuzzyMatch, FileOperations, FileIndex,
+│   │                             FileTree, DirectoryReader, FileVisibility, FuzzyMatch, FileTypeQuery, FileOperations, FileIndex,
 │   │                             TextFile (encodings, line endings, atomic save), RecoveryStore, ShellLaunch,
 │   │                             ProjectState persistence, FSEvents/FileWatcher, Notifier
 │   ├── MeridianSyntax/           SwiftTreeSitter wrapper, language registry, highlight/fold/outline queries
@@ -98,13 +98,15 @@ editor at line:col) goes through `ProjectModel.open(_ location:)`.
 
 ### Menus, shortcuts, discoverability
 
-There is no palette. Every action lives in the **menu bar**, with its
-shortcut, in `File/Edit/View/Go/Git/Tofu/AWS/Window` menus defined with
-`CommandMenu`. Actions are also reachable from **context menus** and
-**inline buttons** in each view; each feature pane's context menu shows
-the same list as its menu (`MeridianCommands.actions(for:)`), the title
-bar carries only the editor's tabs, and the status bar the controls that
-switch the side pane (ADR 0007). Icon-only buttons pass `iconSize` to
+There is no palette. General actions live in the **menu bar**, with
+their shortcuts, in `File/Edit/View/Go/Window` menus. Git, OpenTofu and
+AWS have no menus (ADR 0017): each feature pane's context menu lists its
+actions (`MeridianCommands.actions(for:)`). Actions are also reachable
+from **context menus** and **inline buttons** in each view; the title
+bar carries the editor's tabs and the search field, the side pane's title
+row switches what the pane shows (Explorer, Source Control while it
+shows, OpenTofu, the terminal), and the status bar reports (ADR 0007,
+ADR 0015, ADR 0016). Icon-only buttons pass `iconSize` to
 `ActionButton`, which fits SF Symbols and drawn `ModeGlyph`s to one square. One `MeridianCommands` type
 defines each action once (a `MeridianAction`: title, shortcut, enablement,
 optional checkmark, and the phase it arrives in), and `ActionMenuItem` and
@@ -143,11 +145,16 @@ to dirty buffers.
 ### Files
 
 - **Tree**: `MeridianCore.FileTree` keeps lazily listed folders (each is
-  read with `readdir` only when first expanded) and flattens them into
+  read with `getattrlistbulk`, which also gives file sizes, only when
+  first expanded; ADR 0020) and flattens them into
   `FileRow`s. An `NSTableView` (`FileTreeTable`) shows the rows and applies
   each change as one inserted/removed span. The Phase 02 benchmark measured
   SwiftUI `List` at 240–390 ms to show a 10k folder and the table at
   ~65 ms (ADR 0005).
+- **Sticky folders**: while the tree scrolls, the expanded folders that
+  contain the top rows are pinned over it (`StickyFolderHeader`); which
+  ones, and how far the deepest is pushed up, is pure geometry in
+  `MeridianCore.StickyFolders` (ADR 0021).
 - Inside a repo, one cached `git ls-files -o -i --exclude-standard
   --directory` call lists the *ignored* paths (an ignored folder is one
   line, never descended into), refreshed after file changes. The built-in
@@ -157,12 +164,21 @@ to dirty buffers.
 - Rows are indented per level, with no indent guide lines, and each has
   its icon (`FileIcon`: drawn outline folders, bundled Material Icon
   Theme SVGs for file types; ADR 0009). The
-  selection is a rounded accent wash drawn by `FileRowView` (ADR 0008).
-- A filter field, behind a magnifying glass at the right of the
-  Explorer's title row, which it replaces while open (Shift-Command-O), fuzzy-matches names across the whole
-  project, from an index built on first use (`git ls-files -co
-  --exclude-standard`, or a walk outside a repo), and shows matches with
-  their folders. Favorites appear as a section above the tree, saved per
+  selection is a rounded accent wash drawn by `FileRowView` (ADR 0008);
+  the row under the pointer gets a lighter full-width wash, tracked by one
+  tracking area on `FileTableView` (ADR 0019). A SwiftUI row for the
+  opened folder sits above the table.
+- One search field, behind a magnifying glass at the right end of the
+  editor's title bar (`SearchField`, ADR 0015), with two scopes over the
+  same index (built on first use from `git ls-files -co
+  --exclude-standard`, or a walk outside a repo). Files (Command-P)
+  fuzzy-matches names across the whole project and shows matches with
+  their folders in the tree. Text (Shift-Command-F) runs
+  `MeridianCore.TextSearch` off the main actor (files over 2 MB and binary
+  files skipped, 1,000 matches at most) and lists matching lines in the
+  tree's place. `MeridianCore.FileTypeQuery` splits type words (`.tf`)
+  out of either scope's query and narrows the files to those types
+  (ADR 0023). Favorites appear as a section above the tree, saved per
   project and reordered by dragging.
 - Git badges (M/A/D/R/U and conflicted) come from the cached status
   snapshot, and roll up to parent folders.

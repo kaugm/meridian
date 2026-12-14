@@ -44,8 +44,8 @@ it disagrees with the brief, **this file wins**.
 ## Window layout
 
 - **Editor** on the left, showing one file at a time.
-- **One side pane** on the right: the current mode (Files · Git · Tofu ·
-  AWS) or the terminal, whichever was chosen last, filling the pane's
+- **One side pane** on the right: the current mode (Files · Git · Tofu)
+  or the terminal, whichever was chosen last, filling the pane's
   height. The terminal is never at the bottom of the window
   ([ADR 0007](decisions/0007-single-side-pane.md)).
 - **Flat**: one background, not a translucent split view
@@ -59,38 +59,64 @@ it disagrees with the brief, **this file wins**.
   Theme file type icons in the tree and tabs
   ([ADR 0008](decisions/0008-theme-and-file-icons.md),
   [ADR 0009](decisions/0009-ayu-theme-and-folder-icons.md)).
-- **Title bar**: the editor's tabs over the editor, and the side pane's
-  title over the pane, aligned left. Each tab is the file's type icon and name;
+- **Title bar**: the editor's tabs over the editor, then the search
+  glass at its right end, and the side pane's switcher over the pane,
+  aligned left. Each tab is the file's type icon and name;
   the selected one sits on a light wash of the accent, the others have
-  none. The title bar is 6 points taller than the system's, with the
-  traffic lights moved to its middle, so the 22-point tabs have room
-  around them.
-- **Pane titles**: in the title bar, the name in bold: Explorer, Source
-  Control, OpenTofu, AWS. The Explorer's title has the file filter's
-  magnifying glass at the far right. The terminal shows a tab switcher
-  instead of a title (the current tab, styled like a selected editor tab,
-  with a menu of all tabs) and New Terminal at the far right; it has no
-  tab row of its own
-  ([ADR 0011](decisions/0011-terminal-tab-switcher.md)).
-- **Status bar**: a thin bar along the bottom holds the controls that
-  switch the side pane (Files and Tofu mode icons and terminal toggle, all
-  drawn the same size; the Git branch and AWS profile open their panes, so
-  they have no icon) and the status, laid out as VS Code's (left: Git
-  branch, ahead/behind "↑ 2 ↓ 0" with click-to-sync, error and warning
-  counts; right: the file's path in the project, caret, format, AWS
-  profile or "default";
-  [ADR 0013](decisions/0013-status-bar-sync-and-blame-line.md)). Who last
-  edited the caret's line sits above the editor's first line. Each feature's own actions live in its
-  pane, whose context menu matches its menu-bar menu.
+  none. The title bar matches Claude Code's: 44 points high, with the
+  traffic lights, the 28-point tabs (12.5-point names) and the 18-point (ADR 0019)
+  icon buttons all centred 22 points down, the close button 17 points
+  from the left edge and 14 points after the last control
+  ([ADR 0018](decisions/0018-claude-code-title-bar.md)).
+- **Pane switcher**: the pane's title row shows the Explorer, then
+  Source Control while the Git pane shows, then, in projects with OpenTofu
+  configuration, an OpenTofu tab (with the viewed workspace in orange
+  while `TF_WORKSPACE` is set), then the terminal's tab switcher (the
+  current tab with a menu of all tabs; no tab row of its own,
+  [ADR 0011](decisions/0011-terminal-tab-switcher.md)). The one showing
+  sits on the selected-tab wash; clicking another switches. The tree
+  starts with a row for the opened folder, and the row under the pointer
+  gets a light wash across the pane's full width. While the search field
+  is open the editor's tabs show only their icons and the field fills the
+  rest of the title bar (ADR 0019). The terminal
+  tab is as wide as its folder's name until the row runs out of room. At
+  the far right only the panel button (Claude Code's "SidebarRight"
+  glyph: a rounded window with a short bar inside near its right edge)
+  hides the whole pane; it moves to the title bar's right end while the
+  pane is hidden
+  ([ADR 0015](decisions/0015-pane-switcher-search-and-tofu-item.md),
+  [ADR 0016](decisions/0016-tofu-tab-and-quiet-status-bar.md),
+  [ADR 0017](decisions/0017-scrolling-blame-and-no-aws-pane.md)).
+- **Status bar**: a thin bar along the bottom holds the status, laid out
+  as VS Code's, with no mode icons: the Git branch opens its pane; the
+  OpenTofu workspace and AWS profile only report (left: Git branch,
+  ahead/behind "↑ 2 ↓ 0" with click-to-sync, error and warning counts;
+  right: in OpenTofu projects the cube and workspace, the AWS profile or
+  "default", then caret and format, all in one text size;
+  [ADR 0019](decisions/0019-tofu-status-item-compact-tabs-and-root-row.md);
+  [ADR 0013](decisions/0013-status-bar-sync-and-blame-line.md),
+  [ADR 0016](decisions/0016-tofu-tab-and-quiet-status-bar.md)). The
+  file's path in the project and who last edited the caret's line sit
+  above the editor's first line and scroll with the text
+  ([ADR 0014](decisions/0014-editor-and-title-bar-refinements.md),
+  [ADR 0017](decisions/0017-scrolling-blame-and-no-aws-pane.md)). Each
+  feature's own actions live in its pane's context menu; the menu bar
+  has no Git, Tofu or AWS menu.
 - No inspector panel. Details show in the main area or in popovers.
 - **Launch** reopens the most recently opened folder (after restoring any
   windows); the welcome window shows only when there is no folder to open.
 
 ## Files
 
-- A lazy **sidebar tree** with git status badges and a **Favorites**
-  (bookmarks) section; the filter is a magnifying glass at the right of
-  the Explorer's title row that expands into a field in that row. Dotfiles
+- A lazy **sidebar tree** with git status badges, each file's size at the
+  right of its row ([ADR 0020](decisions/0020-file-sizes-in-the-tree.md)),
+  and a **Favorites** (bookmarks) section. **Search** is one magnifying glass at the right
+  end of the title bar that expands into a field with a Files | Text
+  scope: Files (Command-P) filters the tree by name, Text
+  (Shift-Command-F) lists matching lines in the tree's place
+  ([ADR 0015](decisions/0015-pane-switcher-search-and-tofu-item.md)). In
+  either scope a word like `.tf` or `*.tfvars` narrows to that file type
+  ([ADR 0023](decisions/0023-file-type-search.md)). Dotfiles
   always show. The pane has no buttons: file operations are keyboard
   shortcuts (⌘N, ⇧⌘N, ⌘R, ⌘⌫) and context-menu items.
 - Single-click previews a file (a preview tab, replaced on the next
@@ -121,10 +147,12 @@ it disagrees with the brief, **this file wins**.
 - The profile applies **only to processes Meridian starts**: its own
   commands *and* new sessions in the embedded terminal. It never touches the
   user's other shells or `~/.aws`.
-- **Remembered per project** and always visible: profile, account ID and
-  SSO/credential expiry, in the AWS pane.
-- **No menu bar extra.** Meridian puts no icon in the menu bar; the AWS
-  pane shows the profile and expiry, with one-click re-login, and
+- **Remembered per project** and always visible: the profile in the
+  status bar. There is no AWS pane or AWS menu
+  ([ADR 0017](decisions/0017-scrolling-blame-and-no-aws-pane.md)); Phase
+  09 decides where choosing a profile, the account ID, SSO expiry and
+  re-login go (a menu on the status bar item is the likely place).
+- **No menu bar extra.** Meridian puts no icon in the menu bar;
   notifications warn before expiry.
 - Secrets are never read into the app's own values, displayed or logged.
 

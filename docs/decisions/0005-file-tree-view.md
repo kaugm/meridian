@@ -60,7 +60,9 @@ delete 155–157 ms, with the folder still expanded.
   SwiftUI view supplies; keyboard handling (Return, Command-Up/Down,
   Left/Right, Space) is in the table subclass.
 - Folders are listed with `readdir` (`d_type`, `stat` only for symlinks) and
-  sorted with `NaturalOrder` on UTF-8 bytes.
+  sorted with `NaturalOrder` on UTF-8 bytes. (ADR 0020 replaced `readdir`
+  with `getattrlistbulk` to show file sizes, keeping `readdir` as a
+  fallback.)
 
 ## Consequences
 

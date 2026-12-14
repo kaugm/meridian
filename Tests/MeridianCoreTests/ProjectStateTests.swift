@@ -48,6 +48,14 @@ import Testing
         #expect(state.selectedFile == nil)
     }
 
+    /// The AWS mode is gone (ADR 0017); a window saved on it opens on Files.
+    @Test func removedAWSModeFallsBackToFiles() throws {
+        let json = #"{"path":"/p","sidebarMode":"aws","sidebarVisible":true}"#
+        let state = try JSONDecoder().decode(ProjectState.self, from: Data(json.utf8))
+        #expect(state.sidebarMode == .files)
+        #expect(state.sidebarVisible)
+    }
+
     @Test func bottomPanelVisibilityCarriesOverToTerminal() throws {
         let json = #"{"path":"/p","bottomPanelVisible":true,"bottomPanelHeight":150}"#
         let state = try JSONDecoder().decode(ProjectState.self, from: Data(json.utf8))

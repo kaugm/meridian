@@ -37,7 +37,7 @@ struct ProjectWindow: View {
 /// title bar is split along the same line: the editor's tabs over the
 /// editor, the pane's title over the pane. The pane holds either the
 /// current mode's content or the terminal, whichever was chosen last. One
-/// flat background throughout, with faint lines under the title bar and
+/// flat background throughout, with faint lines under the editor's tabs and
 /// between the editor and the pane (the draggable divider, ADR 0012) and a
 /// hairline above the status bar. The pane's width lives in `ProjectState`, so it comes back on
 /// relaunch.
@@ -50,7 +50,7 @@ private struct ProjectWorkspace: View {
 
     var body: some View {
         GeometryReader { outer in
-            let titleHeight = TitleBar.height(systemHeight: outer.safeAreaInsets.top)
+            let titleHeight = TitleBar.height
             VStack(spacing: 0) {
                 GeometryReader { geometry in
                     let range = Self.paneRange(total: geometry.size.width)
@@ -83,6 +83,7 @@ private struct ProjectWorkspace: View {
             // The user may have edited .meridian.toml in another app.
             project.reloadConfig()
             project.git.refresh()
+            project.tofu.detect(root: project.ref.url)
         }
     }
 
@@ -90,7 +91,7 @@ private struct ProjectWorkspace: View {
     /// them (ADR 0012), the configuration banner if any, and the editor.
     private func editorColumn(systemHeight: CGFloat) -> some View {
         VStack(spacing: 0) {
-            TitleBar(project: project, systemHeight: systemHeight)
+            TitleBar(project: project, app: app, systemHeight: systemHeight)
             Hairline(color: PaneStyle.divider)
             if !project.configProblems.isEmpty && !project.configBannerDismissed {
                 ConfigBanner(project: project)
@@ -126,8 +127,8 @@ struct Hairline: View {
 
 /// The one pane beside the editor, on the right: its title row, level with
 /// the editor's tabs in the title bar, over either the current mode's
-/// content (Files, Git, Tofu or AWS) or the terminal. Whichever shows fills
-/// the pane; the controls that switch between them are in the status bar.
+/// content (Files, Git or OpenTofu) or the terminal. Whichever shows fills
+/// the pane; the title row switches between them (ADR 0015).
 private struct SidePane: View {
     let project: ProjectModel
     let app: AppModel
@@ -136,9 +137,10 @@ private struct SidePane: View {
 
     var body: some View {
         VStack(spacing: 0) {
+            // No line under the title row: the faint line under the title
+            // bar stops at the editor (ADR 0014).
             PaneHeader(project: project, app: app)
                 .frame(height: titleHeight)
-            Hairline(color: PaneStyle.divider)
             Group {
                 if project.state.terminalVisible {
                     TerminalPanel(project: project, app: app)
@@ -157,14 +159,17 @@ private struct SidePane: View {
     }
 }
 
-/// The side pane's title row, which sits in the title bar: the pane's name
-/// in bold ("Explorer" for Files), or for the terminal its tab switcher
-/// (`TerminalSwitcher`, ADR 0011), centred
-/// vertically and aligned left, and its one action at the far right: the file filter's magnifying glass, or New
-/// Terminal. The glass expands into the filter field, which takes the
-/// whole row while it is open; closing the field (x, Escape, or focus
-/// leaving it empty) brings the title back. The empty space between title
-/// and action drags the window, like the rest of the title bar.
+/// The side pane's title row, which sits in the title bar and switches
+/// what the pane shows (ADR 0015, ADR 0016, ADR 0017): always the
+/// Explorer first, then Source Control while the Git pane shows, then in
+/// OpenTofu projects an OpenTofu tab, then the terminal's tab switcher.
+/// The one showing sits on the selected-tab wash, like the editor's tabs.
+/// Clicking another one switches to it; clicking the terminal's while it
+/// shows opens its tab menu (ADR 0011). At the far right is only the panel
+/// button that hides the whole pane: New File, New Folder and New Terminal
+/// Tab are in the File and View menus, the tree's context menu and the
+/// terminal's tab menu. The empty space between drags the window, like
+/// the rest of the title bar.
 private struct PaneHeader: View {
     let project: ProjectModel
     let app: AppModel
@@ -174,65 +179,109 @@ private struct PaneHeader: View {
     var body: some View {
         let terminal = project.state.terminalVisible
         let mode = project.state.sidebarMode
-        let filtering = !terminal && mode == .files && project.files.isFilterOpen
-        HStack(spacing: 8) {
-            if filtering {
-                FileFilterField(project: project)
-                    .padding(.leading, 8)
-            } else {
-                if terminal {
-                    TerminalSwitcher(project: project, app: app)
-                } else {
-                    Text(mode.paneTitle)
-                        .font(.callout.bold())
-                        .lineLimit(1)
-                        .accessibilityAddTraits(.isHeader)
-                }
-                // Only the empty space drags the window: a drag area under the
-                // buttons takes their clicks (`TitleBarBackground`).
-                TitleBarBackground(window: project.window)
-                    .frame(minWidth: 8, maxWidth: .infinity, maxHeight: .infinity)
-                if terminal {
-                    action(MeridianCommands.newTerminal)
-                } else if mode == .files {
-                    action(MeridianCommands.filterFiles)
-                }
+        HStack(spacing: 4) {
+            ModeChip(mode: .files, isSelected: !terminal && mode == .files) { project.show(.files) }
+                .layoutPriority(1)
+            if project.showsGitTab {
+                ModeChip(mode: .git, isSelected: !terminal && mode == .git) { project.show(.git) }
+                    .layoutPriority(1)
             }
+            if project.showsTofuTab {
+                ModeChip(mode: .tofu, isSelected: !terminal && mode == .tofu,
+                         detail: project.executionContext.tofuWorkspace) { project.show(.tofu) }
+                    .layoutPriority(1)
+            }
+            TerminalSwitcher(project: project, app: app, isSelected: terminal)
+                .layoutPriority(2)
+            // Only the empty space drags the window: a drag area under the
+            // buttons takes their clicks (`TitleBarBackground`).
+            TitleBarBackground(window: project.window)
+                .frame(minWidth: 8, maxWidth: .infinity, maxHeight: .infinity)
+            ActionButton(MeridianCommands.togglePane, context, iconSize: TitleBar.iconSize)
+                .buttonStyle(.borderless)
+                .foregroundStyle(TitleBar.iconColor)
         }
-        // The switcher's wash starts closer to the edge, so its text lines
-        // up with the other panes' titles.
-        .padding(.leading, filtering ? 0 : terminal ? 10 : 16)
-        .padding(.trailing, TitleBar.horizontalPadding)
+        // The washes start closer to the edge, so their text lines up with
+        // the tree's rows.
+        .padding(.leading, 8)
+        .padding(.trailing, TitleBar.controlsPadding)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(PaneStyle.background)
     }
+}
 
-    private func action(_ action: MeridianAction) -> some View {
-        ActionButton(action, context, iconSize: StatusBar.iconSize)
-            .buttonStyle(.borderless)
-            .foregroundStyle(.secondary)
+/// A mode's tab in the pane's title row: its icon and pane name, on the
+/// selected-tab wash while the mode shows, plain secondary text while
+/// something else does. Clicking it shows the mode; clicking it while it
+/// shows does nothing, so the pane never hides under the pointer.
+private struct ModeChip: View {
+    let mode: ProjectState.SidebarMode
+    let isSelected: Bool
+    /// Shown after the name in orange: the OpenTofu workspace the window
+    /// views through `TF_WORKSPACE` (ADR 0004), since terminals opened
+    /// earlier may be on another. It was the status bar's Tofu item until
+    /// ADR 0016.
+    var detail: String? = nil
+    let select: () -> Void
+
+    private static let shape = RoundedRectangle(cornerRadius: 6, style: .continuous)
+    private static let iconSize: CGFloat = 12.5
+
+    private var helpText: String {
+        let name = isSelected ? mode.paneTitle : "Show \(mode.paneTitle)"
+        guard let detail else { return name }
+        return "\(name). Viewing workspace \(detail) in this window (TF_WORKSPACE)."
+    }
+
+    var body: some View {
+        Button(action: select) {
+            HStack(spacing: 5) {
+                Group {
+                    if let glyph = mode.glyph {
+                        glyph.icon(size: Self.iconSize)
+                    } else {
+                        Image(systemName: mode.systemImage)
+                            .resizable()
+                            .scaledToFit()
+                            .frame(width: Self.iconSize, height: Self.iconSize)
+                    }
+                }
+                .foregroundStyle(.secondary)
+                Text(mode.paneTitle)
+                    .lineLimit(1)
+                    .foregroundStyle(isSelected ? .primary : .secondary)
+                if let detail {
+                    Text("· \(detail)")
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                        .foregroundStyle(.orange)
+                }
+            }
+            .font(PaneStyle.chromeFont(size: TitleBar.itemFontSize))
+            .padding(.horizontal, 8)
+            .frame(height: TitleBar.itemHeight)
+            .background(Self.shape.fill(isSelected ? PaneStyle.selectedTab : .clear))
+            .contentShape(Self.shape)
+        }
+        .buttonStyle(.plain)
+        .help(helpText)
+        .accessibilityAddTraits(isSelected ? [.isHeader, .isSelected] : .isHeader)
     }
 }
 
 /// A non-Files mode's content: a placeholder until its phase, or the install
-/// hint when its tool is missing. The mode's actions (the same list as its
-/// menu-bar menu) are in the pane's context menu, and the AWS pane shows
-/// the credential warning: the title bar carries neither (ADR 0006).
+/// hint when its tool is missing. The mode's actions are in the pane's
+/// context menu, the one place they are listed since the menu bar lost its
+/// Git and Tofu menus (ADR 0017).
 private struct SidebarModeContent: View {
     let mode: ProjectState.SidebarMode
     let project: ProjectModel
     let app: AppModel
 
     var body: some View {
-        VStack(spacing: 0) {
-            if mode == .aws && !app.environmentCredentialNames.isEmpty {
-                CredentialWarning(app: app)
-                Divider()
-            }
-            content
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-        }
-        .contentShape(Rectangle())
+        content
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .contentShape(Rectangle())
         .contextMenu {
             ActionMenuItems(MeridianCommands.actions(for: mode), ActionContext(app: app, project: project))
         }
@@ -267,22 +316,12 @@ private struct SidebarModeContent: View {
 }
 
 /// Credential variables found in the environment override AWS profiles
-/// (ADR 0004). Shown at the top of the AWS pane, and as a dot on its mode
-/// icon, so it is never out of sight.
-struct CredentialWarning: View {
-    let app: AppModel
-
+/// (ADR 0004). The status bar's AWS item carries it as an orange dot and
+/// its tooltip, so it is never out of sight.
+@MainActor enum CredentialWarning {
     static func text(_ app: AppModel) -> String {
         "\(app.environmentCredentialNames.joined(separator: ", ")) set in the environment. "
             + "They override AWS profiles, so Meridian removes them once you choose a profile."
-    }
-
-    var body: some View {
-        Label(Self.text(app), systemImage: "exclamationmark.triangle.fill")
-            .font(.callout)
-            .symbolRenderingMode(.multicolor)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(10)
     }
 }
 

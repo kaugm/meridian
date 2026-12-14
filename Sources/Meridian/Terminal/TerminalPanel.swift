@@ -38,8 +38,8 @@ struct TerminalPanel: View {
     }
 }
 
-/// The terminal's tab switcher, in the side pane's title row where other
-/// panes show their name (ADR 0011). It looks like a selected editor tab
+/// The terminal's tab switcher, in the side pane's title row beside the
+/// mode's name (ADR 0011, ADR 0015). While the terminal shows it looks like a selected editor tab
 /// (icon, title, the same rounded wash) with a chevron, and clicking it
 /// opens a menu of the tabs, with a checkmark on the current one, then
 /// Rename Tab, Close Tab and New Terminal Tab. With more than one tab a
@@ -49,6 +49,10 @@ struct TerminalPanel: View {
 struct TerminalSwitcher: View {
     let project: ProjectModel
     let app: AppModel
+    /// Whether the terminal fills the pane. While the mode shows instead,
+    /// the switcher is plain secondary text with no chevron, and a click
+    /// shows the terminal rather than the tab menu (ADR 0015).
+    let isSelected: Bool
 
     @State private var anchor = MenuAnchor()
     @State private var renaming: TerminalSession?
@@ -60,7 +64,11 @@ struct TerminalSwitcher: View {
 
     var body: some View {
         HStack(spacing: 8) {
-            if let session = terminal.selected {
+            if !isSelected {
+                Button { project.showTerminal() } label: { plainLabel }
+                    .buttonStyle(.plain)
+                    .help("Show Terminal (⌘J)")
+            } else if let session = terminal.selected {
                 Button(action: showMenu) { label(session) }
                     .buttonStyle(.plain)
                     .background(MenuAnchorView(anchor: anchor))
@@ -70,7 +78,7 @@ struct TerminalSwitcher: View {
                     .accessibilityHint("Shows the terminal tabs")
                 if terminal.sessions.count > 1, let index = terminal.sessions.firstIndex(where: { $0.id == session.id }) {
                     Text("\(index + 1)/\(terminal.sessions.count)")
-                        .font(PaneStyle.chromeFont(size: 11))
+                        .font(PaneStyle.chromeFont(size: TitleBar.itemFontSize - 0.5))
                         .foregroundStyle(.secondary)
                         .accessibilityLabel("Tab \(index + 1) of \(terminal.sessions.count)")
                 }
@@ -92,6 +100,23 @@ struct TerminalSwitcher: View {
         }
     }
 
+    /// The unselected look: the current tab's title (or "Terminal") with
+    /// the terminal icon, without the wash or chevron.
+    private var plainLabel: some View {
+        HStack(spacing: 5) {
+            Image(systemName: "apple.terminal")
+                .font(.caption)
+            Text(terminal.selected?.title ?? "Terminal")
+                .lineLimit(1)
+                .truncationMode(.middle)
+        }
+        .foregroundStyle(.secondary)
+        .font(PaneStyle.chromeFont(size: TitleBar.itemFontSize))
+        .padding(.horizontal, 8)
+        .frame(height: TitleBar.itemHeight)
+        .contentShape(Self.shape)
+    }
+
     private func label(_ session: TerminalSession) -> some View {
         HStack(spacing: 5) {
             Image(systemName: Self.symbol(for: session, stale: isStale(session)))
@@ -105,10 +130,10 @@ struct TerminalSwitcher: View {
                 .font(.system(size: 8, weight: .bold))
                 .foregroundStyle(.secondary)
         }
-        .font(PaneStyle.chromeFont(size: 11.5))
+        .font(PaneStyle.chromeFont(size: TitleBar.itemFontSize))
         .padding(.leading, 8)
         .padding(.trailing, 7)
-        .frame(height: 22)
+        .frame(height: TitleBar.itemHeight)
         .background(Self.shape.fill(PaneStyle.selectedTab))
         .contentShape(Self.shape)
     }

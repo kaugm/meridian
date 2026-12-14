@@ -3,25 +3,24 @@ import MeridianEditor
 import MeridianGit
 import SwiftUI
 
-/// The thin bar along the bottom of the window, and the one place for
-/// controls that change what the window shows (ADR 0007), laid out as
-/// VS Code's. On the left the Git branch, how it stands against its
+/// The thin bar along the bottom of the window, laid out as VS Code's
+/// (ADR 0007). On the left the Git branch, how it stands against its
 /// upstream ("↑ 2 ↓ 0", a click syncs) and the project's error and warning
-/// counts; on the right the selected file's path, the caret, the file's
-/// language and format menus, the AWS profile, then the side pane's
-/// controls: the Files and Tofu mode icons and the terminal toggle, all
-/// drawn at `iconSize`. Git and AWS have no icon there: the branch and
-/// profile open those panes. Who last edited the caret's line is above the
-/// editor's text (`BlameHeader`). The file filter's magnifying glass is in
-/// the Explorer's title row.
+/// counts; on the right the OpenTofu workspace (in OpenTofu projects) and
+/// the AWS profile, then the caret and the file's
+/// language and format menus. It has no mode icons (ADR 0015): the branch
+/// opens the Git pane, the AWS profile is information only (ADR 0016), the
+/// pane's title row switches between the Explorer, OpenTofu and the
+/// terminal, and the search field and the pane's show/hide button are in
+/// the title bar. The file's path and who last
+/// edited the caret's line are above the editor's text (`BlameHeader`).
 struct StatusBar: View {
     let project: ProjectModel
     let app: AppModel
 
     static let height: CGFloat = 28
-    /// Every icon-only control here (and the Explorer's magnifying glass)
-    /// fits this square, so SF Symbols and drawn glyphs match in size.
-    static let iconSize: CGFloat = 13
+    /// Every item's text is this size: labels, counts, buttons and menus.
+    static let fontSize: CGFloat = 11
 
     @State private var confirmingSync = false
 
@@ -36,27 +35,16 @@ struct StatusBar: View {
             syncStatus
             ProblemCounts(problems: project.problems)
             Spacer(minLength: 8)
-            if let buffer = project.editor.selected {
-                Text(buffer.path)
-                    .lineLimit(1)
-                    .truncationMode(.head)
-                    .layoutPriority(-1)
-                    .help(buffer.path)
-            }
+            tofuWorkspace
+            awsProfile
             if let buffer = textBuffer {
                 CaretStatus(buffer: buffer)
                 FormatMenus(buffer: buffer, settings: app.settings)
             }
-            awsProfile
-            paneControls
         }
-        .font(PaneStyle.chromeFont(size: 11))
+        .font(PaneStyle.chromeFont(size: Self.fontSize))
         .foregroundStyle(.secondary)
-        .menuStyle(.borderlessButton)
-        .menuIndicator(.hidden)
-        // Menus ignore `.font`; the control size brings them down to caption size.
-        .controlSize(.mini)
-        .buttonStyle(.borderless)
+        .buttonStyle(.plain)
         .padding(.horizontal, 10)
         .frame(height: Self.height)
         .background(PaneStyle.background)
@@ -77,29 +65,47 @@ struct StatusBar: View {
         }
     }
 
+    /// In projects with OpenTofu configuration, the cube and the workspace
+    /// the window's commands use: "default", or the workspace it views
+    /// through `TF_WORKSPACE` in orange (ADR 0004), since terminals opened
+    /// earlier may be on another. Like the AWS profile it only reports
+    /// (ADR 0016); the pane's OpenTofu tab opens the Tofu pane (ADR 0019).
+    @ViewBuilder private var tofuWorkspace: some View {
+        if project.tofu.hasConfiguration {
+            let workspace = project.executionContext.tofuWorkspace
+            HStack(spacing: 4) {
+                ModeGlyph.tofu.icon(size: 12)
+                Text(workspace ?? "default")
+                    .lineLimit(1)
+                    .foregroundStyle(workspace == nil ? AnyShapeStyle(.secondary) : AnyShapeStyle(.orange))
+            }
+            .help(workspace.map { "OpenTofu workspace \($0), viewed in this window through TF_WORKSPACE." }
+                  ?? "OpenTofu workspace: default")
+            .accessibilityElement(children: .combine)
+        }
+    }
+
     /// The AWS profile this window's commands and new terminals use, or
     /// "default" when none is chosen (the AWS CLI then uses its default
-    /// profile); clicking it opens the AWS pane.
+    /// profile). It only reports: clicking it leaves the side pane as it
+    /// is (ADR 0016). There is no AWS pane (ADR 0017).
     private var awsProfile: some View {
         let profile = project.executionContext.awsProfile
-        return Button {
-            project.show(.aws)
-        } label: {
-            HStack(spacing: 4) {
-                Image(systemName: ProjectState.SidebarMode.aws.systemImage)
-                    .overlay(alignment: .topTrailing) {
-                        if !app.environmentCredentialNames.isEmpty {
-                            // ADR 0004: the warning stays in sight with the AWS pane closed.
-                            Circle().fill(.orange).frame(width: 5, height: 5).offset(x: 3, y: -2)
-                        }
+        return HStack(spacing: 4) {
+            Image(systemName: "cloud")
+                .overlay(alignment: .topTrailing) {
+                    if !app.environmentCredentialNames.isEmpty {
+                        // ADR 0004: the warning stays in sight.
+                        Circle().fill(.orange).frame(width: 5, height: 5).offset(x: 3, y: -2)
                     }
-                Text(profile ?? "default").lineLimit(1)
-            }
+                }
+            Text(profile ?? "default").lineLimit(1)
         }
         .help(app.environmentCredentialNames.isEmpty
-              ? (profile.map { "AWS profile \($0). Click to show the AWS pane." }
-                 ?? "No AWS profile chosen: the AWS CLI uses its default. Click to show the AWS pane.")
+              ? (profile.map { "AWS profile \($0)" }
+                 ?? "No AWS profile chosen: the AWS CLI uses its default.")
               : CredentialWarning.text(app))
+        .accessibilityElement(children: .combine)
     }
 
     /// Commits to push and pull, "↑ 2 ↓ 0", VS Code's sync item. A click
@@ -169,29 +175,6 @@ struct StatusBar: View {
         case .detached(let hash): "Detached at \(hash). Click to show the Git pane."
         }
     }
-
-    /// Modes without a status item of their own on the left.
-    private static let iconModes: [ProjectState.SidebarMode] = [.files, .tofu]
-
-    /// Modes and terminal: icon-only buttons, the active one in the accent.
-    private var paneControls: some View {
-        HStack(spacing: 2) {
-            ForEach(Self.iconModes, id: \.self) { mode in
-                // `sidebarModes` is built from `allCases`, in order.
-                let index = ProjectState.SidebarMode.allCases.firstIndex(of: mode)!
-                control(MeridianCommands.sidebarModes[index],
-                        active: project.state.sidebarVisible && project.state.sidebarMode == mode)
-            }
-            control(MeridianCommands.toggleTerminalPane, active: project.state.terminalVisible)
-        }
-    }
-
-    private func control(_ action: MeridianAction, active: Bool) -> some View {
-        ActionButton(action, context, iconSize: Self.iconSize)
-            .foregroundStyle(active ? AnyShapeStyle(PaneStyle.accent) : AnyShapeStyle(.tertiary))
-            .frame(width: 24, height: Self.height)
-            .accessibilityAddTraits(active ? .isSelected : [])
-    }
 }
 
 /// The project's error and warning counts, VS Code's problems item. The
@@ -241,7 +224,8 @@ private struct CaretStatus: View {
 }
 
 /// The selected file's language, indentation, encoding and line endings.
-/// The last three are menus that change this file only.
+/// The last three open `StatusMenuPopup`s, above the bar and inside the
+/// window, that change this file only.
 private struct FormatMenus: View {
     let buffer: Buffer
     let settings: AppSettings
@@ -260,59 +244,61 @@ private struct FormatMenus: View {
     private var insertSpaces: Bool { buffer.indentation?.insertSpaces ?? settings.insertSpaces }
 
     private var indentationMenu: some View {
-        Menu(insertSpaces ? "Spaces: \(tabWidth)" : "Tabs: \(tabWidth)") {
-            Picker("Indent Using", selection: Binding(
-                get: { insertSpaces },
-                set: { buffer.indentation = .init(width: tabWidth, insertSpaces: $0) }
-            )) {
-                Text("Spaces").tag(true)
-                Text("Tabs").tag(false)
-            }
-            .pickerStyle(.inline)
-            Picker("Width", selection: Binding(
-                get: { tabWidth },
-                set: { buffer.indentation = .init(width: $0, insertSpaces: insertSpaces) }
-            )) {
-                ForEach([2, 4, 8], id: \.self) { Text("\($0)").tag($0) }
-            }
-            .pickerStyle(.inline)
+        StatusMenuButton {
+            var sections = [
+                StatusMenuSection(title: "Indent Using", items: [true, false].map { spaces in
+                    StatusMenuItem(title: spaces ? "Spaces" : "Tabs", isChecked: insertSpaces == spaces) {
+                        buffer.indentation = .init(width: tabWidth, insertSpaces: spaces)
+                    }
+                }),
+                StatusMenuSection(title: "Width", items: [2, 4, 8].map { width in
+                    StatusMenuItem(title: "\(width)", isChecked: tabWidth == width) {
+                        buffer.indentation = .init(width: width, insertSpaces: insertSpaces)
+                    }
+                }),
+            ]
             if buffer.indentation != nil {
-                Divider()
-                Button("Use Settings") { buffer.indentation = nil }
+                sections.append(StatusMenuSection(items: [
+                    StatusMenuItem(title: "Use Settings") { buffer.indentation = nil },
+                ]))
             }
+            return sections
+        } label: {
+            Text(insertSpaces ? "Spaces: \(tabWidth)" : "Tabs: \(tabWidth)")
         }
         .fixedSize()
         .help("Indentation for this file")
     }
 
     private var encodingMenu: some View {
-        Menu(buffer.format.encoding.displayName + (buffer.format.hasBOM && buffer.format.encoding == .utf8 ? " BOM" : "")) {
-            Text("Save With Encoding")
-            ForEach(TextFormat.Encoding.allCases, id: \.self) { encoding in
-                Button(encoding.displayName) {
+        StatusMenuButton {
+            [StatusMenuSection(title: "Save With Encoding", items: TextFormat.Encoding.allCases.map { encoding in
+                StatusMenuItem(title: encoding.displayName, isChecked: encoding == buffer.format.encoding) {
                     var format = buffer.format
                     format.encoding = encoding
                     // UTF-16 needs a BOM to be recognized; UTF-8 does without.
                     format.hasBOM = encoding == .utf16LittleEndian || encoding == .utf16BigEndian
                     buffer.setFormat(format)
                 }
-                .disabled(encoding == buffer.format.encoding)
-            }
+            })]
+        } label: {
+            Text(buffer.format.encoding.displayName + (buffer.format.hasBOM && buffer.format.encoding == .utf8 ? " BOM" : ""))
         }
         .fixedSize()
         .help("Encoding, applied on the next save")
     }
 
     private var lineEndingMenu: some View {
-        Menu(buffer.format.lineEnding.displayName + (buffer.hadMixedLineEndings ? " (mixed)" : "")) {
-            ForEach(TextFormat.LineEnding.allCases, id: \.self) { ending in
-                Button(ending.displayName) {
+        StatusMenuButton {
+            [StatusMenuSection(title: "Line Endings", items: TextFormat.LineEnding.allCases.map { ending in
+                StatusMenuItem(title: ending.displayName, isChecked: ending == buffer.format.lineEnding) {
                     var format = buffer.format
                     format.lineEnding = ending
                     buffer.setFormat(format)
                 }
-                .disabled(ending == buffer.format.lineEnding)
-            }
+            })]
+        } label: {
+            Text(buffer.format.lineEnding.displayName + (buffer.hadMixedLineEndings ? " (mixed)" : ""))
         }
         .fixedSize()
         .help(buffer.hadMixedLineEndings

@@ -7,12 +7,12 @@ Electron.
 
 Meridian is being built in phases (`docs/phases/`). Right now (Phases 03
 and 05) a project window has its final shape: an editor with its tabs in
-the title bar, one side pane on the right (the Files, Git, Tofu and AWS modes
-or the terminal), a status bar, and the full menu bar. The Files mode, the editor and the terminal
+the title bar, one side pane on the right (the Files, Git and Tofu modes
+or the terminal), a status bar, and the menu bar. The Files mode, the editor and the terminal
 work: a fast file tree with filter, favorites and file operations; editor
 tabs with syntax highlighting, saving, crash recovery and outside-change
 detection; and terminal tabs running your own shell. Folding, breadcrumbs
-and the Markdown preview (the rest of Phase 04) are still to come. Git, Tofu and AWS are placeholders until their phases; menu items for
+and the Markdown preview (the rest of Phase 04) are still to come. Git, Tofu and AWS are placeholders until their phases; actions for
 later phases are shown but disabled. Layout is remembered per project, a
 project's `.meridian.toml` is read, and Settings (⌘,) has General, Editor,
 Terminal and Tools tabs.
@@ -61,35 +61,49 @@ too. The welcome window shows when there is no folder to reopen.
 
 The window is one flat surface: the editor on the left and a single side
 pane on the right, split by a thin line you can drag to resize. The side
-pane shows the current mode (Files, Git, Tofu or AWS) or the terminal,
+pane shows the current mode (Files, Git or Tofu) or the terminal,
 whichever you chose last, at its full height. Its width and what it shows
 are remembered per project.
 
 The title bar holds the editor's tabs over the editor, each the file's
-type icon and name with the selected one on a light wash, and the
-side pane's bold title, at the left over the pane: Explorer, Source Control, OpenTofu or AWS
-(the terminal shows its tab switcher there instead). A faint line runs
-under the title bar and between the editor and the side pane.
+type icon and name with the selected one on a light wash, and the search
+glass at its right end (see Search). Over the side pane it holds the
+pane's switcher: the Explorer (the file tree), Source Control while the
+Git pane shows, an OpenTofu tab in projects with `.tf` or `.tofu` files (showing the viewed
+workspace in orange, e.g. *OpenTofu · staging*, while the window views
+one), and the terminal's tab, named after its folder in full unless the
+row runs out of room; the one showing sits on a light wash. Click
+another to switch. The Explorer's tree starts with the folder you opened,
+and the row under the pointer is lightly highlighted across the pane's
+full width. While the search field is open, the editor's tabs shrink to
+their file icons (hover for the name) and the field fills the rest of the
+title bar. New files and folders come from the File menu or the
+tree's context menu, new terminal tabs from ⌘T or the terminal tab's
+menu. The panel button at the pane's top right (⌃⌘S) hides
+the whole pane; while it is hidden the button sits at the title bar's
+right end and brings back what the pane last showed. A faint line runs
+under the editor's tabs and between the editor and the side pane.
 
-The thin status bar along the bottom holds every control that changes the
-window, laid out like VS Code's. On the left: the Git branch (click it for
+The thin status bar along the bottom holds the window's status, laid out
+like VS Code's, and has no mode icons. On the left: the Git branch (click it for
 the Git pane), how the branch stands against its upstream (*↑ 2 ↓ 0*:
 commits to push and to pull, as of the last fetch; click to pull and push
 in a terminal tab after a confirmation, or, for a branch with no upstream,
 the cloud icon publishes it), and the project's error and warning counts
 (always zero until YAML, JSON and OpenTofu checks arrive). On the right:
-the selected file's path within the project folder, the caret position,
-its language, indentation, encoding and line endings, the AWS profile the
-window uses, or *default* when none is chosen (click it for the AWS pane),
-then the Files and Tofu mode icons (click the showing mode
-to hide it; ⌘1–⌘4 toggle all four modes) and the terminal toggle (⌘J).
-Above the editor's first line, in smaller, fainter text, is who last
-edited the caret's line and when (from `git blame`, like VS Code; hover for
+in projects with `.tf` or `.tofu` files the OpenTofu cube and workspace
+(*default*, or the viewed workspace in orange), the AWS profile the
+window uses, or *default* when none is chosen (both only report), then the caret position and the file's language,
+indentation, encoding and line endings, all in the same text size.
+⌘1–⌘3 still toggle the three modes.
+Above the editor's first line, in smaller, fainter text that scrolls
+away with the code, are the file's
+path within the project folder and who last edited the caret's line and when (from `git blame`, like VS Code; hover for
 the commit's date, summary and hash; edited lines read *Not committed
-yet*). Git, Tofu and AWS live in their panes: right-click a
-pane for its actions (the same as its menu in the menu bar). If AWS
-credential variables are set in Meridian's environment, the AWS pane
-explains it and the AWS profile in the status bar shows an orange dot.
+yet*). Git and Tofu live in their panes: right-click a pane for its
+actions (the menu bar has no Git, Tofu or AWS menu). If AWS credential
+variables are set in Meridian's environment, the AWS profile in the
+status bar shows an orange dot; hover it for the explanation.
 
 ## Files
 
@@ -97,19 +111,29 @@ The Files pane shows the project as a tree that loads each folder when
 you expand it, so even a 10k-file repository opens instantly. It follows
 the disk: files created, renamed or deleted elsewhere (a terminal, git)
 appear within about 200 ms, keeping what you had expanded. Each file shows
-an icon for its type.
+an icon for its type and, at the right of its row, its size on disk.
 
 - **Hidden and ignored files**: dotfiles always show (`.git` and
   `.DS_Store` never do). Inside a git repository, git-ignored files are
   hidden, as are `.terraform`, `node_modules` and anything in
   `.meridian.toml`'s `[files] exclude`; View › Show Ignored Files (also in
   the tree's context menu) shows them dimmed, remembered per project.
-- **Filter** (⇧⌘O, or the magnifying glass at the right of the Explorer
-  title): the glass expands into a field in the title row; type part of a name; letters only
-  need to appear in order (`vlyml` finds `values.yaml`). It searches the
-  whole project, not just the open folders, and shows matches with their
-  folders in the Files pane. ↓ moves into the results; Esc or the x
-  clears and closes it.
+- **New File / New Folder**: the + at the right of the Explorer title, or
+  ⌘N and ⇧⌘N; they go in the selected folder.
+- **Search** (the magnifying glass at the right end of the title bar):
+  one field with a *Files | Text* switch; Tab flips it and keeps what you
+  typed. Esc or the x clears and closes it, bringing the tree back.
+  - *Files* (⌘P): type part of a name; letters only need to appear in
+    order (`vlyml` finds `values.yaml`). It searches the whole project, not
+    just the open folders, and shows matches with their folders in the
+    Files pane. ↓ moves into the results. Add a file type to narrow it:
+    `.tf` alone shows every `.tf` file, `vpc .tf .tfvars` only those
+    types.
+  - *Text* (⇧⌘F): lists the lines that contain the text, grouped by file,
+    in the tree's place, with Match Case and Regular Expression toggles.
+    Click a line to open the file there. `aws_vpc .tf` searches only `.tf`
+    files (a file type alone is searched as text). Files over 2 MB and binary files
+    are skipped; the list stops at 1,000 matches.
 - **Favorites**: right-click › Add to Favorites. Favorites sit above the
   tree; drag to reorder, click to reveal in the tree.
 - **Context menu**: Open, Open in Preview, Reveal in Finder, Copy Path, Copy
@@ -118,6 +142,10 @@ an icon for its type.
   folder, or the selected file's folder. New, rename and trash can be
   undone with ⌘Z. The pane has no buttons: everything is a shortcut or in
   this menu.
+- **Sticky folders**: as you scroll, the open folders that hold the rows
+  at the top stay pinned above them, outermost first, so you can see
+  where you are. Click one to scroll back to it; its chevron collapses
+  it.
 - **Preview**: clicking a file shows it in an italic *preview tab*, which
   the next click replaces; double-click, Return, or editing it keeps it
   open. Binary files offer Open with Default App.
@@ -177,9 +205,9 @@ fish, or the shell set in Settings › Terminal, with your own startup
 files, prompt and `PATH`. Colors are ayu's, like the rest of the window,
 and follow light and dark mode (the cursor shape follows Terminal.app's
 default profile); the font is set in Settings › Terminal. Its title row
-shows the current tab with a ▾ (and "2/3" with several tabs) and a new-tab
-button; there is no separate tab row. ⌘J or the status bar's terminal
-button hides it.
+shows the current tab with a ▾ (and "2/3" with several tabs) next to the
+mode's name, and a new-tab button; there is no separate tab row. ⌘J hides
+it; clicking the mode's name switches back.
 
 - **Tabs**: ⌘T opens one; the title follows `cd` (or shows the running
   program, like `vim` or `tofu`). Click the current tab in the title row
@@ -208,13 +236,14 @@ button hides it.
 
 | | |
 |---|---|
-| ⌘1 ⌘2 ⌘3 ⌘4 | Side pane: Files, Git, Tofu, AWS (again to hide) |
-| ⌃⌘S | Show or hide the side pane's current mode |
+| ⌘1 ⌘2 ⌘3 | Side pane: Files, Git, Tofu (again to hide) |
+| ⌃⌘S | Show or hide the side pane |
 | ⌘J | Show or hide the terminal |
 | ⌃` | Toggle the terminal (show and focus, or back to the editor) |
 | ⌘T | New terminal tab |
 | ⌘K | Clear the terminal |
-| ⇧⌘O | Filter files |
+| ⌘P | Search files by name |
+| ⇧⌘F | Search text in files |
 | ⌘N ⇧⌘N | New file, new folder (in the selected folder) |
 | ⌘R | Rename the selected file or folder |
 | ⌘S ⇧⌘S ⌥⌘S | Save, Save As, Save All |
@@ -228,8 +257,10 @@ button hides it.
 | ⌘] ⌘[ | Shift lines right / left |
 | ⌘, | Settings |
 
-Shortcuts already reserved for later phases appear in the menus: ⌘' and ⇧⌘' (next/previous problem), ⌥⌘C (commit), ⌥⌘X (pull),
-⌥⌘V (validate), ⌥⌘P (plan) and ⌥⌘A (switch AWS profile). Control and
+Shortcuts already reserved for later phases: ⌘' and ⇧⌘' (next/previous
+problem, in the Go menu), ⌥⌘C (commit) and ⌥⌘X (pull) in the Git pane's
+context menu, ⌥⌘V (validate) and ⌥⌘P (plan) in the Tofu pane's, and ⌥⌘A
+(switch AWS profile), which Phase 09 places. Control and
 Option combinations are left to the terminal, except ⌃` (which would only
 send the same NUL as ⌃Space). Esc always goes to the program in the
 terminal.

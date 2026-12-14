@@ -1,4 +1,4 @@
-/// Fuzzy name matching for the file tree's filter field.
+/// Fuzzy name matching for the search field's Files scope, which filters the file tree.
 ///
 /// The query's characters must appear in the name in order, ignoring case
 /// (`vlyml` matches `values.yaml`). Matches score higher when they start

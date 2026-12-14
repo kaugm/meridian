@@ -56,14 +56,15 @@ enum MeridianCommands {
     /// the selected file's folder, or the root). Command-N is free: the
     /// File menu replaces New Window, which makes no sense without a folder.
     static let newFile = MeridianAction(
-        "file.newFile", "New File…", shortcut: .init("n"),
+        "file.newFile", "New File…", systemImage: "doc.badge.plus", shortcut: .init("n"),
         isEnabled: { $0.project != nil }
     ) { context in
         context.project?.show(.files)
         context.project?.files.requestNewFile()
     }
     static let newFolder = MeridianAction(
-        "file.newFolder", "New Folder…", shortcut: .init("n", modifiers: [.command, .shift]),
+        "file.newFolder", "New Folder…", systemImage: "folder.badge.plus",
+        shortcut: .init("n", modifiers: [.command, .shift]),
         isEnabled: { $0.project != nil }
     ) { context in
         context.project?.show(.files)
@@ -147,8 +148,10 @@ enum MeridianCommands {
 
     // MARK: View
 
-    /// The side pane's modes, Command-1…4 in mode order, also the status
-    /// bar's mode icons. Choosing the mode that is showing hides it.
+    /// The side pane's modes, Command-1…3 in mode order. Choosing the mode
+    /// that is showing hides it. The status bar has no mode icons (ADR
+    /// 0015): the Git branch opens its pane, and the pane's title row
+    /// switches to Files and, as its own tab, OpenTofu (ADR 0016).
     static let sidebarModes: [MeridianAction] = ProjectState.SidebarMode.allCases.enumerated().map { index, mode in
         var action = MeridianAction(
             "view.mode.\(mode.rawValue)", mode.title,
@@ -160,17 +163,20 @@ enum MeridianCommands {
         action.glyph = mode.glyph
         return action
     }
-    static let toggleSidebar = MeridianAction(
-        "view.sidebar",
-        title: { context in
-            let state = context.project?.state
-            let name = state?.sidebarMode.title ?? "Files"
-            return (state?.sidebarVisible ?? true) ? "Hide \(name)" : "Show \(name)"
-        },
-        systemImage: "sidebar.right",
-        shortcut: .init("s", modifiers: [.command, .control]),
-        isEnabled: { $0.project != nil }
-    ) { $0.project?.toggleSidebar() }
+    /// The whole side pane, whatever it shows; the panel button (drawn
+    /// like Claude Code's, `ModeGlyph.panelRight`) at the top right of the
+    /// pane, or of the title bar while it is hidden.
+    static let togglePane: MeridianAction = {
+        var action = MeridianAction(
+            "view.sidePane",
+            title: { ($0.project?.isSidePaneVisible ?? true) ? "Hide Side Pane" : "Show Side Pane" },
+            systemImage: "sidebar.right",
+            shortcut: .init("s", modifiers: [.command, .control]),
+            isEnabled: { $0.project != nil }
+        ) { $0.project?.togglePane() }
+        action.glyph = .panelRight
+        return action
+    }()
     static let toggleTerminalPane = MeridianAction(
         "view.terminalPane",
         title: { ($0.project?.state.terminalVisible ?? false) ? "Hide Terminal" : "Show Terminal" },
@@ -184,18 +190,28 @@ enum MeridianCommands {
         title: { $0.project?.state.showIgnored == true ? "Hide Ignored Files" : "Show Ignored Files" },
         isEnabled: { $0.project != nil }
     ) { $0.project?.state.showIgnored.toggle() }
-    /// Shift-Command-O, as Open Quickly in Xcode; Option-Command-F is Find
-    /// and Replace in the editor.
-    static let filterFiles = MeridianAction(
-        "view.filterFiles", "Filter Files",
+    /// The title bar's search field in its Files scope: Command-P, as Quick
+    /// Open in VS Code (Meridian has no Print). The magnifying glass at the
+    /// right of the title bar opens the field in the scope it last used.
+    static let searchFiles = MeridianAction(
+        "view.searchFiles", "Search Files",
         systemImage: "magnifyingglass",
-        shortcut: .init("o", modifiers: [.command, .shift]),
+        shortcut: .init("p"),
         isEnabled: { $0.project != nil }
-    ) { context in
-        guard let project = context.project else { return }
-        project.show(.files)
-        project.files.focusFilter()
-    }
+    ) { $0.project?.files.openSearch(.files) }
+    /// The same field in its Text scope: Shift-Command-F, as in VS Code.
+    static let searchText = MeridianAction(
+        "view.searchText", "Search Text in Files",
+        systemImage: "text.magnifyingglass",
+        shortcut: .init("f", modifiers: [.command, .shift]),
+        isEnabled: { $0.project != nil }
+    ) { $0.project?.files.openSearch(.text) }
+    /// The magnifying glass: opens the field in its last scope.
+    static let search = MeridianAction(
+        "view.search", "Search",
+        systemImage: "magnifyingglass",
+        isEnabled: { $0.project != nil }
+    ) { $0.project?.files.openSearch(nil) }
     static let wrapLines = MeridianAction(
         "view.wrapLines", "Wrap Lines",
         isChecked: { $0.app.settings.wrapLines }
@@ -263,14 +279,16 @@ enum MeridianCommands {
 
     // MARK: AWS
 
+    /// Defined for Phase 09, which decides where they go: since ADR 0017
+    /// there is no AWS pane or menu to list them.
     static let switchProfile = MeridianAction("aws.profile", "Switch Profile…", systemImage: "cloud",
                                               shortcut: .init("a", modifiers: [.command, .option]), phase: 9)
     static let verifyIdentity = MeridianAction("aws.verify", "Verify Identity", phase: 9)
     static let ssoLogin = MeridianAction("aws.ssoLogin", "Log In with SSO…", phase: 9)
 
-    /// Each feature mode's actions, `nil` marking a divider: its menu-bar
-    /// menu and its sidebar pane's context menu show the same list, since
-    /// the pane is where the feature lives (ADR 0006).
+    /// Each feature mode's actions, `nil` marking a divider, for its pane's
+    /// context menu: the pane is where the feature lives (ADR 0006), and
+    /// the menu bar has no Git or Tofu menu (ADR 0017).
     static func actions(for mode: ProjectState.SidebarMode) -> [MeridianAction?] {
         switch mode {
         case .files:
@@ -280,8 +298,6 @@ enum MeridianCommands {
              switchBranch, newBranch, showHistory]
         case .tofu:
             [selectWorkspace, refreshState, nil, validate, format, plan]
-        case .aws:
-            [switchProfile, verifyIdentity, ssoLogin]
         }
     }
 
@@ -315,8 +331,9 @@ enum MeridianCommands {
 
 // MARK: - Menu bar
 
-/// The menu bar: File, Edit, View, Go, Git, Tofu, AWS, Window, Help, plus
-/// Debug, all built from `MeridianCommands`. Split into groups because a
+/// The menu bar: File, Edit, View, Go, Window, Help, plus Debug, all built
+/// from `MeridianCommands`. Git, OpenTofu and AWS have no menus of their
+/// own (ADR 0017): their actions live in their panes. Split into groups because a
 /// `Commands` body takes at most ten parts.
 ///
 /// It also lends its `openWindow` to `AppModel`. SwiftUI builds the menu bar
@@ -394,13 +411,14 @@ private struct StandardMenus: Commands {
         CommandGroup(before: .sidebar) {
             ForEach(MeridianCommands.sidebarModes) { ActionMenuItem($0, context) }
             Divider()
-            ActionMenuItem(MeridianCommands.toggleSidebar, context)
+            ActionMenuItem(MeridianCommands.togglePane, context)
             ActionMenuItem(MeridianCommands.toggleTerminalPane, context)
             ActionMenuItem(MeridianCommands.toggleTerminal, context)
             ActionMenuItem(MeridianCommands.newTerminal, context)
             ActionMenuItem(MeridianCommands.clearTerminal, context)
             Divider()
-            ActionMenuItem(MeridianCommands.filterFiles, context)
+            ActionMenuItem(MeridianCommands.searchFiles, context)
+            ActionMenuItem(MeridianCommands.searchText, context)
             ActionMenuItem(MeridianCommands.showIgnoredFiles, context)
             Divider()
             ActionMenuItem(MeridianCommands.wrapLines, context)
@@ -422,7 +440,7 @@ private struct StandardMenus: Commands {
     }
 }
 
-/// Go, Git, Tofu, AWS and Debug: Meridian's own menus.
+/// Go and Debug: Meridian's own menus.
 private struct FeatureMenus: Commands {
     let app: AppModel
     @FocusedValue(\.project) private var project
@@ -437,10 +455,6 @@ private struct FeatureMenus: Commands {
             ActionMenuItem(MeridianCommands.nextProblem, context)
             ActionMenuItem(MeridianCommands.previousProblem, context)
         }
-
-        CommandMenu("Git") { ActionMenuItems(MeridianCommands.actions(for: .git), context) }
-        CommandMenu("Tofu") { ActionMenuItems(MeridianCommands.actions(for: .tofu), context) }
-        CommandMenu("AWS") { ActionMenuItems(MeridianCommands.actions(for: .aws), context) }
 
         CommandMenu("Debug") {
             ActionMenuItem(MeridianCommands.postTestNotification, context)
@@ -458,7 +472,6 @@ extension ProjectState.SidebarMode {
         case .files: "Files"
         case .git: "Git"
         case .tofu: "Tofu"
-        case .aws: "AWS"
         }
     }
 
@@ -468,7 +481,6 @@ extension ProjectState.SidebarMode {
         case .files: "Explorer"
         case .git: "Source Control"
         case .tofu: "OpenTofu"
-        case .aws: "AWS"
         }
     }
 
@@ -479,7 +491,6 @@ extension ProjectState.SidebarMode {
         case .files: "folder"
         case .git: "arrow.triangle.branch"
         case .tofu: "cube"
-        case .aws: "cloud"
         }
     }
 
@@ -489,7 +500,7 @@ extension ProjectState.SidebarMode {
         switch self {
         case .git: .git
         case .tofu: .tofu
-        case .files, .aws: nil
+        case .files: nil
         }
     }
 
@@ -499,7 +510,6 @@ extension ProjectState.SidebarMode {
         case .files: nil
         case .git: .git
         case .tofu: .tofu
-        case .aws: .aws
         }
     }
 
@@ -509,7 +519,6 @@ extension ProjectState.SidebarMode {
         case .files: 2
         case .git: 6
         case .tofu: 10
-        case .aws: 9
         }
     }
 }

@@ -141,6 +141,9 @@ enum FileIcon {
 struct FileIconView: View {
     let name: String
     var isDirectory = false
+    /// The icon's square; the editor's tabs, being larger than tree rows,
+    /// pass a bigger one.
+    var size: CGFloat = FileIcon.size - 2
 
     var body: some View {
         let image = FileIcon.image(for: name, isDirectory: isDirectory)
@@ -148,7 +151,7 @@ struct FileIconView: View {
             .resizable()
             .renderingMode(image.isTemplate ? .template : .original)
             .scaledToFit()
-            .frame(width: FileIcon.size - 2, height: FileIcon.size - 2)
+            .frame(width: size, height: size)
             .foregroundStyle(.secondary)
             .accessibilityHidden(true)
     }

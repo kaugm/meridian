@@ -19,9 +19,14 @@ public struct FileRow: Identifiable, Hashable, Sendable {
     public let isLoading: Bool
     /// Character offsets of the filter's match in `name`, for highlighting.
     public let matches: [Int]
+    /// A file's size in bytes, from its folder's listing (`FileEntry.size`).
+    /// Nil for folders and for search results, which come from the file
+    /// index rather than listings.
+    public let size: Int64?
 
     public init(path: String, name: String, depth: Int, isDirectory: Bool, isSymlink: Bool = false,
-                isExpanded: Bool = false, isIgnored: Bool = false, isLoading: Bool = false, matches: [Int] = []) {
+                isExpanded: Bool = false, isIgnored: Bool = false, isLoading: Bool = false, matches: [Int] = [],
+                size: Int64? = nil) {
         self.path = path
         self.name = name
         self.depth = depth
@@ -31,6 +36,7 @@ public struct FileRow: Identifiable, Hashable, Sendable {
         self.isIgnored = isIgnored
         self.isLoading = isLoading
         self.matches = matches
+        self.size = size
     }
 }
 
@@ -172,7 +178,8 @@ public struct FileTree: Sendable {
                 isSymlink: node.entry.isSymlink,
                 isExpanded: node.isExpanded,
                 isIgnored: ignored,
-                isLoading: node.isLoading
+                isLoading: node.isLoading,
+                size: node.entry.size
             ))
             if node.isExpanded {
                 appendRows(of: childPath, depth: depth + 1, parentIgnored: ignored, into: &rows)

@@ -39,6 +39,17 @@ state tree with search, and the resource inspector with sensitive masking.
       `sensitive_values`) are masked with per-value reveal. Copy address,
       copy `tofu state show <addr>`, and "Open in Terminal" with that
       command.
+- [ ] Resource search in the title bar's search field (ADR 0023 leaves
+      room for it): a word shaped like a resource type or address
+      (`aws_vpc`, `aws_vpc.main`, `module.net.aws_subnet`) searches the
+      state of every detected root under the project folder (each root's
+      current or viewed workspace, loaded on demand through `Exec`) and
+      lists matching resources grouped by root, in the tree's place like
+      Text results. Choosing one opens its configuration in the resource
+      inspector (sensitive values masked), with a link to the `resource`
+      block in the `.tf` source. Decide in an ADR whether this is a third
+      scope ("Files | Text | State") or a prefix, and cache loaded states
+      per root and workspace as the state tree does.
 - [ ] Refresh state button and cached state per workspace (memory only,
       cleared on window close).
 - [ ] Tests: fixture states (nested modules, count/for_each, data sources,

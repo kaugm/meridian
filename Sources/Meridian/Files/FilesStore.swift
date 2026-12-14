@@ -3,7 +3,8 @@ import MeridianCore
 import os
 
 /// The Files sidebar's state for one window: the lazily loaded tree, the
-/// selection, the filter, and the plumbing that keeps them current (an
+/// selection, the title bar's search (file names or text, ADR 0015), and
+/// the plumbing that keeps them current (an
 /// FSEvents stream and git's ignore rules).
 ///
 /// The tree logic lives in `MeridianCore.FileTree`; this store does the I/O
@@ -14,8 +15,12 @@ import os
 final class FilesStore {
     private static let log = Logger(subsystem: "dev.meridian.app", category: "files")
     private static let signposter = OSSignposter(subsystem: "dev.meridian.app", category: "files")
-    /// Filter matches shown at most; more would only slow the list down.
+    /// Name matches shown at most; past the best few hundred a fuzzy
+    /// ranking is noise, and more would only slow the list down.
     nonisolated static let filterLimit = 500
+    /// Files shown at most for a type-only filter (`.tf`), where every match
+    /// is as good as the next. ADR 0005's table handles this many rows.
+    nonisolated static let typeFilterLimit = 10_000
 
     /// The project folder.
     let root: URL
@@ -29,9 +34,31 @@ final class FilesStore {
 
     /// The selected row's path.
     var selection: String?
-    /// The filter field's text; changing it re-filters after a short pause.
+    /// The search field's text; changing it searches again after a short pause.
     var query = "" {
         didSet { if query != oldValue { scheduleFilter() } }
+    }
+    /// What the search field looks for: file names, filtering the tree, or
+    /// text in the files, listing matching lines in its place.
+    var searchScope: SearchScope = .files {
+        didSet { if searchScope != oldValue { scheduleFilter(immediately: true) } }
+    }
+    /// Text scope options, the field's Aa and .* toggles.
+    var caseSensitive = false {
+        didSet { if caseSensitive != oldValue && searchScope == .text { scheduleFilter(immediately: true) } }
+    }
+    var useRegex = false {
+        didSet { if useRegex != oldValue && searchScope == .text { scheduleFilter(immediately: true) } }
+    }
+    /// The text search's matches, or nil when no text search is showing.
+    private(set) var textResult: TextSearch.Result?
+    /// Why the text search couldn't run (a malformed regular expression).
+    private(set) var textSearchError: String?
+    /// A text search is reading files.
+    private(set) var isSearchingText = false
+    /// Whether the side pane shows text matches in place of the tree.
+    var showsTextSearch: Bool {
+        searchScope == .text && !query.trimmingCharacters(in: .whitespaces).isEmpty
     }
     /// Building the filter's index (the first filter in a big project).
     private(set) var isIndexing = false
@@ -39,12 +66,14 @@ final class FilesStore {
     private(set) var rootError: String?
     /// Whether the project is inside a git work tree; nil until known.
     private(set) var isGitRepository: Bool?
-    /// Incremented by View › Filter Files; the view focuses the field.
-    private(set) var filterFocusRequest = 0
-    /// Whether the sidebar's mode row shows the filter field in place of
-    /// its icons. It opens from the magnifying glass or Shift-Command-O and
-    /// closes from its x, Escape, or losing focus while empty.
-    private(set) var isFilterOpen = false
+    /// Incremented by View › Search Files and Search Text; the view
+    /// focuses the field.
+    private(set) var searchFocusRequest = 0
+    /// Whether the title bar shows the search field in place of its
+    /// magnifying glass. It opens from the glass, Command-P or
+    /// Shift-Command-F and closes from its x, Escape, or losing focus
+    /// while empty.
+    private(set) var isSearchOpen = false
     /// Incremented when the tree should take keyboard focus.
     private(set) var treeFocusRequest = 0
     /// A New File, New Folder or Rename waiting for a name. Kept here rather
@@ -129,7 +158,7 @@ final class FilesStore {
             index = nil
         }
         publish()
-        if filterRows != nil { scheduleFilter(immediately: true) }
+        if filterRows != nil || textResult != nil { scheduleFilter(immediately: true) }
     }
 
     // MARK: Expansion
@@ -226,7 +255,7 @@ final class FilesStore {
         }
         index = nil
         if isGitRepository == true { refreshIgnored() }
-        if filterRows != nil { scheduleFilter(immediately: true) }
+        if filterRows != nil || textResult != nil { scheduleFilter(immediately: true) }
     }
 
     /// Re-runs the ignore query after changes, at most one at a time (a
@@ -302,35 +331,70 @@ final class FilesStore {
         trashCandidate = path
     }
 
-    // MARK: Filter
+    // MARK: Search
 
-    /// View › Filter Files (Shift-Command-O) and the magnifying glass in
-    /// the Explorer's title row: opens the field in that row and focuses it.
-    func focusFilter() {
-        isFilterOpen = true
-        filterFocusRequest += 1
+    /// The search field's two scopes (ADR 0015).
+    enum SearchScope: String, CaseIterable, Sendable {
+        case files, text
+
+        var title: String { self == .files ? "Files" : "Text" }
+    }
+
+    /// The magnifying glass (`scope` nil: the last scope used), View ›
+    /// Search Files (Command-P) and Search Text in Files
+    /// (Shift-Command-F): opens the field in the title bar and focuses it.
+    func openSearch(_ scope: SearchScope?) {
+        if let scope { searchScope = scope }
+        isSearchOpen = true
+        searchFocusRequest += 1
     }
 
     /// The field's x, Escape, or focus leaving an empty field: clears the
-    /// filter and brings the mode icons back.
-    func closeFilter() {
+    /// search, so the tree comes back, and shows the glass again.
+    func closeSearch() {
         query = ""
-        isFilterOpen = false
+        isSearchOpen = false
     }
 
-    /// Down in the filter field: the tree takes the keyboard, so the arrows
+    /// Down in the search field: the tree takes the keyboard, so the arrows
     /// and Return work on the results.
     func focusTree() {
         treeFocusRequest += 1
     }
 
+    /// Runs the search for the current query and scope after a short pause
+    /// (none when `immediately`), replacing any search still running.
     private func scheduleFilter(immediately: Bool = false) {
         filterTask?.cancel()
-        let query = query.trimmingCharacters(in: .whitespaces)
-        guard !query.isEmpty else {
+        let trimmed = query.trimmingCharacters(in: .whitespaces)
+        guard !trimmed.isEmpty else {
             filterRows = nil
+            clearTextSearch()
             return
         }
+        let parsed = FileTypeQuery(trimmed)
+        switch searchScope {
+        case .files:
+            clearTextSearch()
+            scheduleNameFilter(parsed, immediately: immediately)
+        case .text:
+            filterRows = nil
+            // Types narrow the files only when there is text to find in
+            // them; a query of types alone is searched as text (ADR 0023).
+            let types = parsed.hasTypes && !parsed.text.isEmpty ? parsed : FileTypeQuery("")
+            let text = types.hasTypes ? parsed.text : query
+            scheduleTextSearch(TextSearch.Query(text: text, caseSensitive: caseSensitive, isRegex: useRegex),
+                               types: types, immediately: immediately)
+        }
+    }
+
+    private func clearTextSearch() {
+        textResult = nil
+        textSearchError = nil
+        isSearchingText = false
+    }
+
+    private func scheduleNameFilter(_ query: FileTypeQuery, immediately: Bool) {
         filterTask = Task {
             if !immediately { try? await Task.sleep(for: .milliseconds(80)) }
             guard !Task.isCancelled else { return }
@@ -343,6 +407,35 @@ final class FilesStore {
             guard !Task.isCancelled else { return }
             filterRows = rows
             selection = rows.first { !$0.matches.isEmpty && !$0.isDirectory }?.path ?? rows.first?.path
+        }
+    }
+
+    /// Reads the index's files off the main actor and matches their lines.
+    /// Waits longer than the name filter, since each run reads files.
+    private func scheduleTextSearch(_ query: TextSearch.Query, types: FileTypeQuery, immediately: Bool) {
+        filterTask = Task {
+            if !immediately { try? await Task.sleep(for: .milliseconds(250)) }
+            guard !Task.isCancelled else { return }
+            isSearchingText = true
+            let index = await currentIndex()
+            guard !Task.isCancelled else { return }
+            let root = root
+            let visibility = tree.visibility
+            let work = Task.detached(priority: .userInitiated) { () -> Result<TextSearch.Result, any Error> in
+                let paths = index.files.filter { types.accepts(Self.name(of: $0)) && Self.isShown($0, visibility) }
+                return Result { try TextSearch.run(root: root, paths: paths, query: query) }
+            }
+            let outcome = await withTaskCancellationHandler { await work.value } onCancel: { work.cancel() }
+            guard !Task.isCancelled else { return }
+            isSearchingText = false
+            switch outcome {
+            case .success(let result):
+                textResult = result
+                textSearchError = nil
+            case .failure:
+                textResult = nil
+                textSearchError = "Not a valid regular expression"
+            }
         }
     }
 
@@ -373,20 +466,38 @@ final class FilesStore {
     }
 
     /// Matches names in the index, keeps the best `filterLimit`, and lays
-    /// them out as a tree.
-    nonisolated private static func filter(_ index: FileIndex, query: String, visibility: FileVisibility) -> [FileRow] {
+    /// them out as a tree. With file types (ADR 0023) only files of those
+    /// types match; with types alone every such file does, its type
+    /// highlighted, up to `typeFilterLimit`.
+    nonisolated private static func filter(_ index: FileIndex, query: FileTypeQuery, visibility: FileVisibility) -> [FileRow] {
         var scored: [(path: String, score: Int, positions: [Int])] = []
-        func consider(_ path: String) {
-            let name = path.split(separator: "/").last.map(String.init) ?? path
-            guard let match = FuzzyMatch.match(query, in: name), isShown(path, visibility) else { return }
-            scored.append((path, match.score, match.positions))
+        func consider(_ path: String, isFile: Bool) {
+            let name = name(of: path)
+            if query.hasTypes && !(isFile && query.accepts(name)) { return }
+            let positions: [Int]
+            var score = 0
+            if query.text.isEmpty {
+                positions = query.typePositions(in: name)
+            } else {
+                guard let match = FuzzyMatch.match(query.text, in: name) else { return }
+                positions = match.positions
+                score = match.score
+            }
+            guard isShown(path, visibility) else { return }
+            scored.append((path, score, positions))
         }
-        index.files.forEach(consider)
-        index.folders.forEach(consider)
+        index.files.forEach { consider($0, isFile: true) }
+        if !query.hasTypes { index.folders.forEach { consider($0, isFile: false) } }
         scored.sort { $0.score != $1.score ? $0.score > $1.score : $0.path < $1.path }
         var matches: [String: [Int]] = [:]
-        for item in scored.prefix(filterLimit) { matches[item.path] = item.positions }
+        let limit = query.text.isEmpty ? typeFilterLimit : filterLimit
+        for item in scored.prefix(limit) { matches[item.path] = item.positions }
         return FileTree.filteredRows(matches: matches, folders: index.folders)
+    }
+
+    /// The last component of an index path.
+    nonisolated private static func name(of path: String) -> String {
+        path.split(separator: "/").last.map(String.init) ?? path
     }
 
     /// Applies hidden and exclude rules to an index path, component by
