@@ -201,8 +201,8 @@ private struct PaneHeader: View {
         }
         // The switcher's wash starts closer to the edge, so its text lines
         // up with the other panes' titles.
-        .padding(.leading, filtering ? 0 : terminal ? 6 : 12)
-        .padding(.trailing, 14)
+        .padding(.leading, filtering ? 0 : terminal ? 10 : 16)
+        .padding(.trailing, TitleBar.horizontalPadding)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(PaneStyle.background)
     }

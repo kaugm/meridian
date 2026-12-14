@@ -6,7 +6,8 @@ import SwiftUI
 /// The editor area: the recovery banner and the selected tab's content
 /// with its conflict banner. Its tabs are in the title bar (`TitleBar`) and
 /// its caret position and file format menus in the window's status bar
-/// (`StatusBar`), so the editor itself is only text.
+/// (`StatusBar`); above the text, who last edited the caret's line
+/// (`BlameHeader`).
 struct EditorArea: View {
     let project: ProjectModel
     let settings: AppSettings
@@ -62,6 +63,9 @@ private struct BufferContent: View {
                 if buffer.diskState != .inSync {
                     DiskBanner(buffer: buffer, editor: project.editor)
                     Divider()
+                }
+                if project.git.isRepository && !buffer.isLargeFile {
+                    BlameHeader(buffer: buffer, git: project.git, context: project.executionContext)
                 }
                 EditorHost(buffer: buffer, configuration: buffer.configuration,
                            wantsFocus: project.editor.pendingFocus == buffer.id) {

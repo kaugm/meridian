@@ -34,6 +34,8 @@ candidate for later.
       enabled only when the document parses; golden-file tests.
 - [ ] Diagnostics pipeline: a `Diagnostic` model → gutter markers, squiggle
       underline, and a Problems popover (count in the status strip) with click-to-jump.
+      The status bar's counts already read `ProblemsStore` (ADR 0013):
+      fill it, and open the popover from the counts.
       Reused later by tofu validate.
 - [ ] Format menu + editor strip: Validate, Format Document
       (Cmd-Shift-I), Minify (JSON), Re-indent (YAML), Fold All / Unfold All,

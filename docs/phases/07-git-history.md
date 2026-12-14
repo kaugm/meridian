@@ -32,7 +32,9 @@ later), force push.
       Push (sets upstream on first push); streamed progress in the Git
       pane; cancellable.
 - [ ] Incoming/outgoing: counts in the Git pane plus lists from
-      `git log @{u}..HEAD` and `HEAD..@{u}` after fetch.
+      `git log @{u}..HEAD` and `HEAD..@{u}` after fetch. The status bar
+      already shows ahead/behind and syncs in a terminal tab (ADR 0013);
+      move its sync onto this phase's streamed remote commands.
 - [ ] Auth: with `GIT_TERMINAL_PROMPT=0`, auth failures offer "Retry in
       Terminal", which reruns the command through
       `TerminalStore.runInteractive` (needs 05; hidden if 05 isn't done).

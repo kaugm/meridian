@@ -144,6 +144,16 @@ public final class CodeEditorView: NSView, NSTextViewDelegate, @MainActor NSText
         window?.makeFirstResponder(textView)
     }
 
+    /// How far from this view's left edge the text starts: the gutter, the
+    /// text container's inset and its line padding. The app lines up views
+    /// it draws next to the editor (the blame line above the first line)
+    /// with the code by it.
+    public var textLeadingOffset: CGFloat {
+        (gutter.isHidden ? 0 : gutter.requiredWidth)
+            + textView.textContainerInset.width
+            + (textView.textContainer?.lineFragmentPadding ?? 0)
+    }
+
     // MARK: Configuration
 
     /// Applies new settings (font, tabs, wrapping, gutter, highlight).

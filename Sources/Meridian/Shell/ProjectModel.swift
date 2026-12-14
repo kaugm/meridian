@@ -46,6 +46,7 @@ final class ProjectModel {
     let editor: EditorStore
     // Empty until their phases; created here so the window's structure is final.
     let git = GitStore()
+    let problems = ProblemsStore()
     let tofu = TofuStore()
     let aws = AWSStore()
     let terminal: TerminalStore
@@ -66,6 +67,8 @@ final class ProjectModel {
         editor.restoreTabs(state.openFiles, selected: state.selectedFile)
         terminal = TerminalStore(root: ref.path, settings: settings)
         reloadConfig()
+        git.context = { [weak self] in self?.executionContext ?? ExecutionContext() }
+        git.runInteractive = { [weak self] command in await self?.terminal.runInteractive(command) ?? 1 }
         git.start(root: ref.url)
         terminal.context = { [weak self] in self?.executionContext ?? ExecutionContext() }
         terminal.showPanel = { [weak self] in self?.showTerminal() }

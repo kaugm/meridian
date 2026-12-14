@@ -4,13 +4,16 @@ import MeridianGit
 import SwiftUI
 
 /// The thin bar along the bottom of the window, and the one place for
-/// controls that change what the window shows (ADR 0007). On the left the
-/// Git branch, the AWS profile, the caret and who last edited the caret's
-/// line; on the right the selected file's path, language and format menus,
-/// then the side pane's controls: the Files and Tofu mode icons and the
-/// terminal toggle, all drawn at `iconSize`. Git and AWS have no icon
-/// there: the branch and profile on the left open those panes. The file
-/// filter's magnifying glass is in the Explorer's title row.
+/// controls that change what the window shows (ADR 0007), laid out as
+/// VS Code's. On the left the Git branch, how it stands against its
+/// upstream ("↑ 2 ↓ 0", a click syncs) and the project's error and warning
+/// counts; on the right the selected file's path, the caret, the file's
+/// language and format menus, the AWS profile, then the side pane's
+/// controls: the Files and Tofu mode icons and the terminal toggle, all
+/// drawn at `iconSize`. Git and AWS have no icon there: the branch and
+/// profile open those panes. Who last edited the caret's line is above the
+/// editor's text (`BlameHeader`). The file filter's magnifying glass is in
+/// the Explorer's title row.
 struct StatusBar: View {
     let project: ProjectModel
     let app: AppModel
@@ -20,6 +23,8 @@ struct StatusBar: View {
     /// fits this square, so SF Symbols and drawn glyphs match in size.
     static let iconSize: CGFloat = 13
 
+    @State private var confirmingSync = false
+
     private var context: ActionContext { ActionContext(app: app, project: project) }
     private var textBuffer: Buffer? {
         project.editor.selected.flatMap { $0.content == .text ? $0 : nil }
@@ -28,13 +33,8 @@ struct StatusBar: View {
     var body: some View {
         HStack(spacing: 14) {
             branch
-            awsProfile
-            if let buffer = textBuffer {
-                CaretStatus(buffer: buffer)
-                if project.git.isRepository && !buffer.isLargeFile {
-                    BlameStatus(buffer: buffer, git: project.git, context: project.executionContext)
-                }
-            }
+            syncStatus
+            ProblemCounts(problems: project.problems)
             Spacer(minLength: 8)
             if let buffer = project.editor.selected {
                 Text(buffer.path)
@@ -44,8 +44,10 @@ struct StatusBar: View {
                     .help(buffer.path)
             }
             if let buffer = textBuffer {
+                CaretStatus(buffer: buffer)
                 FormatMenus(buffer: buffer, settings: app.settings)
             }
+            awsProfile
             paneControls
         }
         .font(PaneStyle.chromeFont(size: 11))
@@ -100,6 +102,67 @@ struct StatusBar: View {
               : CredentialWarning.text(app))
     }
 
+    /// Commits to push and pull, "↑ 2 ↓ 0", VS Code's sync item. A click
+    /// asks, then pulls and pushes in a terminal tab (git may want
+    /// credentials there). A branch with no upstream shows a cloud and
+    /// publishes instead.
+    @ViewBuilder private var syncStatus: some View {
+        if let sync = project.git.sync {
+            Button {
+                confirmingSync = true
+            } label: {
+                HStack(spacing: 4) {
+                    switch sync {
+                    case .tracking(_, let ahead, let behind):
+                        Text("↑ \(ahead) ↓ \(behind)").monospacedDigit()
+                    case .unpublished, .gone:
+                        Image(systemName: "icloud.and.arrow.up")
+                    }
+                    if project.git.isSyncing {
+                        ProgressView().controlSize(.mini).scaleEffect(0.6).frame(width: 10, height: 10)
+                    }
+                }
+            }
+            .disabled(project.git.isSyncing)
+            .help(Self.syncHelp(sync, remote: project.git.publishRemote))
+            .confirmationDialog(Self.syncQuestion(sync, branch: project.git.head?.displayName ?? "",
+                                                  remote: project.git.publishRemote ?? "origin"),
+                                isPresented: $confirmingSync) {
+                Button(Self.syncConfirm(sync)) {
+                    Task { await project.git.syncWithRemote() }
+                }
+                Button("Cancel", role: .cancel) {}
+            } message: {
+                Text("It runs in a terminal tab, where git can ask for credentials.")
+            }
+        }
+    }
+
+    private static func syncHelp(_ sync: GitSync, remote: String?) -> String {
+        switch sync {
+        case .tracking(let upstream, let ahead, let behind):
+            "\(ahead) to push and \(behind) to pull with \(upstream), as of the last fetch. Click to sync."
+        case .unpublished:
+            "This branch has no upstream. Click to publish it to \(remote ?? "origin")."
+        case .gone(let upstream):
+            "\(upstream) no longer exists on the remote. Click to publish the branch again."
+        }
+    }
+
+    private static func syncQuestion(_ sync: GitSync, branch: String, remote: String) -> String {
+        switch sync {
+        case .tracking(let upstream, let ahead, _):
+            ahead > 0 ? "Pull and push commits from and to \(upstream)?" : "Pull commits from \(upstream)?"
+        case .unpublished, .gone:
+            "Publish \(branch) to \(remote)?"
+        }
+    }
+
+    private static func syncConfirm(_ sync: GitSync) -> String {
+        if case .tracking = sync { return "Sync" }
+        return "Publish Branch"
+    }
+
     private static func branchHelp(_ head: GitHead) -> String {
         switch head {
         case .branch(let name): "On branch \(name). Click to show the Git pane."
@@ -131,6 +194,31 @@ struct StatusBar: View {
     }
 }
 
+/// The project's error and warning counts, VS Code's problems item. The
+/// counts come from `ProblemsStore`, which later phases fill.
+private struct ProblemCounts: View {
+    let problems: ProblemsStore
+
+    var body: some View {
+        HStack(spacing: 8) {
+            HStack(spacing: 3) {
+                Image(systemName: "xmark.circle")
+                Text("\(problems.errorCount)").monospacedDigit()
+            }
+            HStack(spacing: 3) {
+                Image(systemName: "exclamationmark.triangle")
+                Text("\(problems.warningCount)").monospacedDigit()
+            }
+        }
+        .lineLimit(1)
+        .help(problems.errorCount + problems.warningCount == 0
+              ? "No problems found. YAML, JSON and OpenTofu checks arrive with Phases 08 and 11."
+              : "\(problems.errorCount) errors, \(problems.warningCount) warnings")
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("\(problems.errorCount) errors, \(problems.warningCount) warnings")
+    }
+}
+
 /// Caret position and selection length, and the large-file notice.
 private struct CaretStatus: View {
     let buffer: Buffer
@@ -149,111 +237,6 @@ private struct CaretStatus: View {
             }
         }
         .lineLimit(1)
-    }
-}
-
-/// Who last changed the caret's line and when, VS Code's "last edited by"
-/// item: "Ada Lovelace (3 weeks ago)" beside a commit glyph, with the
-/// commit's address, date, hash and summary in the tooltip.
-///
-/// The whole file is blamed once and kept, so moving the caret costs a
-/// lookup. It is blamed again, after a short pause, when the caret moves
-/// in a buffer edited since (git blames the unsaved text, so line numbers
-/// match and edited lines read "Not committed yet") or when the git folder
-/// changes (a commit in the terminal, say). Untracked files show nothing.
-private struct BlameStatus: View {
-    let buffer: Buffer
-    let git: GitStore
-    let context: ExecutionContext
-
-    /// What a blame was taken of; a different key means it is out of date.
-    private struct Key: Equatable {
-        let buffer: UUID
-        let url: URL
-        let generation: Int
-        let revision: Int
-    }
-
-    /// A blame and what it was taken of. `blame` is nil when git had none
-    /// (an untracked file), so that answer is kept too and not asked again.
-    private struct Blamed {
-        let key: Key
-        let blame: GitBlame?
-    }
-
-    /// Restarts `refresh` when the caret, the file or the repository moves.
-    private struct TaskID: Equatable {
-        let buffer: UUID
-        let url: URL
-        let cursor: Buffer.Cursor
-        let isDirty: Bool
-        let revision: Int
-    }
-
-    @State private var blamed: Blamed?
-
-    var body: some View {
-        Group {
-            if blamed?.key.buffer == buffer.id, let commit = blamed?.blame?.commit(atLine: buffer.cursor.line) {
-                HStack(spacing: 4) {
-                    CommitGlyph()
-                        .stroke(style: StrokeStyle(lineWidth: 1.25 * StatusBar.iconSize / 16, lineCap: .round))
-                        .frame(width: StatusBar.iconSize, height: StatusBar.iconSize)
-                    Text(Self.label(commit)).lineLimit(1)
-                }
-                .help(Self.help(commit))
-            } else {
-                // `.task` needs a view to hang on: an empty `Group` never starts it.
-                Color.clear.frame(width: 0, height: 0)
-            }
-        }
-        .task(id: TaskID(buffer: buffer.id, url: buffer.url, cursor: buffer.cursor,
-                         isDirty: buffer.isDirty, revision: git.revision)) {
-            await refresh()
-        }
-    }
-
-    /// Blames the file again if the kept blame is out of date: at once for
-    /// a newly selected file, after a pause for edits (so typing doesn't run
-    /// git on every key; the next caret move cancels the wait).
-    private func refresh() async {
-        let key = Key(buffer: buffer.id, url: buffer.url, generation: buffer.generation, revision: git.revision)
-        guard blamed?.key != key else { return }
-        if blamed?.key.buffer == key.buffer && blamed?.key.url == key.url {
-            try? await Task.sleep(for: .milliseconds(400))
-            if Task.isCancelled { return }
-        }
-        let contents = buffer.isDirty ? buffer.text.flatMap { try? TextFile.encode($0, format: buffer.format) } : nil
-        let blame = await git.blame(buffer.url, contents: contents, context: context)
-        if Task.isCancelled { return }
-        blamed = Blamed(key: key, blame: blame)
-    }
-
-    static func label(_ commit: GitBlame.Commit) -> String {
-        if commit.isUncommitted { return "Not committed yet" }
-        return "\(commit.author) (\(commit.authorTime.formatted(.relative(presentation: .numeric))))"
-    }
-
-    static func help(_ commit: GitBlame.Commit) -> String {
-        if commit.isUncommitted { return "This line has changes that are not committed yet." }
-        let date = commit.authorTime.formatted(date: .long, time: .shortened)
-        return "\(commit.author) <\(commit.authorMail)>, \(date)\n\n\(commit.summary)\n\n\(commit.shortHash)"
-    }
-}
-
-/// VS Code's commit icon: a ring on a horizontal line, drawn on the 16-point
-/// grid the other glyphs use (`ModeGlyph`).
-private struct CommitGlyph: Shape {
-    func path(in rect: CGRect) -> Path {
-        let s = min(rect.width, rect.height) / 16
-        var path = Path()
-        let center = CGPoint(x: rect.midX, y: rect.midY)
-        path.addEllipse(in: CGRect(x: center.x - 3.25 * s, y: center.y - 3.25 * s, width: 6.5 * s, height: 6.5 * s))
-        path.move(to: CGPoint(x: rect.minX + 1 * s, y: center.y))
-        path.addLine(to: CGPoint(x: center.x - 3.25 * s, y: center.y))
-        path.move(to: CGPoint(x: center.x + 3.25 * s, y: center.y))
-        path.addLine(to: CGPoint(x: rect.minX + 15 * s, y: center.y))
-        return path
     }
 }
 

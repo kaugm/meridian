@@ -17,7 +17,9 @@ struct TitleBar: View {
 
     /// Room left for the close, minimize and zoom buttons, plus a gap so
     /// the first tab doesn't crowd the zoom button.
-    private static let trafficLightsWidth: CGFloat = 92
+    private static let trafficLightsWidth: CGFloat = 100
+    /// Space before the first tab in full screen, and after the last tab.
+    static let horizontalPadding: CGFloat = 16
     /// The row's height when the system reports none (full screen).
     static let minimumHeight: CGFloat = 32
     /// How much taller than the system's the title bar is, for more room
@@ -48,11 +50,11 @@ struct TitleBar: View {
                         }
                 }
             }
-            .padding(.trailing, 8)
+            .padding(.trailing, Self.horizontalPadding)
             .frame(maxHeight: .infinity)
         }
         .scrollBounceBehavior(.basedOnSize)
-        .padding(.leading, systemHeight > 0 ? Self.trafficLightsWidth : 10)
+        .padding(.leading, systemHeight > 0 ? Self.trafficLightsWidth : Self.horizontalPadding)
         .frame(maxWidth: .infinity, alignment: .leading)
         .frame(height: Self.height(systemHeight: systemHeight))
         .background { TitleBarBackground(window: project.window) }

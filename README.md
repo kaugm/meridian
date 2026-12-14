@@ -72,14 +72,21 @@ side pane's bold title, at the left over the pane: Explorer, Source Control, Ope
 under the title bar and between the editor and the side pane.
 
 The thin status bar along the bottom holds every control that changes the
-window. On the left: the Git branch (click it for the Git pane), the AWS
-profile the window uses, or *default* when none is chosen (click it for
-the AWS pane), the caret position, and who last edited the caret's line and when (from `git
-blame`, like VS Code; hover for the commit's date, summary and hash;
-edited lines read *Not committed yet*). On the right: the selected file's
-path within the project folder, its language, indentation, encoding and
-line endings, then the Files and Tofu mode icons (click the showing mode
-to hide it; ⌘1–⌘4 toggle all four modes) and the terminal toggle (⌘J). Git, Tofu and AWS live in their panes: right-click a
+window, laid out like VS Code's. On the left: the Git branch (click it for
+the Git pane), how the branch stands against its upstream (*↑ 2 ↓ 0*:
+commits to push and to pull, as of the last fetch; click to pull and push
+in a terminal tab after a confirmation, or, for a branch with no upstream,
+the cloud icon publishes it), and the project's error and warning counts
+(always zero until YAML, JSON and OpenTofu checks arrive). On the right:
+the selected file's path within the project folder, the caret position,
+its language, indentation, encoding and line endings, the AWS profile the
+window uses, or *default* when none is chosen (click it for the AWS pane),
+then the Files and Tofu mode icons (click the showing mode
+to hide it; ⌘1–⌘4 toggle all four modes) and the terminal toggle (⌘J).
+Above the editor's first line, in smaller, fainter text, is who last
+edited the caret's line and when (from `git blame`, like VS Code; hover for
+the commit's date, summary and hash; edited lines read *Not committed
+yet*). Git, Tofu and AWS live in their panes: right-click a
 pane for its actions (the same as its menu in the menu bar). If AWS
 credential variables are set in Meridian's environment, the AWS pane
 explains it and the AWS profile in the status bar shows an orange dot.

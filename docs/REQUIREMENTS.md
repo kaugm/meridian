@@ -75,9 +75,12 @@ it disagrees with the brief, **this file wins**.
 - **Status bar**: a thin bar along the bottom holds the controls that
   switch the side pane (Files and Tofu mode icons and terminal toggle, all
   drawn the same size; the Git branch and AWS profile open their panes, so
-  they have no icon) and the status (left: Git branch, AWS profile or
-  "default", caret, who last edited the caret's line; right: the file's
-  path in the project and its format). Each feature's own actions live in its
+  they have no icon) and the status, laid out as VS Code's (left: Git
+  branch, ahead/behind "↑ 2 ↓ 0" with click-to-sync, error and warning
+  counts; right: the file's path in the project, caret, format, AWS
+  profile or "default";
+  [ADR 0013](decisions/0013-status-bar-sync-and-blame-line.md)). Who last
+  edited the caret's line sits above the editor's first line. Each feature's own actions live in its
   pane, whose context menu matches its menu-bar menu.
 - No inspector panel. Details show in the main area or in popovers.
 - **Launch** reopens the most recently opened folder (after restoring any
