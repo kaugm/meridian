@@ -26,6 +26,15 @@ struct EditorArea: View {
                 DiffArea(model: diff, git: project.git, settings: settings)
             } else if let commit = project.git.commitDetail {
                 CommitDetailArea(model: commit, git: project.git)
+            } else if let resource = project.tofu.detail {
+                TofuResourceArea(detail: resource, tofu: project.tofu)
+                    .id(resource.id)
+            } else if project.tofu.showsPlan, let session = project.tofu.planSession {
+                TofuPlanArea(session: session, tofu: project.tofu)
+                    .id(session.id)
+            } else if let preview = project.tofu.fmtPreview {
+                TofuFmtArea(preview: preview, tofu: project.tofu, settings: settings)
+                    .id(preview.id)
             } else if let buffer = editor.selected {
                 BufferContent(buffer: buffer, project: project, settings: settings)
             } else {
@@ -34,7 +43,21 @@ struct EditorArea: View {
             }
         }
         // Choosing a tab (or opening a file) leaves the diff.
-        .onChange(of: editor.selectedID) { project.git.closeDetail() }
+        .onChange(of: editor.selectedID) {
+            project.git.closeDetail()
+            project.tofu.closeDetail()
+            project.tofu.closePlanView()
+            project.tofu.closeFmtPreview()
+        }
+        // A diff or commit opened from the Git pane takes the area from a
+        // resource, a plan or a fmt preview.
+        .onChange(of: project.git.diff != nil || project.git.commitDetail != nil) { _, showsGit in
+            if showsGit {
+                project.tofu.closeDetail()
+                project.tofu.closePlanView()
+                project.tofu.closeFmtPreview()
+            }
+        }
         .alert("Go to Line", isPresented: Binding(get: { editor.isGoToLinePresented },
                                                  set: { editor.isGoToLinePresented = $0 })) {
             TextField("Line or line:column", text: $goToLineInput)
@@ -64,6 +87,16 @@ private struct BufferContent: View {
         switch buffer.content {
         case .loading:
             ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
+        case .text where buffer.isInspecting && buffer.inspector != nil:
+            JSONInspectorView(model: buffer.inspector!, showInEditor: { line, column in
+                buffer.toggleInspecting()
+                buffer.reveal(line: line, column: column)
+            }, trailing: ("Show Editor", { buffer.toggleInspecting() }))
+        case .inspector(let size):
+            if let inspector = buffer.inspector {
+                JSONInspectorView(model: inspector, fileSize: size,
+                                  trailing: size <= TextFile.maximumSize ? ("Open as Text", { buffer.openAsText() }) : nil)
+            }
         case .text:
             VStack(spacing: 0) {
                 if buffer.diskState != .inSync {

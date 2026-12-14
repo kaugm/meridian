@@ -124,4 +124,53 @@ import Testing
         #expect(editor.lineIndex.lineCount == 4)
         #expect(editor.cursor.line == 1)
     }
+
+    /// Replacing the text with something shorter while a colouring asks to
+    /// recolour from inside the edit (as the highlighter does on a reset)
+    /// must not walk TextKit's stale layout: that threw an Objective-C
+    /// exception and crashed the app on Minify JSON.
+    @Test func shorterReplacementWithSynchronousRecolouring() async throws {
+        let editor = CodeEditorView(configuration: EditorConfiguration(font: .monospacedSystemFont(ofSize: 12, weight: .regular)))
+        // In a window, so TextKit has a viewport to walk.
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 600, height: 400),
+                              styleMask: [.titled], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.contentView = editor
+        defer { window.close() }
+        let coloring = EagerColoring()
+        editor.coloring = coloring
+        editor.setText("{\"z\": 1.50e+3, \"a\": [1, 2, {\"deep\": {\"er\": [true, null, -0]}}], \"m\": 1E400,   \"list\": []}\n")
+        editor.layoutSubtreeIfNeeded()
+        editor.textView.textLayoutManager?.textViewportLayoutController.layoutViewport()
+        // Without a viewport nothing is walked and the test proves nothing.
+        #expect(editor.textView.textLayoutManager?.textViewportLayoutController.viewportRange != nil)
+        editor.replaceAllText(with: "{\"z\":1.50e+3,\"list\":[]}\n", caret: 0, actionName: "Minify JSON")
+        editor.layoutSubtreeIfNeeded()
+        editor.textView.display()
+        try await Task.sleep(for: .milliseconds(50))
+        editor.textView.display()
+        #expect(editor.text == "{\"z\":1.50e+3,\"list\":[]}\n")
+        #expect(coloring.resets == 3)
+    }
+}
+
+/// A colouring that asks for all text to be recoloured the moment the text
+/// is reset, from inside the text storage's edit.
+@MainActor
+private final class EagerColoring: TextColoring {
+    var invalidate: ((NSRange?) -> Void)?
+    var resets = 0
+
+    func textDidReset(_ text: NSString) {
+        resets += 1
+        invalidate?(nil)
+    }
+
+    func text(_ text: NSString, didChange change: TextChange) {
+        invalidate?(NSRange(location: change.location, length: change.newLength))
+    }
+
+    func colors(in range: NSRange) -> [(range: NSRange, color: NSColor)] {
+        [(range, .red)]
+    }
 }

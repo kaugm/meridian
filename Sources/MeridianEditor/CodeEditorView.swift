@@ -46,6 +46,17 @@ public final class CodeEditorView: NSView, NSTextViewDelegate, @MainActor NSText
     public var lineIndex: LineIndex { gutter.lineIndex }
     /// True while `setText` replaces everything, so it isn't reported as an edit.
     private var replacingText = false
+    /// True inside `didProcessEditing`, when the text storage has the new
+    /// text but TextKit 2's content storage and layout still describe the
+    /// old. Walking layout fragments then makes TextKit throw an
+    /// Objective-C exception once the text got shorter (Minify, a reload
+    /// with less text). AppKit catches it, but only after it has unwound
+    /// through Swift frames, which leaves the concurrency runtime pointing
+    /// at a dead stack frame and crashes the app moments later. So
+    /// recolouring asked for meanwhile waits for the edit to finish.
+    private var processingEdit = false
+    /// Recolouring deferred by `processingEdit`: `.some(nil)` is all text.
+    private var pendingColors: NSRange??
     /// The longest line in characters, for the view's width without wrapping.
     /// It only grows between full recounts; too wide is harmless.
     private var longestLine = 0
@@ -123,6 +134,68 @@ public final class CodeEditorView: NSView, NSTextViewDelegate, @MainActor NSText
         let caret = min(selection.location, storage.length)
         textView.setSelectedRange(NSRange(location: caret, length: 0))
         selectionChanged()
+    }
+
+    /// Replaces all text as one undoable edit named `actionName`, then puts
+    /// the caret at `caret` (a UTF-16 offset in the new text) and scrolls
+    /// to it: Format Document, Minify, Re-indent and the search's Replace.
+    /// Unlike a reload, this is the user's edit, so the delegate hears of
+    /// it and the buffer turns dirty.
+    public func replaceAllText(with text: String, caret: Int, actionName: String) {
+        replaceAllText(with: text)
+        delegate?.editorTextDidChange(self)
+        delegate?.editorUndoManager(self)?.setActionName(actionName)
+        let location = min(max(caret, 0), textView.textStorage?.length ?? 0)
+        textView.setSelectedRange(NSRange(location: location, length: 0))
+        textView.scrollRangeToVisible(NSRange(location: location, length: 0))
+        selectionChanged()
+    }
+
+    // MARK: Problems
+
+    /// One problem to show: a coloured line number in the gutter and a
+    /// squiggle under its text. Lines and columns are 1-based, columns
+    /// and lengths in UTF-16 units, as `Diagnostic` has them.
+    public struct Problem: Equatable {
+        public var line: Int
+        public var column: Int
+        public var length: Int
+        public var color: NSColor
+        public var message: String
+
+        public init(line: Int, column: Int, length: Int, color: NSColor, message: String) {
+            self.line = line
+            self.column = column
+            self.length = length
+            self.color = color
+            self.message = message
+        }
+    }
+
+    /// The problems shown in this editor. Their positions are taken against
+    /// the text as it is when they are set; the app sets them again after
+    /// each check.
+    public var problems: [Problem] = [] {
+        didSet {
+            guard problems != oldValue else { return }
+            gutter.problemMarkers = problems.map {
+                GutterMarker(line: max(0, $0.line - 1), color: $0.color, help: $0.message)
+            }
+            textView.underlines = problems.map {
+                TextUnderline(range: range(line: $0.line, column: $0.column, length: $0.length), color: $0.color)
+            }
+        }
+    }
+
+    /// The text range of a 1-based line and column (UTF-16), clamped to the
+    /// line and the text.
+    public func range(line: Int, column: Int, length: Int) -> NSRange {
+        let total = textView.textStorage?.length ?? 0
+        let index = max(0, min(line - 1, lineIndex.lineCount - 1))
+        let start = lineIndex.start(ofLine: index)
+        let end = index + 1 < lineIndex.lineCount ? lineIndex.start(ofLine: index + 1) - 1 : total
+        let location = min(start + max(column - 1, 0), max(start, end))
+        return NSRange(location: location, length: max(0, min(length, total - location)))
     }
 
     // MARK: Position
@@ -313,6 +386,10 @@ public final class CodeEditorView: NSView, NSTextViewDelegate, @MainActor NSText
     /// after the text is shown (a large file parsed in the background) and
     /// when an edit recolours lines below it (an opened quote, say).
     private func invalidateColors(in range: NSRange?) {
+        if processingEdit {
+            deferColors(in: range)
+            return
+        }
         guard let manager = textView.textLayoutManager, let content = textView.textContentStorage else { return }
         let length = content.textStorage?.length ?? 0
         let target = range.map { NSIntersectionRange($0, NSRange(location: 0, length: length)) }
@@ -329,6 +406,24 @@ public final class CodeEditorView: NSView, NSTextViewDelegate, @MainActor NSText
             return true
         }
         Self.redraw(textView)
+    }
+
+    /// Remembers a recolouring asked for during an edit, merged with any
+    /// already waiting, and runs it once the edit has finished: on the
+    /// main queue's next turn, after TextKit has caught up.
+    private func deferColors(in range: NSRange?) {
+        let first = pendingColors == nil
+        switch (pendingColors, range) {
+        case (nil, _): pendingColors = .some(range)
+        case (.some(nil), _), (_, nil): pendingColors = .some(nil)
+        case (.some(.some(let waiting)), .some(let range)): pendingColors = .some(NSUnionRange(waiting, range))
+        }
+        guard first else { return }
+        DispatchQueue.main.async { [weak self] in
+            guard let self, let pending = pendingColors else { return }
+            pendingColors = nil
+            invalidateColors(in: pending)
+        }
     }
 
     /// Marks a view and everything inside it for drawing: the line
@@ -357,6 +452,8 @@ public final class CodeEditorView: NSView, NSTextViewDelegate, @MainActor NSText
     public func textStorage(_ textStorage: NSTextStorage, didProcessEditing editedMask: NSTextStorageEditActions,
                             range editedRange: NSRange, changeInLength delta: Int) {
         guard editedMask.contains(.editedCharacters) else { return }
+        processingEdit = true
+        defer { processingEdit = false }
         // Positions before the change come from the line index before it updates.
         let oldEnd = editedRange.location + editedRange.length - delta
         let start = position(of: editedRange.location)

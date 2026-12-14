@@ -1,7 +1,7 @@
 import AppKit
 
-/// A mark in the gutter next to a line, for later phases: diagnostics
-/// (08, 11), git changes (06) and fold controls (04).
+/// A mark in the gutter next to a line: git changes (06) as a bar,
+/// problems (08, 11) as a coloured line number, and later fold controls (04).
 public struct GutterMarker: Equatable {
     /// The 0-based line.
     public var line: Int
@@ -30,6 +30,12 @@ public final class LineNumberGutter: NSView {
     var lineIndex = LineIndex()
     var currentLine = 0 { didSet { if currentLine != oldValue { needsDisplay = true } } }
     public var markers: [GutterMarker] = [] { didSet { needsDisplay = true } }
+    /// Lines with problems (Phase 08): their numbers are drawn in the
+    /// marker's colour (red for errors, yellow for warnings), bold, so a
+    /// problem shows in the gutter without taking the git markers' column.
+    public var problemMarkers: [GutterMarker] = [] {
+        didSet { if problemMarkers != oldValue { needsDisplay = true } }
+    }
     var font: NSFont = .monospacedDigitSystemFont(ofSize: 11, weight: .regular) { didSet { needsDisplay = true } }
     /// Matches the text view's background; the app sets its theme's colour.
     public var backgroundColor: NSColor = .textBackgroundColor { didSet { needsDisplay = true } }
@@ -80,13 +86,16 @@ public final class LineNumberGutter: NSView {
         // Gutter y = text view y - visible.minY (both flipped, same height).
         let shift = origin.y - visible.minY
         let markersByLine = Dictionary(markers.map { ($0.line, $0) }, uniquingKeysWith: { first, _ in first })
+        let problemsByLine = Dictionary(problemMarkers.map { ($0.line, $0) }, uniquingKeysWith: { first, _ in first })
+        let problemFont = NSFont.monospacedDigitSystemFont(ofSize: font.pointSize, weight: .bold)
         let length = (textView.textStorage?.length) ?? 0
 
         func drawNumber(_ line: Int, top: CGFloat, height: CGFloat) {
             let isCurrent = line == currentLine
+            let problem = problemsByLine[line]
             let attributes: [NSAttributedString.Key: Any] = [
-                .font: font,
-                .foregroundColor: isCurrent ? currentNumberColor : numberColor,
+                .font: problem == nil ? font : problemFont,
+                .foregroundColor: problem?.color ?? (isCurrent ? currentNumberColor : numberColor),
             ]
             let label = String(line + 1) as NSString
             let size = label.size(withAttributes: attributes)

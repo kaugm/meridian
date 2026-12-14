@@ -1,5 +1,6 @@
 import AppKit
 import MeridianCore
+import os
 
 /// The terminal tabs in one window's bottom panel.
 ///
@@ -12,6 +13,7 @@ import MeridianCore
 @MainActor
 @Observable
 final class TerminalStore {
+    private static let log = Logger(subsystem: "dev.meridian.app", category: "terminal")
     /// How often the foreground program is checked, for tab titles and the
     /// "something is running" question on close.
     private static let pollInterval: Duration = .seconds(1)
@@ -75,6 +77,12 @@ final class TerminalStore {
     /// ends. The tab stays open with the output; the user closes it.
     @discardableResult
     func runInteractive(_ command: [String], context: ExecutionContext? = nil, in directory: String? = nil) async -> Int32 {
+        // The same refusal as `Exec`'s: no feature types tofu apply here
+        // either (ADR 0029).
+        if let reason = CommandGuard.refusal(command: command) {
+            Self.log.error("refused interactive command: \(reason, privacy: .public)")
+            return 1
+        }
         let context = context ?? self.context()
         let folder = directory ?? root
         let session = TerminalSession(kind: .command(command), directory: folder, startedProfile: context.awsProfile)

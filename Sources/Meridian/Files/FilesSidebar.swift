@@ -92,6 +92,8 @@ struct FilesSidebar: View {
     @ViewBuilder private var list: some View {
         if files.showsTextSearch {
             TextSearchResults(project: project, files: files)
+        } else if files.searchScope == .state && !files.query.trimmingCharacters(in: .whitespaces).isEmpty {
+            StateSearchResults(tofu: project.tofu)
         } else {
             tree
         }
@@ -144,8 +146,10 @@ struct FilesSidebar: View {
             )) {
                 ForEach(project.state.favorites, id: \.self) { path in
                     FavoriteRow(path: path, isDirectory: files.entry(at: path)?.isDirectory)
-                        .contextMenu {
-                            Button("Remove from Favorites") { project.toggleFavorite(path) }
+                        .popupContextMenu {
+                            [StatusMenuSection(items: [
+                                StatusMenuItem(title: "Remove from Favorites") { project.toggleFavorite(path) },
+                            ])]
                         }
                 }
                 .onMove { project.state.favorites.move(fromOffsets: $0, toOffset: $1) }
@@ -358,16 +362,20 @@ private struct RootFolderRow: View {
         .contentShape(Rectangle())
         .onHover { hovering = $0 }
         .help(path)
-        .contextMenu {
-            ForEach(Array(menu.enumerated()), id: \.offset) { _, item in
+        .popupContextMenu {
+            var sections: [StatusMenuSection] = []
+            var items: [StatusMenuItem] = []
+            for item in menu + [.separator] {
                 switch item {
                 case .separator:
-                    Divider()
+                    if !items.isEmpty { sections.append(StatusMenuSection(items: items)) }
+                    items = []
                 case .action(let title, let isEnabled, let isDestructive, _, let perform):
-                    Button(title, role: isDestructive ? .destructive : nil) { perform() }
-                        .disabled(!isEnabled)
+                    items.append(StatusMenuItem(title: title, isEnabled: isEnabled, isDestructive: isDestructive,
+                                                key: "\(items.count):\(title)") { perform() })
                 }
             }
+            return sections
         }
         .accessibilityElement(children: .combine)
         .accessibilityAddTraits(.isHeader)
@@ -466,7 +474,10 @@ private struct NamePromptFields: View {
 
 /// The Text scope's results, in the tree's place: a summary line, then each
 /// file with its matching lines under it, the matches highlighted. Clicking
-/// a line opens the file with the caret on the match. At most
+/// a line opens the file with the caret on the match. While the replace
+/// row is open (ADR 0027) each match shows struck through with its
+/// replacement after it, and hovering a line or a file offers to replace
+/// just there. At most
 /// `TextSearch.matchLimit` lines, so a lazy SwiftUI stack is enough here;
 /// the 10k-row lists of ADR 0005 stay in AppKit.
 private struct TextSearchResults: View {
@@ -474,6 +485,21 @@ private struct TextSearchResults: View {
     let files: FilesStore
 
     var body: some View {
+        VStack(spacing: 0) {
+            if let notice = files.replaceNotice {
+                Text(notice)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal, 12)
+                    .padding(.top, 6)
+            }
+            results
+                .frame(maxHeight: .infinity)
+        }
+    }
+
+    @ViewBuilder private var results: some View {
         if let error = files.textSearchError {
             ContentUnavailableView(error, systemImage: "exclamationmark.magnifyingglass")
         } else if let result = files.textResult {
@@ -488,8 +514,17 @@ private struct TextSearchResults: View {
         }
     }
 
+    /// The compiled query and replacement template while the replace row
+    /// is open, for the rows' previews.
+    private var replacing: MatchRow.Replacing? {
+        guard files.showsReplace, let search = files.lastTextSearch,
+              let expression = try? search.query.expression() else { return nil }
+        return MatchRow.Replacing(expression: expression, template: search.query.template(for: files.replacement))
+    }
+
     private func list(_ result: TextSearch.Result) -> some View {
-        ScrollView {
+        let replacing = replacing
+        return ScrollView {
             LazyVStack(alignment: .leading, spacing: 0) {
                 Text(Self.summary(result))
                     .font(.caption)
@@ -497,11 +532,11 @@ private struct TextSearchResults: View {
                     .padding(.horizontal, 12)
                     .padding(.vertical, 6)
                 ForEach(result.files) { file in
-                    FileHeader(file: file)
+                    FileHeader(file: file, replace: replacing == nil ? nil : { project.replace(.file(file.path)) })
                     ForEach(file.matches, id: \.line) { match in
-                        MatchRow(match: match) {
-                            project.open(file.path, line: match.line, column: match.column)
-                        }
+                        MatchRow(match: match, replacing: replacing,
+                                 open: { project.open(file.path, line: match.line, column: match.column) },
+                                 replace: { project.replace(.line(file.path, match.line)) })
                     }
                 }
             }
@@ -521,6 +556,10 @@ private struct TextSearchResults: View {
 /// many lines matched.
 private struct FileHeader: View {
     let file: TextSearch.FileMatches
+    /// Replaces the file's matches; nil while the replace row is closed.
+    let replace: (() -> Void)?
+
+    @State private var hovering = false
 
     var body: some View {
         let name = (file.path as NSString).lastPathComponent
@@ -535,13 +574,19 @@ private struct FileHeader: View {
                     .truncationMode(.head)
             }
             Spacer(minLength: 4)
-            Text("\(file.matches.count)")
-                .foregroundStyle(.secondary)
-                .monospacedDigit()
+            if hovering, let replace {
+                ReplaceButton(label: "Replace in File", action: replace)
+            } else {
+                Text("\(file.matches.count)")
+                    .foregroundStyle(.secondary)
+                    .monospacedDigit()
+            }
         }
         .font(PaneStyle.chromeFont(size: 11.5))
         .padding(.horizontal, 12)
         .frame(height: 24)
+        .contentShape(Rectangle())
+        .onHover { hovering = $0 }
         .help(file.path)
     }
 }
@@ -549,8 +594,18 @@ private struct FileHeader: View {
 /// One matching line: its number and the line, the matches on the
 /// selected-tab wash. Highlights on hover, as tree rows do.
 private struct MatchRow: View {
+    /// What the replace row would do to the line.
+    struct Replacing {
+        let expression: NSRegularExpression
+        let template: String
+    }
+
     let match: TextSearch.Match
+    /// Set while the replace row is open.
+    let replacing: Replacing?
     let open: () -> Void
+    /// Replaces the line's matches.
+    let replace: () -> Void
 
     @State private var hovering = false
 
@@ -561,20 +616,50 @@ private struct MatchRow: View {
                     .foregroundStyle(.tertiary)
                     .monospacedDigit()
                     .frame(minWidth: 28, alignment: .trailing)
-                Text(Self.highlighted(match))
+                Text(replacing.map { Self.replaced(match, $0) } ?? Self.highlighted(match))
                     .lineLimit(1)
                     .truncationMode(.tail)
                 Spacer(minLength: 0)
             }
             .font(PaneStyle.chromeFont(size: 11))
             .padding(.leading, 18)
-            .padding(.trailing, 12)
+            .padding(.trailing, hovering && replacing != nil ? 32 : 12)
             .frame(height: 22)
             .background(hovering ? PaneStyle.hover : .clear)
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+        .overlay(alignment: .trailing) {
+            if hovering, replacing != nil {
+                ReplaceButton(label: "Replace", action: replace)
+                    .padding(.trailing, 12)
+            }
+        }
         .onHover { hovering = $0 }
+    }
+
+    /// The preview with each match struck through on the removed colour
+    /// and what it becomes after it on the added colour, as a diff shows.
+    private static func replaced(_ match: TextSearch.Match, _ replacing: Replacing) -> AttributedString {
+        var text = AttributedString()
+        for segment in TextSearch.replacementPreview(of: match.preview, expression: replacing.expression,
+                                                     template: replacing.template) {
+            guard let replacement = segment.replacement else {
+                text += AttributedString(segment.text)
+                continue
+            }
+            var removed = AttributedString(segment.text)
+            removed.strikethroughStyle = .single
+            removed.backgroundColor = Color(nsColor: Ayu.vcsRemoved.color).opacity(0.25)
+            text += removed
+            if !replacement.isEmpty {
+                var added = AttributedString(replacement)
+                added.backgroundColor = Color(nsColor: Ayu.vcsAdded.color).opacity(0.25)
+                added.foregroundColor = .primary
+                text += added
+            }
+        }
+        return text
     }
 
     /// The preview with each match on the accent wash.
@@ -590,5 +675,25 @@ private struct MatchRow: View {
             text[start..<end].foregroundColor = .primary
         }
         return text
+    }
+}
+
+/// The small replace icon on a hovered result row or file header.
+private struct ReplaceButton: View {
+    let label: String
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            Image(systemName: "arrow.2.squarepath")
+                .resizable()
+                .scaledToFit()
+                .frame(width: 12, height: 12)
+                .foregroundStyle(PaneStyle.accent)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.borderless)
+        .help(label)
+        .accessibilityLabel(label)
     }
 }

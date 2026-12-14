@@ -81,21 +81,29 @@ Sources/
     Commands/            MeridianAction, MeridianCommands (every action + the menu bar)
     Settings/            Settings window (General, Editor, Terminal, Tools)
     Shell/               ProjectModel, project window, feature stores, CommandFailure, welcome
-    Files/               FilesStore, Files sidebar, FileTreeTable (NSTableView)
-    Editor/              EditorStore (tabs, saving, recovery), Buffer, editor area, status strip
+    Files/               FilesStore, Files sidebar, FileTreeTable (NSTableView), search field and replace
+    Editor/              EditorStore (tabs, saving, recovery), Buffer, editor area, format commands,
+                         Go to Key (KeyFinder), JSON inspector
     Terminal/            TerminalStore, TerminalSession (SwiftTerm view), panel, TerminalProfile
     Git/                 GitStore, Source Control pane, history, branches, diff view, status bar Git popups
+    Tofu/                TofuStore, OpenTofu pane, state outline, resource inspector, State search results,
+                         validate/fmt (TofuStore+Checks, fmt preview), plan sheet, session and plan view
     Debug/               notification smoke test, exec check, file tree, editor and terminal benchmarks
   mrd/                   CLI launcher
-  MeridianCore/          Exec, ExecutionContext, SearchPath, AppSettings, ProjectConfig,
-                         ProjectState, ProjectRef, LaunchRequest, MrdArguments, RecentProjects,
+  MeridianCore/          Exec, CommandGuard (no tofu apply), ANSIText, ExecutionContext, SearchPath, AppSettings, ProjectConfig,
+                         ProjectState, ProjectRef, LaunchRequest, MrdArguments, RecentProjects, Diagnostic,
                          FileTree, DirectoryReader, DirectoryWatcher, FileWatcher, FileVisibility,
                          FuzzyMatch, FileTypeQuery, FileOperations, FileIndex, TextFile, RecoveryStore, ShellLaunch,
                          Notifier
   MeridianEditor/        CodeEditorView (TextKit 2 NSTextView + gutter), LineIndex, TextEditing
-  MeridianSyntax/ MeridianFormats/
+  MeridianSyntax/
+  MeridianFormats/       JSONParser, JSONDocument (lazy DOM), JSONFormatter, YAMLValidator (Yams),
+                         YAMLReindent, outlines and Go to Key search
   MeridianGit/           GitService (via Exec), status/diff/branch/log parsers, remote commands, word diff, badges, blame
-  MeridianAWS/ MeridianTofu/                   stubs until their phases
+  MeridianTofu/          root detection, init check, workspaces, TofuState index + search, SensitiveMask,
+                         source locator, validate/fmt parsers, plan model + attribute diff, plan request,
+                         TofuService (via Exec)
+  MeridianAWS/           stub (Phase 09 was skipped)
 Tests/                   one target per library (Swift Testing)
 Resources/               AppIcon.svg (source) and AppIcon.icns (generated)
 docs/                    REQUIREMENTS, ARCHITECTURE, decisions/ (ADRs), phases/
@@ -109,6 +117,9 @@ Runtime files: `~/Library/Application Support/Meridian/` (e.g.
 - **Phases.** Work follows `docs/phases/`. Tick task and acceptance boxes in
   the phase file as they are done. If a phase changes a decision, update
   `REQUIREMENTS.md`, `ARCHITECTURE.md` or add an ADR in the same change.
+- **Never apply.** `CommandGuard` makes `Exec` and `runInteractive` refuse
+  `tofu`/`terraform` `apply` and `destroy`; a test scans the sources for
+  such arguments (ADR 0029). Don't work around it.
 - **Running tools** always goes through `Exec` with the window's
   `ExecutionContext` (ADR 0004), never `Process` directly (only `Exec`, the
   login-shell PATH probe and `mrd` use it). Interactive commands (prompts,

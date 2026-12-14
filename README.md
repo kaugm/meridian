@@ -15,7 +15,11 @@ detection; and terminal tabs running your own shell. Folding, breadcrumbs
 and the Markdown preview (the rest of Phase 04) are still to come. Git
 has its Source Control pane (changes, staging, commit, inline diff,
 history, branches, and fetch/pull/push with progress) and status bar
-popups for branches and sync; Tofu and AWS are placeholders until their phases; actions for
+popups for branches and sync. OpenTofu has its pane: root modules,
+workspaces (view in this window or switch the folder), `tofu init`, the
+state tree with a filter, a resource inspector with sensitive values
+masked, `tofu validate` problems in the editor, a `tofu fmt` preview, and
+plans in a structured view (never apply). AWS is a placeholder; actions for
 later phases are shown but disabled. Layout is remembered per project, a
 project's `.meridian.toml` is read, and Settings (⌘,) has General, Editor,
 Terminal and Tools tabs.
@@ -97,11 +101,13 @@ first), how the branch stands against its upstream
 (*↑ 2 ↓ 0*: commits to push and to pull, as of the last fetch; click it
 for Sync, Pull, Push and Fetch, which run in the background with their
 progress in the Git pane, or, for a
-branch with no upstream, the cloud icon offers to publish it), and the project's error and warning counts
-(always zero until YAML, JSON and OpenTofu checks arrive). On the right:
+branch with no upstream, the cloud icon offers to publish it), and the error and warning counts of the open YAML and JSON files
+(click them for the Problems list; each row jumps to its place). On the right:
 in projects with `.tf` or `.tofu` files the OpenTofu cube and workspace
-(*default*, or the viewed workspace in orange), the AWS profile the
-window uses, or *default* when none is chosen (both only report), then the caret position and the file's language
+of the root shown in the OpenTofu pane (the folder's, or the viewed
+workspace in orange, plus *init needed* when it must be initialized), the AWS profile the
+window uses, or *default* when none is chosen (both only report), then, in a YAML file with several documents, the document the caret is in
+(*Deployment/api*; click it to jump to another), the caret position and the file's language
 (in Ayu's orange), indentation, encoding and line endings, all in the same text size.
 ⌘1–⌘3 still toggle the three modes.
 Above the editor's first line, in smaller, fainter text that scrolls
@@ -129,7 +135,8 @@ an icon for its type and, at the right of its row, its size on disk.
 - **New File / New Folder**: the + at the right of the Explorer title, or
   ⌘N and ⇧⌘N; they go in the selected folder.
 - **Search** (the magnifying glass at the right end of the title bar):
-  one field with a *Files | Text* switch; Tab flips it and keeps what you
+  one field with a *Files | Text* switch (*Files | Text | State* in
+  OpenTofu projects); Tab cycles it and keeps what you
   typed. Esc or the x clears and closes it, bringing the tree back.
   - *Files* (⌘P): type part of a name; letters only need to appear in
     order (`vlyml` finds `values.yaml`). It searches the whole project, not
@@ -143,6 +150,20 @@ an icon for its type and, at the right of its row, its size on disk.
     Click a line to open the file there. `aws_vpc .tf` searches only `.tf`
     files (a file type alone is searched as text). Files over 2 MB and binary files
     are skipped; the list stops at 1,000 matches.
+  - *Replace* (⌥⌘F, or the chevron at the field's left in Text): a second
+    row drops down under the field, over the editor. Each result shows its
+    match struck through and the replacement after it. Return or *Replace
+    All* replaces every match (after asking); hover a line or a file in the
+    results to replace just there. With Regular Expression on, `$1` inserts
+    a capture group. Files open in tabs change in the editor, unsaved and
+    undoable; other files are written straight away.
+  - *State* (View › Search OpenTofu State): resources in the state of
+    every root module, each in its current workspace, grouped by root;
+    states not yet loaded are read with `tofu show -json`. Words match
+    the address or type (`aws_subnet private`); `attr=value` matches an
+    attribute (`tags.env=prod`). Click one to inspect it.
+  - ⌘F opens the field on Text, like ⇧⌘F. A plain-text search also
+    becomes the find string, so ⌘G / ⇧⌘G step through it in the open file.
 - **Favorites**: right-click › Add to Favorites. Favorites sit above the
   tree; drag to reorder, click to reveal in the tree.
 - **Context menu**: Open, Open in Preview, Reveal in Finder, Copy Path, Copy
@@ -205,6 +226,28 @@ off.
   `{`, `[` or `(`), Tab inserts spaces or a tab per Settings › Editor (the
   status bar overrides it per file), ⌘] and ⌘[ shift lines right and
   left, ⌘/ toggles line comments in the file's language.
+- **YAML and JSON** (`.yaml`, `.yml`, `.json`, `.tfstate`): checked as you
+  type, a moment after you stop. Errors and warnings get a red or yellow
+  line number and a squiggle, and the status bar's counts list them (with
+  line and column, and a click jumps there). JSON is checked strictly
+  (RFC 8259, with messages such as *Expected ',' or '}' after property
+  value* and duplicate-key warnings); YAML through libyaml, including
+  every document of a `---` stream, duplicate keys and tab indentation.
+  The **Format** menu (and the editor's context menu) has *Validate*,
+  *Format Document* (⇧⌘I: JSON pretty-printed, YAML re-indented, at the
+  file's indentation), *Minify JSON*, *Re-indent YAML* and *Inspect
+  JSON*. Formatting only changes whitespace: JSON keeps its key order and
+  number spelling, YAML its comments, anchors, quoting and block scalars,
+  and it is one undo step. Text that doesn't parse isn't formatted.
+- **Go to Key** (⇧⌘O): a popup listing every key path
+  (`spec.template.spec.containers[0].image`) with its value; type to
+  narrow it fuzzily, or start with `key:` to match key names only or
+  `value:` to search values. ⌘' and ⇧⌘' step through the problems.
+- **JSON inspector**: JSON files of 8 MB and more open in an outline
+  (expand and collapse, filter keys and values, Copy Path and Copy Value
+  in its context menu) instead of the editor, with *Open as Text* up to
+  128 MB. Format › Inspect JSON shows it for any JSON file; double-click
+  a row to go to it in the editor.
 - **Large files**: files over 8 MB open in large-file mode (no wrapping,
   syntax highlighting or current-line highlight; undoing back to the saved text doesn't clear the
   dot, only saving does). Files over 128 MB open in their default app.
@@ -306,6 +349,68 @@ popup) works like VS Code's:
 
 Right-click the pane for every Git action.
 
+## OpenTofu
+
+The OpenTofu tab in the side pane's title row (⌘3) appears in projects
+with `.tf` or `.tofu` files. Meridian plans but never applies: it refuses
+to run `tofu apply` or `tofu destroy` at all, and the hand-off from a plan
+is a command you copy and run yourself.
+
+- **Roots**: every folder that declares a backend, a provider or module
+  calls, or has been initialized, is a root module; folders other roots
+  only call as modules are not. With more than one, the line at the top
+  of the pane picks the root. `[tofu] roots` in `.meridian.toml` replaces
+  the detection.
+- **Workspaces**: the line under it (`◇ default`) shows the workspace and
+  opens a menu. *View in This Window* reads another workspace through
+  `TF_WORKSPACE` for Meridian's own commands only: the folder, its
+  `.terraform/environment` and your terminals stay as they were, and the
+  name turns orange (also in the OpenTofu tab and the status bar).
+  *Switch Folder's Workspace* runs `tofu workspace select` after asking,
+  since every shell in the folder follows. *New Workspace…* creates one
+  (the folder stays on its workspace) and views it; *Delete Workspace…*
+  asks you to type the name and never forces.
+- **tofu init**: when a root isn't initialized, a provider in the lock
+  file or a module isn't installed, or tofu asks for init, a banner offers
+  *Run tofu init…*, which asks, then runs it in a terminal tab.
+- **State**: the pane reads `tofu show -json` (Cancel stops it) and shows
+  modules › resources, with each module's resource count and an icon per
+  kind of resource. The filter matches addresses and types, or attributes
+  with `attr=value` (`tags.env=prod`, `ami=` for any value). States are
+  kept per root and workspace until the window closes; the ↻ at the
+  bottom (Reload State) reads it again.
+- **Resource inspector**: selecting a resource shows it in the editor
+  area: its attributes, dependencies and provider in the JSON inspector,
+  and a link to its `resource` block. Sensitive values read
+  *‹sensitive›* until you double-click one (or right-click › Reveal
+  Value); filters never match them. The buttons copy the address or the
+  `tofu state show` command, or run that command in a terminal tab.
+- **Validate**: right-click the pane › *Validate*, or Format › Validate
+  with a `.tf` file open, runs `tofu validate` in the root. Its errors and
+  warnings mark the editor (gutter and underline) and join the status
+  bar's counts and Problems popup, where a row opens the file at the
+  place. The pane shows *Valid* or the counts. Settings › General ›
+  OpenTofu can validate after every save of a configuration file.
+- **Format**: *Format…* previews what `tofu fmt -recursive` would change,
+  file by file, in the diff view; *Apply Formatting…* asks (Cancel is the
+  default), saves unsaved changes to those files, runs it and reloads
+  open files. Format › Format Document (⇧⌘I) runs a `.tf`, `.tofu` or
+  `.tfvars` file through `tofu fmt` as one undoable edit, and a setting
+  formats `.tf` files on save (off by default).
+- **Plan**: *Plan…* opens a sheet with the root, the window's workspace,
+  *Refresh only*, *Destroy* (with a warning), `-target` addresses and the
+  root's `.tfvars` files. It runs `tofu plan -out=… -input=false` with
+  tofu's coloured output; *Cancel* stops it as Control-C would, and *Run
+  in Background* hides the sheet (the pane shows the plan's progress and a
+  notification says when it ends). The plan opens in the editor area: a
+  summary bar (`+3 ~2 ±1 −1`), changes grouped by module or by action with
+  destroys and replacements tinted and listed first, outputs and drift in
+  their own sections, and each change's attributes before → after, with
+  *(known after apply)*, *forces replacement* and sensitive values masked
+  until you click *Reveal*. *Save Plan…* copies the plan file out (the
+  window's own copies are deleted when it closes); *Copy Apply Command*
+  then copies `cd <root> && tofu apply <file>` for you to run.
+
 ## Shortcuts
 
 | | |
@@ -316,6 +421,8 @@ Right-click the pane for every Git action.
 | ⌃` | Toggle the terminal (show and focus, or back to the editor) |
 | ⌘T | New terminal tab |
 | ⌘K | Clear the terminal |
+| ⌘F | Find: search text in files |
+| ⌥⌘F | Search and replace text in files |
 | ⌘P | Search files by name |
 | ⇧⌘F | Search text in files |
 | ⌘N ⇧⌘N | New file, new folder (in the selected folder) |
@@ -324,18 +431,19 @@ Right-click the pane for every Git action.
 | ⌘W ⇧⌘W | Close tab, close window |
 | ⇧⌘T | Reopen closed tab |
 | ⇧⌘[ ⇧⌘] | Previous / next tab |
-| ⌘F ⌥⌘F | Find, Find and Replace |
-| ⌘G ⇧⌘G ⌘E | Find next / previous, use selection for find |
+| ⌘G ⇧⌘G ⌘E | Find next / previous in the open file, use selection for find |
 | ⌘L | Go to line (`12` or `12:5`) |
+| ⇧⌘O | Go to key (YAML, JSON) |
+| ⇧⌘I | Format document (YAML, JSON; `tofu fmt` for `.tf`) |
+| ⌘' ⇧⌘' | Next / previous problem |
 | ⌘/ | Toggle comment |
 | ⌘↩ | Commit (in the Source Control pane) |
 | ⌥⌘↓ ⌥⌘↑ | Next / previous change in a diff |
 | ⌘] ⌘[ | Shift lines right / left |
 | ⌘, | Settings |
 
-Shortcuts already reserved for later phases: ⌘' and ⇧⌘' (next/previous
-problem, in the Go menu), ⌥⌘C (Commit…, focuses the message) and ⌥⌘X
-(pull) are listed in the Git pane's context menu, ⌥⌘V (validate) and ⌥⌘P (plan) in the Tofu pane's, and ⌥⌘A
+Shortcuts already reserved for later phases: ⌥⌘C (Commit…, focuses the message) and ⌥⌘X
+(pull) are listed in the Git pane's context menu, and ⌥⌘A
 (switch AWS profile), which Phase 09 places. Control and
 Option combinations are left to the terminal, except ⌃` (which would only
 send the same NUL as ⌃Space). Esc always goes to the program in the
@@ -353,7 +461,7 @@ version = 1
 profile = "prod-admin"                    # default AWS profile for this project
 
 [tofu]
-roots = ["envs/prod", "envs/staging"]     # root modules (used from Phase 10)
+roots = ["envs/prod", "envs/staging"]     # root modules, replacing automatic detection
 
 [files]
 exclude = ["dist", "*.tfstate.backup"]    # hidden from the file tree, like git-ignored files

@@ -76,6 +76,11 @@ private struct ProjectWorkspace: View {
         .focusedSceneValue(\.project, project)
         .modifier(GitPrompts(git: project.git))
         .background(WindowReader { project.attach($0) })
+        // The Plan popup: options, then tofu plan's output (Phase 11), in
+        // the status bar popups' look rather than a sheet.
+        .onChange(of: project.tofu.isPlanSheetPresented) { _, shown in
+            TofuPlanPopup.update(shown: shown, project: project)
+        }
         .onChange(of: project.editor.hasUnsavedChanges, initial: true) { _, dirty in
             // The dot in the close button, as in document apps.
             project.window?.isDocumentEdited = dirty
@@ -93,6 +98,9 @@ private struct ProjectWorkspace: View {
     private func editorColumn(systemHeight: CGFloat) -> some View {
         VStack(spacing: 0) {
             TitleBar(project: project, app: app, systemHeight: systemHeight)
+                // Above the editor, so the search's replace row can hang
+                // over it (ADR 0027).
+                .zIndex(1)
             Hairline(color: PaneStyle.divider)
             if !project.configProblems.isEmpty && !project.configBannerDismissed {
                 ConfigBanner(project: project)
@@ -149,6 +157,8 @@ private struct SidePane: View {
                     FilesSidebar(project: project, app: app)
                 } else if project.state.sidebarMode == .git {
                     GitPane(project: project, app: app)
+                } else if project.state.sidebarMode == .tofu {
+                    TofuPane(project: project, app: app)
                 } else {
                     SidebarModeContent(mode: project.state.sidebarMode, project: project, app: app)
                 }
@@ -285,8 +295,8 @@ private struct SidebarModeContent: View {
         content
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .contentShape(Rectangle())
-        .contextMenu {
-            ActionMenuItems(MeridianCommands.actions(for: mode), ActionContext(app: app, project: project))
+        .popupContextMenu {
+            StatusMenuSection.sections(for: MeridianCommands.actions(for: mode), ActionContext(app: app, project: project))
         }
     }
 

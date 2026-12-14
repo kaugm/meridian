@@ -177,7 +177,7 @@ private struct BranchRow: View {
         .contentShape(Rectangle())
         .onHover { hovering = $0 }
         .help(help)
-        .contextMenu { menu }
+        .popupContextMenu { menu }
         .accessibilityElement(children: .combine)
         .accessibilityLabel("\(branch.name)\(branch.isCurrent ? ", current branch" : ""), \(detail)")
     }
@@ -194,36 +194,43 @@ private struct BranchRow: View {
         "\(branch.name) at \(branch.shortHash): \(branch.subject)"
     }
 
-    @ViewBuilder private var menu: some View {
+    /// The row's right-click popup; the upstream choices sit under their
+    /// own heading, where the menu had a submenu.
+    private var menu: [StatusMenuSection] {
+        let branch = branch
+        let git = git
+        var first: [StatusMenuItem] = []
         if !branch.isCurrent {
-            Button(branch.isRemote ? "Check Out as \(branch.localName)" : "Switch to Branch") {
+            first.append(StatusMenuItem(title: branch.isRemote ? "Check Out as \(branch.localName)" : "Switch to Branch") {
                 Task { await git.switchTo(branch) }
-            }
+            })
         }
-        Button("New Branch from Here…") { git.newBranch(from: branch.name, label: branch.name) }
+        first.append(StatusMenuItem(title: "New Branch from Here…") { git.newBranch(from: branch.name, label: branch.name) })
+        var sections = [StatusMenuSection(items: first)]
         if !branch.isRemote {
-            Menu("Set Upstream") {
-                let candidates = git.branches.filter { $0.isRemote && $0.localName == branch.name }
-                ForEach(candidates) { remote in
-                    Toggle(remote.name, isOn: Binding(get: { branch.upstream == remote.name },
-                                                      set: { _ in Task { await git.setUpstream(of: branch, to: remote.name) } }))
-                }
-                if !candidates.isEmpty { Divider() }
-                Button("Other…") { git.promptUpstream(for: branch) }
-                if branch.upstream != nil {
-                    Button("Unset Upstream") { Task { await git.setUpstream(of: branch, to: nil) } }
+            let candidates = git.branches.filter { $0.isRemote && $0.localName == branch.name }
+            var upstream = candidates.map { remote in
+                StatusMenuItem(title: remote.name, isChecked: branch.upstream == remote.name, key: "upstream:" + remote.name) {
+                    Task { await git.setUpstream(of: branch, to: remote.name) }
                 }
             }
+            upstream.append(StatusMenuItem(title: "Other…", key: "upstream-other") { git.promptUpstream(for: branch) })
+            if branch.upstream != nil {
+                upstream.append(StatusMenuItem(title: "Unset Upstream") { Task { await git.setUpstream(of: branch, to: nil) } })
+            }
+            sections.append(StatusMenuSection(title: "Set Upstream", items: upstream))
         }
-        Divider()
-        Button("Copy Name") {
+        sections.append(StatusMenuSection(items: [StatusMenuItem(title: "Copy Name") {
             NSPasteboard.general.clearContents()
             NSPasteboard.general.setString(branch.name, forType: .string)
-        }
+        }]))
         if !branch.isRemote {
-            Divider()
-            Button("Delete Branch…") { Task { await git.confirmDelete(branch) } }
-                .disabled(branch.isCurrent)
+            sections.append(StatusMenuSection(items: [
+                StatusMenuItem(title: "Delete Branch…", isEnabled: !branch.isCurrent, isDestructive: true) {
+                    Task { await git.confirmDelete(branch) }
+                },
+            ]))
         }
+        return sections
     }
 }

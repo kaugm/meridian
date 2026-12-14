@@ -10,10 +10,17 @@ import SwiftUI
 /// toggles. Files filters the Explorer's tree as before; Text lists
 /// matching lines in the tree's place. In either scope a word like `.tf`
 /// narrows the search to that file type (`FileTypeQuery`, ADR 0023). Either way typing brings the
-/// Explorer up in the side pane, where the results are. Command-P opens it
-/// on Files, Shift-Command-F on Text, and Tab in the field flips the scope
-/// (the query stays). The x or Escape clears and closes it; Down moves into
-/// the tree's results. Focus leaving an empty field closes it too.
+/// Explorer up in the side pane, where the results are. Command-F and
+/// Shift-Command-F open it on Text, Command-P on Files, the glass in the
+/// scope it last used,
+/// and Tab in the field flips the scope (the query stays). The x or Escape
+/// clears and closes it; Down moves into the tree's results. Focus leaving
+/// an empty field closes it too.
+///
+/// In the Text scope a chevron at the field's left (or Option-Command-F)
+/// opens a replace row under it (ADR 0027): the field grows down into a
+/// two-row panel floating over the top of the editor, the query above and
+/// the replacement below.
 struct SearchField: View {
     let project: ProjectModel
     let app: AppModel
@@ -31,26 +38,112 @@ struct SearchField: View {
     }
 }
 
-/// The expanded field.
+/// The expanded field, and the replace row hanging under it.
 private struct OpenSearchField: View {
     let project: ProjectModel
     @Bindable var files: FilesStore
 
-    @FocusState private var focused: Bool
+    /// The two text fields; focus leaving both while the query is empty
+    /// closes the search.
+    private enum Field {
+        case query
+        case replace
+    }
+
+    @FocusState private var focus: Field?
 
     /// The narrowest the field gets. It otherwise fills the title bar
     /// beside the editor's tabs, which shrink to their icons while it is
     /// open (ADR 0019).
     static let minWidth: CGFloat = 260
+    /// Each row's height; the replace row hangs this far below the query.
+    static let rowHeight: CGFloat = TitleBar.itemHeight + 2
+    private static let cornerRadius: CGFloat = 6
+    /// The chevron's and the row icons' widths, fixed so the two rows'
+    /// text fields start at the same x.
+    private static let chevronWidth: CGFloat = 10
+    private static let iconWidth: CGFloat = 16
 
     var body: some View {
+        queryRow
+            .frame(minWidth: Self.minWidth, maxWidth: .infinity)
+            .frame(height: Self.rowHeight)
+            .background(Self.fill, in: Self.shape(top: true, bottom: !files.showsReplace))
+            // Drawn over the editor below the title bar; the title bar sits
+            // above the editor (zIndex) so the row is visible and clickable.
+            .overlay(alignment: .top) {
+                if files.showsReplace {
+                    replaceRow
+                        .frame(height: Self.rowHeight)
+                        .background {
+                            Self.shape(top: false, bottom: true)
+                                .fill(PaneStyle.background)
+                                .overlay(Self.shape(top: false, bottom: true).fill(Self.fill))
+                                .shadow(color: .black.opacity(0.18), radius: 5, y: 4)
+                        }
+                        .overlay(alignment: .top) {
+                            PaneStyle.divider.frame(height: 1).padding(.horizontal, 8)
+                        }
+                        .offset(y: Self.rowHeight)
+                        .transition(.opacity)
+                }
+            }
+            .animation(.easeOut(duration: 0.12), value: files.showsReplace)
+            // The field is created by the request that opens it, so focus on
+            // appearing as well as on later requests.
+            .task { focus = files.showsReplace && !files.query.isEmpty ? .replace : .query }
+            .onChange(of: files.searchFocusRequest) { focus = .query }
+            .onChange(of: files.replaceFocusRequest) {
+                // The row may be appearing in this same update; focus once
+                // its field exists.
+                Task { @MainActor in focus = .replace }
+            }
+            .onChange(of: focus) { _, field in
+                if field == nil && files.query.isEmpty { files.closeSearch() }
+            }
+            .onChange(of: files.query) { showResults() }
+            .onChange(of: files.searchScope) { showResults() }
+    }
+
+    /// The scopes on offer: State only in OpenTofu projects (ADR 0028).
+    private var scopes: [FilesStore.SearchScope] {
+        project.tofu.hasConfiguration ? FilesStore.SearchScope.allCases : [.files, .text]
+    }
+
+    private var placeholder: String {
+        switch files.searchScope {
+        case .files: "Search files or types"
+        case .text: "Search text"
+        case .state: "Search state: address, type or attr=value"
+        }
+    }
+
+    /// The query, the scope switch, the Text options and the close button.
+    private var queryRow: some View {
         HStack(spacing: 6) {
+            if files.searchScope == .text {
+                Button {
+                    files.toggleReplace()
+                } label: {
+                    Image(systemName: "chevron.right")
+                        .font(.system(size: 9, weight: .semibold))
+                        .rotationEffect(.degrees(files.showsReplace ? 90 : 0))
+                        .frame(width: Self.chevronWidth)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.borderless)
+                .foregroundStyle(.secondary)
+                .help(files.showsReplace ? "Hide Replace (⌥⌘F)" : "Show Replace (⌥⌘F)")
+                .accessibilityLabel("Replace")
+                .accessibilityAddTraits(files.showsReplace ? .isSelected : [])
+            }
             Image(systemName: "magnifyingglass")
                 .foregroundStyle(TitleBar.iconColor)
-            TextField(files.searchScope == .files ? "Search files or .tf" : "Search text", text: $files.query)
+                .frame(width: Self.iconWidth)
+            TextField(placeholder, text: $files.query)
                 .textFieldStyle(.plain)
                 .font(PaneStyle.chromeFont(size: TitleBar.itemFontSize))
-                .focused($focused)
+                .focused($focus, equals: .query)
                 .onKeyPress(.escape) {
                     files.closeSearch()
                     return .handled
@@ -61,13 +154,16 @@ private struct OpenSearchField: View {
                     return .handled
                 }
                 .onKeyPress(.tab) {
-                    files.searchScope = files.searchScope == .files ? .text : .files
+                    let scopes = scopes
+                    let next = ((scopes.firstIndex(of: files.searchScope) ?? -1) + 1) % scopes.count
+                    files.searchScope = scopes[next]
                     return .handled
                 }
-            if files.isIndexing || files.isSearchingText {
+            if files.isIndexing || files.isSearchingText
+                || (files.searchScope == .state && project.tofu.search?.isLoading == true) {
                 ProgressView().controlSize(.mini)
             }
-            ScopeSwitch(scope: $files.searchScope)
+            ScopeSwitch(scope: $files.searchScope, scopes: scopes)
             if files.searchScope == .text {
                 OptionToggle(symbol: "textformat", label: "Match Case", isOn: $files.caseSensitive)
                 OptionToggle(symbol: "chevron.left.forwardslash.chevron.right", label: "Regular Expression",
@@ -85,22 +181,56 @@ private struct OpenSearchField: View {
         .font(PaneStyle.chromeFont(size: TitleBar.itemFontSize - 0.5))
         .padding(.leading, 8)
         .padding(.trailing, 6)
-        .frame(minWidth: Self.minWidth, maxWidth: .infinity)
-        .frame(height: TitleBar.itemHeight + 2)
-        .background(.quaternary.opacity(0.6), in: .rect(cornerRadius: 6))
-        // The field is created by the request that opens it, so focus on
-        // appearing as well as on later requests.
-        .task { focused = true }
-        .onChange(of: files.searchFocusRequest) { focused = true }
-        .onChange(of: focused) { _, isFocused in
-            if !isFocused && files.query.isEmpty { files.closeSearch() }
+    }
+
+    /// The replacement and Replace All, lined up under the query. Return
+    /// replaces all (after asking); Escape hides the row.
+    private var replaceRow: some View {
+        HStack(spacing: 6) {
+            Color.clear.frame(width: Self.chevronWidth, height: 1)
+            Image(systemName: "arrow.2.squarepath")
+                .foregroundStyle(TitleBar.iconColor)
+                .frame(width: Self.iconWidth)
+            TextField(files.useRegex ? "Replace ($1 for a group)" : "Replace", text: $files.replacement)
+                .textFieldStyle(.plain)
+                .font(PaneStyle.chromeFont(size: TitleBar.itemFontSize))
+                .focused($focus, equals: .replace)
+                .onSubmit { project.replace(.all) }
+                .onKeyPress(.escape) {
+                    files.toggleReplace()
+                    return .handled
+                }
+            Button("Replace All") {
+                project.replace(.all)
+            }
+            .buttonStyle(.borderless)
+            .foregroundStyle(project.canReplace ? AnyShapeStyle(PaneStyle.accent) : AnyShapeStyle(.tertiary))
+            .disabled(!project.canReplace)
+            .help("Replace every match in the project (↩)")
         }
-        .onChange(of: files.query) { showResults() }
-        .onChange(of: files.searchScope) { showResults() }
+        .font(PaneStyle.chromeFont(size: TitleBar.itemFontSize - 0.5))
+        .padding(.leading, 8)
+        .padding(.trailing, 8)
+    }
+
+    /// The field's wash, on the title bar's background.
+    private static let fill = AnyShapeStyle(.quaternary.opacity(0.6))
+
+    /// A row's outline: rounded at the top, the bottom, or both, so the two
+    /// rows join into one panel.
+    private static func shape(top: Bool, bottom: Bool) -> UnevenRoundedRectangle {
+        UnevenRoundedRectangle(topLeadingRadius: top ? cornerRadius : 0,
+                               bottomLeadingRadius: bottom ? cornerRadius : 0,
+                               bottomTrailingRadius: bottom ? cornerRadius : 0,
+                               topTrailingRadius: top ? cornerRadius : 0,
+                               style: .continuous)
     }
 
     /// The results are in the Explorer, so it comes up once there is a query.
     private func showResults() {
+        // The State scope's search belongs to the OpenTofu store; an empty
+        // query (another scope) clears it.
+        project.tofu.searchStates(files.searchScope == .state ? files.query : "")
         let state = project.state
         if !files.query.isEmpty && (state.sidebarMode != .files || !state.sidebarVisible) {
             project.show(.files)
@@ -112,12 +242,13 @@ private struct OpenSearchField: View {
 /// side pane's title row marks what it shows.
 private struct ScopeSwitch: View {
     @Binding var scope: FilesStore.SearchScope
+    let scopes: [FilesStore.SearchScope]
 
     private static let shape = RoundedRectangle(cornerRadius: 4, style: .continuous)
 
     var body: some View {
         HStack(spacing: 0) {
-            ForEach(FilesStore.SearchScope.allCases, id: \.self) { option in
+            ForEach(scopes, id: \.self) { option in
                 Button {
                     scope = option
                 } label: {
@@ -132,7 +263,9 @@ private struct ScopeSwitch: View {
                 .accessibilityAddTraits(scope == option ? .isSelected : [])
             }
         }
-        .help("Search file names or the text in files (⇥ switches)")
+        .help(scopes.contains(.state)
+              ? "Search file names, the text in files, or OpenTofu state resources (⇥ switches)"
+              : "Search file names or the text in files (⇥ switches)")
     }
 }
 

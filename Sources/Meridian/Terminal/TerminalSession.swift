@@ -225,7 +225,10 @@ final class TerminalSessionView: LocalProcessTerminalView {
 
     // MARK: Menu
 
+    /// The terminal's right-click menu, shown as a popup by `ContextMenus`;
+    /// none while a program tracks the mouse, so the click reaches it.
     override func menu(for event: NSEvent) -> NSMenu? {
+        guard currentMouseMode == .off else { return nil }
         let menu = NSMenu()
         menu.allowsContextMenuPlugIns = false
         menu.automaticallyInsertsWritingToolsItems = false
@@ -250,16 +253,10 @@ final class TerminalSessionView: LocalProcessTerminalView {
         while menu.items.last?.isSeparatorItem == true { menu.removeItem(at: menu.items.count - 1) }
     }
 
-    /// Control-click is a right-click on the Mac; SwiftTerm's mouseDown
-    /// doesn't open menus, so handle it here unless a program is tracking
-    /// the mouse. Any click focuses the terminal, even when a program takes
-    /// the click.
+    /// Any click focuses the terminal, even when a program takes the
+    /// click. (Control-click opens the menu through `ContextMenus` before
+    /// it gets here.)
     override func mouseDown(with event: NSEvent) {
-        let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
-        if flags == .control, currentMouseMode == .off, let menu = menu(for: event) {
-            NSMenu.popUpContextMenu(menu, with: event, for: self)
-            return
-        }
         if window?.firstResponder !== self { window?.makeFirstResponder(self) }
         super.mouseDown(with: event)
     }

@@ -6,6 +6,10 @@ any resource quickly, even in states with thousands of resources.
 **Depends on:** 08 (JSON DOM and inspector), 09 (AWS context for
 backends)
 
+> **Done without Phase 09**, which was skipped: backends get the AWS
+> profile from `.meridian.toml` or the saved project state, as before.
+> Decisions are in [ADR 0028](../decisions/0028-opentofu-workspaces-and-state.md).
+
 ## Scope
 
 **In:** `MeridianTofu` (detection, workspace and state models), the Tofu
@@ -17,29 +21,29 @@ state tree with search, and the resource inspector with sensitive masking.
 
 ## Tasks
 
-- [ ] Root detection: folders with `*.tf`/`*.tofu` containing
+- [x] Root detection: folders with `*.tf`/`*.tofu` containing
       backend/provider/module blocks; `.meridian.toml` `[tofu] roots`
       override; nested roots listed; `tofu` missing handled.
-- [ ] Init state: detect a missing `.terraform` or lock mismatch and offer
+- [x] Init state: detect a missing `.terraform` or lock mismatch and offer
       `tofu init` (confirmed), run interactively in a terminal tab.
-- [ ] Workspaces: `tofu workspace list` / `show`. **View** sets
+- [x] Workspaces: `tofu workspace list` / `show`. **View** sets
       `TF_WORKSPACE` in the window context (Tofu pane `◇ staging`);
       **Switch for this folder** runs `tofu workspace select` after an
       alert explaining it affects all terminals; create and delete
       workspace (typed confirm).
-- [ ] State load: `tofu show -json` through `Exec` with the window context,
+- [x] State load: `tofu show -json` through `Exec` with the window context,
       cancellable, with progress, parsed into the lazy DOM; index by module
       address. Fallback to `tofu state list` plus on-demand `state show`.
-- [ ] State tree: modules › resources (`aws_s3_bucket.logs`,
+- [x] State tree: modules › resources (`aws_s3_bucket.logs`,
       `module.vpc.aws_subnet.private["a"]`), counts per module, type icons,
       and a search field (address, type, or `attr=value`) with
       highlighted matches.
-- [ ] Resource inspector: the JSON inspector component from 08 showing
+- [x] Resource inspector: the JSON inspector component from 08 showing
       attributes, dependencies and provider. Sensitive values (from
       `sensitive_values`) are masked with per-value reveal. Copy address,
       copy `tofu state show <addr>`, and "Open in Terminal" with that
       command.
-- [ ] Resource search in the title bar's search field (ADR 0023 leaves
+- [x] Resource search in the title bar's search field (ADR 0023 leaves
       room for it): a word shaped like a resource type or address
       (`aws_vpc`, `aws_vpc.main`, `module.net.aws_subnet`) searches the
       state of every detected root under the project folder (each root's
@@ -50,19 +54,26 @@ state tree with search, and the resource inspector with sensitive masking.
       block in the `.tf` source. Decide in an ADR whether this is a third
       scope ("Files | Text | State") or a prefix, and cache loaded states
       per root and workspace as the state tree does.
-- [ ] Refresh state button and cached state per workspace (memory only,
+      *A third scope, "State", in OpenTofu projects (ADR 0028).*
+- [x] Refresh state button and cached state per workspace (memory only,
       cleared on window close).
-- [ ] Tests: fixture states (nested modules, count/for_each, data sources,
+- [x] Tests: fixture states (nested modules, count/for_each, data sources,
       sensitive values, 5k resources) for index and search; detection
       fixtures.
 
 ## Acceptance criteria
 
-- [ ] A 5k-resource state is browsable within the budget after
+- [x] A 5k-resource state is browsable within the budget after
       `show -json` returns.
+      *Parsing, indexing and an `attr=value` search of 5k resources take
+      about 0.35 s in a debug test build (`indexesFiveThousandResourcesQuickly`).*
 - [ ] Viewing a workspace never changes `.terraform/environment`; switching
       does, only after confirmation.
+      *By construction (View only sets `TF_WORKSPACE`; select runs only
+      from the alert); awaits the manual check.*
 - [ ] Sensitive values never show unless revealed individually.
+      *Masking verified in the app and by tests; reveal by double-click
+      awaits the manual check.*
 
 ## Kickoff prompt
 

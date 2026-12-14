@@ -28,6 +28,18 @@ public struct EditorConfiguration: Equatable {
     public var indentUnit: String { TextEditing.indentUnit(tabWidth: tabWidth, insertSpaces: insertSpaces) }
 }
 
+/// A stretch of text underlined with a squiggle, in a problem's colour.
+public struct TextUnderline: Equatable {
+    /// UTF-16 offsets; an empty range marks the character there.
+    public var range: NSRange
+    public var color: NSColor
+
+    public init(range: NSRange, color: NSColor) {
+        self.range = range
+        self.color = color
+    }
+}
+
 /// The editor's `NSTextView`, always on TextKit 2 (ADR 0002).
 ///
 /// Everything a plain `NSTextView` gives for free stays: undo, the find
@@ -203,9 +215,72 @@ public final class CodeTextView: NSTextView {
 
     override public func drawBackground(in rect: NSRect) {
         super.drawBackground(in: rect)
-        guard let line = currentLineBand(), line.intersects(rect) else { return }
-        currentLineColor.setFill()
-        line.fill()
+        if let line = currentLineBand(), line.intersects(rect) {
+            currentLineColor.setFill()
+            line.fill()
+        }
+        drawUnderlines(in: rect)
+    }
+
+    // MARK: Underlines
+
+    /// Problems to underline with a squiggle (Phase 08), set by
+    /// `CodeEditorView.problems`. They are drawn with the background, under
+    /// the text, and only where they are on screen.
+    var underlines: [TextUnderline] = [] {
+        didSet { if underlines != oldValue { needsDisplay = true } }
+    }
+
+    private func drawUnderlines(in rect: NSRect) {
+        guard !underlines.isEmpty, let layout = textLayoutManager,
+              let content = layout.textContentManager as? NSTextContentStorage,
+              let string = textStorage?.string as NSString?,
+              let viewport = layout.textViewportLayoutController.viewportRange else { return }
+        let visible = viewport.nsRange(in: content)
+        let origin = textContainerOrigin
+        let area = rect.insetBy(dx: 0, dy: -4)
+        for underline in underlines {
+            let range = Self.drawableRange(underline.range, in: string)
+            guard NSIntersectionRange(range, visible).length > 0 || NSLocationInRange(range.location, visible),
+                  let start = content.location(content.documentRange.location, offsetBy: range.location),
+                  let end = content.location(start, offsetBy: range.length),
+                  let textRange = NSTextRange(location: start, end: end) else { continue }
+            underline.color.setStroke()
+            layout.enumerateTextSegments(in: textRange, type: .standard, options: []) { _, frame, _, _ in
+                let segment = frame.offsetBy(dx: origin.x, dy: origin.y)
+                if segment.intersects(area) {
+                    Self.squiggle(from: segment.minX, to: max(segment.maxX, segment.minX + 6), y: segment.maxY - 1.5).stroke()
+                }
+                return true
+            }
+        }
+    }
+
+    /// A point problem underlines the character there, or the one before
+    /// it at the end of a line.
+    private static func drawableRange(_ range: NSRange, in string: NSString) -> NSRange {
+        let length = string.length
+        let location = min(max(range.location, 0), length)
+        if range.length > 0 { return NSRange(location: location, length: min(range.length, length - location)) }
+        if location < length, string.character(at: location) != 0x0A { return NSRange(location: location, length: 1) }
+        if location > 0, string.character(at: location - 1) != 0x0A { return NSRange(location: location - 1, length: 1) }
+        return NSRange(location: location, length: 0)
+    }
+
+    /// A wavy line, as spelling and compiler errors are drawn.
+    private static func squiggle(from start: CGFloat, to end: CGFloat, y: CGFloat) -> NSBezierPath {
+        let path = NSBezierPath()
+        path.lineWidth = 1
+        let step: CGFloat = 2
+        var x = start
+        var up = true
+        path.move(to: NSPoint(x: x, y: y))
+        while x < end {
+            x += step
+            path.line(to: NSPoint(x: min(x, end), y: y + (up ? -1.5 : 0)))
+            up.toggle()
+        }
+        return path
     }
 
     /// The full-width rect of the paragraph holding the caret, in view

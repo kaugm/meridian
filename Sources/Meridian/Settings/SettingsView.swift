@@ -55,6 +55,16 @@ private struct GeneralSettings: View {
                      + "rebase replays your local commits on top of the upstream’s.")
                     .settingsFootnote()
             }
+            Section {
+                Toggle("Validate when saving a configuration file", isOn: $settings.tofuValidateOnSave)
+                Toggle("Format .tf files when saving", isOn: $settings.tofuFormatOnSave)
+            } header: {
+                Text("OpenTofu")
+            } footer: {
+                Text("Validate runs tofu validate in the file’s root module and shows what it finds in the editor "
+                     + "and the Problems popup. Format runs the file through tofu fmt before it is written.")
+                    .settingsFootnote()
+            }
         }
         .formStyle(.grouped)
     }

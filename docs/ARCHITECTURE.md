@@ -56,12 +56,13 @@ meridian/
 │   │                             TextFile (encodings, line endings, atomic save), RecoveryStore, ShellLaunch,
 │   │                             ProjectState persistence, FSEvents/FileWatcher, Notifier
 │   ├── MeridianSyntax/           SwiftTreeSitter wrapper, language registry, highlight/fold/outline queries
-│   ├── MeridianFormats/          JSON parser/DOM/formatter, YAML validation + re-indent, Markdown → HTML
+│   ├── MeridianFormats/          JSON parser/lazy DOM/formatter, YAML validation (Yams) + re-indent, outlines, Markdown → HTML
 │   ├── MeridianEditor/           TextKit 2 CodeEditor (AppKit), gutter, folding, highlighting bridge
 │   ├── MeridianGit/              GitService (via Exec), porcelain v2 + diff parsers, word diff, badges, (later) patch builder
 │   ├── MeridianAWS/              INI reader, profile model, STS/SSO, expiry
-│   └── MeridianTofu/             project detection, workspace, state/plan JSON models
-└── Tests/                        one test target per library; fixtures under Tests/Fixtures
+│   └── MeridianTofu/             root detection, init check, workspaces, state index and search,
+│                                 sensitive mask, source locator, TofuService (via Exec)
+└── Tests/                        one test target per library; fixtures beside each (e.g. MeridianTofuTests/Fixtures)
 ```
 
 **Rules**: library targets have **no SwiftUI dependency** except
@@ -88,7 +89,10 @@ editor at line:col) goes through `ProjectModel.open(_ location:)`.
   set an explicit path per tool, which wins over the search.
 - It applies the `ExecutionContext` (ADR 0004). For git it also sets
   `GIT_OPTIONAL_LOCKS=0` on background reads and `GIT_TERMINAL_PROMPT=0`.
-- It supports cancellation (SIGTERM, then SIGKILL after 2 s), timeouts and
+- It refuses `tofu`/`terraform` `apply` and `destroy` before launching
+  anything (`CommandGuard`, ADR 0029).
+- It supports cancellation (SIGTERM, then SIGKILL after 2 s; SIGINT first
+  with `interruptGrace`, as for `tofu plan`), timeouts and
   stderr capture; `stream` ends a line at `\n` or a lone `\r` (progress), with an `os_signpost` interval per command. A missing tool
   shows a friendly empty state (`ToolMissingView`) with an install hint;
   the app-wide `ToolStatusStore` caches lookups.
@@ -117,7 +121,7 @@ the `project` focused value. Help › Search finds any menu item for free.
 ### Confirmations
 
 - **Alert with Cancel as default** for discarding a file, deleting a
-  branch, `tofu fmt`, switching a workspace for a folder, and `tofu init`.
+  branch, `tofu fmt` (after its diff preview), switching a workspace for a folder, and `tofu init`.
 - **Typed confirmation sheet** (type the branch or file name) for discard
   all and deleting an unmerged branch.
 
@@ -178,7 +182,11 @@ to dirty buffers.
   files skipped, 1,000 matches at most) and lists matching lines in the
   tree's place. `MeridianCore.FileTypeQuery` splits type words (`.tf`)
   out of either scope's query and narrows the files to those types
-  (ADR 0023). Favorites appear as a section above the tree, saved per
+  (ADR 0023). In Text, a replace row under the field (ADR 0027) runs
+  `TextSearch.replace` over every file the search read: open tabs as one
+  undoable edit in the editor, other files through `TextFile` off the
+  main actor (`ProjectModel.replace`, in `Files/SearchReplace.swift`).
+  The search reads unsaved tabs' text in place of their files. Favorites appear as a section above the tree, saved per
   project and reordered by dragging.
 - Git badges (M/A/D/R/U and conflicted) come from the cached status
   snapshot, and roll up to parent folders.
@@ -207,7 +215,8 @@ after typing stops and at least every 30 s; a project opening with
 snapshots left over offers to restore them. Closing a tab, a window
 (`WindowCloseGuard`) or the app with unsaved changes asks first. Editing
 commands (Toggle Comment, Shift Right/Left) are responder-chain actions on
-`CodeTextView`; Find uses the native `NSTextFinder` bar.
+`CodeTextView`. Find is the title bar's search field (ADR 0027); Find
+Next/Previous use `NSTextFinder` with the find pasteboard.
 
 **Highlighting** (ADR 0003). `MeridianSyntax.SyntaxHighlighter` keeps one
 tree-sitter tree per buffer: files up to 256 KB parse on the main actor
@@ -223,10 +232,15 @@ undo. When the tree changes, the changed range is recoloured; the visible
 lines in it are redrawn at once. Colours are ayu's light and dark token
 colours (`SyntaxTheme` from the `Ayu` palette, ADR 0009).
 
-JSON/YAML tools appear in an **editor toolbar strip** and the **Format
-menu**: Validate, Format, Minify, Re-indent, Fold all / Unfold all, and Go
-to key… (a popover listing key paths). Diagnostics appear in the gutter, as
-underlines, and in a **Problems** popover.
+JSON/YAML tools (ADR 0026) are in the **Format menu** and the editor's
+context menu: Validate, Format Document, Minify, Re-indent and Inspect
+JSON; Go › Go to Key… opens a popup of key paths with values. Buffers are
+checked off the main actor on load and 300 ms after typing
+(`MeridianFormats`: `JSONParser`, `YAMLValidator`); the `Diagnostic`s
+show as coloured gutter numbers, squiggles, and in `ProblemsStore`, whose
+status bar counts open the Problems popup. JSON files from 8 MB open in
+the JSON inspector (an outline over the lazy `JSONDocument`); multi-document
+YAML gets a document item in the status bar.
 
 ### Terminal
 
@@ -318,26 +332,43 @@ underlines, and in a **Problems** popover.
 
 ### Tofu
 
-- **Detection**: root modules (`*.tf`/`*.tofu`), several per repo, listed
-  in the Tofu sidebar. Overrides can come from `.meridian.toml`.
-- **Workspaces**: `tofu workspace list/show`. Viewing a workspace is scoped
-  with `TF_WORKSPACE`; switching it for the folder is a separate, confirmed
-  action.
+- **Detection** (`TofuRootFinder`): root modules (a backend, provider
+  block or module calls, or `.terraform`; not folders only called as local
+  modules), several per repo, chosen in the Tofu pane. `.meridian.toml`'s
+  `[tofu] roots` replaces the search. `TofuInitStatus` decides from the
+  files, or from tofu's errors, when `tofu init` is needed; it runs in a
+  terminal tab after asking.
+- **Workspaces**: `tofu workspace list` (run without `TF_WORKSPACE`).
+  Viewing a workspace is scoped with `TF_WORKSPACE` **per root**
+  (`ProjectState.tofuWorkspaces`; the window's context carries the shown
+  root's); switching it for the folder is a separate, confirmed action
+  (ADR 0028).
 - **State**: `tofu show -json` (one process), parsed into a lazy DOM and
-  indexed by module path. The tree groups resources by module, with
-  search/filter by address, type or attribute value. An attribute view uses
-  the JSON outline component, with sensitive values masked. If that fails,
-  it falls back to `tofu state list` plus `state show`.
-- **Validate/fmt**: `tofu validate -json` produces clickable problems that
-  open the editor at the range. `tofu fmt -check -diff` shows a diff preview
-  before a confirmed `tofu fmt`.
-- **Plan**: `tofu plan -out=<session tmp> -input=false` with streamed
-  output in a sheet, then `tofu show -json plan` drives a structured view
-  grouped by create / update / replace / destroy / read (`+ ~ ± −`). It has
-  a summary bar, attribute-level before/after diffs and masked sensitive
-  values. A notification fires on completion when the window is in the
-  background. **There is no apply action anywhere.** *Save plan…* and
-  *Copy apply command* (for a saved plan) are the hand-off to the terminal.
+  indexed by module path (`TofuState`), cached per root and workspace in
+  memory. The tree (an `NSOutlineView`) groups resources by module, with
+  search/filter by address, type or `attr=value`. The resource shows in
+  the editor area in the JSON inspector, with sensitive values masked
+  (`SensitiveMask`) until revealed one by one. If `show -json` can't be
+  used, it falls back to `tofu state list` plus `state show`. The title
+  bar's search has a State scope over every root's state (ADR 0028).
+- **Validate/fmt** (ADR 0029): `tofu validate -json` becomes
+  `Diagnostic`s filed in `ProblemsStore` under the `.tofu` origin (kept
+  apart from the editor's live checks), shown in the gutter of open
+  buffers and the Problems popup, which opens the file at the range.
+  `tofu fmt -check -diff -recursive` is previewed file by file in the
+  inline diff view before a confirmed `tofu fmt -recursive`; Format
+  Document runs a `.tf` buffer through `tofu fmt -`.
+- **Plan** (ADR 0029): `tofu plan -out=<window's plan folder> -input=false`
+  streamed into a sheet in tofu's colours (`ANSIText`), Cancel as SIGINT
+  then SIGTERM; then `tofu show -json plan` (`TofuPlan`, `TofuAttributeDiff`)
+  drives a structured view grouped by module or by replace / destroy /
+  update / create / read (`± − ~ + ≤`). It has a summary bar,
+  attribute-level before/after diffs and masked sensitive values. A
+  notification fires on completion when the app is in the background.
+  **There is no apply action anywhere**: `CommandGuard` makes `Exec` and
+  the terminal refuse `tofu apply`/`destroy`, and tests enforce it.
+  *Save plan…* and *Copy apply command* (for a saved plan) are the
+  hand-off to the terminal. Plan files are deleted when the window closes.
 
 ## 5. Performance budget
 
@@ -361,7 +392,7 @@ Instruments.
 | [SwiftTerm](https://github.com/migueldeicaza/SwiftTerm) | embedded terminal | Already proven in vtx. |
 | [swift-cmark](https://github.com/swiftlang/swift-cmark) | Markdown → HTML | Already in vtx. |
 | [SwiftTreeSitter](https://github.com/ChimeHQ/SwiftTreeSitter) + grammar packages | highlighting, folding, outline | C code, +1–3 MB. Standard choice for Swift editors. tree-sitter-yaml is pinned to 0.7.0: from 0.7.1 its manifest leaves out the external scanner when built as a dependency. |
-| [Yams](https://github.com/jpsim/Yams) | YAML validation | libyaml (C). Used for validation only, never for re-serializing. |
+| [Yams](https://github.com/jpsim/Yams) | YAML validation and outlines | libyaml (C). Used to check and read YAML, never to write it. MeridianFormats only. |
 | TOMLDecoder (pure Swift) | `.meridian.toml` | Small, Codable. |
 
 Not used: TCA, CodeEditSourceEditor, STTextView, Sparkle (no distribution

@@ -38,8 +38,13 @@ public struct ProjectState: Codable, Equatable, Sendable {
     public var paneWidth: Double
     /// The profile picked for this project, overriding `.meridian.toml`'s default.
     public var awsProfile: String?
-    /// The tofu workspace being viewed (`TF_WORKSPACE`), per ADR 0004.
-    public var tofuWorkspace: String?
+    /// The tofu workspace viewed in each root module (`TF_WORKSPACE`, ADR
+    /// 0004), keyed by the root's path relative to the project ("" for the
+    /// project folder). Builds before Phase 10 kept one `tofuWorkspace`
+    /// for the whole window; it is no longer read, since it named no root.
+    public var tofuWorkspaces: [String: String]
+    /// The root module the OpenTofu pane shows, by the same relative path.
+    public var tofuRoot: String?
     /// Favorite files and folders (relative paths), in the user's order.
     public var favorites: [String]
     /// View › Show Ignored Files.
@@ -57,7 +62,8 @@ public struct ProjectState: Codable, Equatable, Sendable {
         terminalVisible: Bool = false,
         paneWidth: Double = ProjectState.defaultPaneWidth,
         awsProfile: String? = nil,
-        tofuWorkspace: String? = nil,
+        tofuWorkspaces: [String: String] = [:],
+        tofuRoot: String? = nil,
         favorites: [String] = [],
         showIgnored: Bool = false,
         openFiles: [String] = [],
@@ -69,7 +75,8 @@ public struct ProjectState: Codable, Equatable, Sendable {
         self.terminalVisible = terminalVisible
         self.paneWidth = paneWidth
         self.awsProfile = awsProfile
-        self.tofuWorkspace = tofuWorkspace
+        self.tofuWorkspaces = tofuWorkspaces
+        self.tofuRoot = tofuRoot
         self.favorites = favorites
         self.showIgnored = showIgnored
         self.openFiles = openFiles
@@ -98,7 +105,8 @@ public struct ProjectState: Codable, Equatable, Sendable {
         // over the other; the terminal, the one opened last, wins.
         if terminalVisible { sidebarVisible = false }
         awsProfile = try c.decodeIfPresent(String.self, forKey: .awsProfile)
-        tofuWorkspace = try c.decodeIfPresent(String.self, forKey: .tofuWorkspace)
+        tofuWorkspaces = try c.decodeIfPresent([String: String].self, forKey: .tofuWorkspaces) ?? [:]
+        tofuRoot = try c.decodeIfPresent(String.self, forKey: .tofuRoot)
         favorites = try c.decodeIfPresent([String].self, forKey: .favorites) ?? []
         showIgnored = try c.decodeIfPresent(Bool.self, forKey: .showIgnored) ?? defaults.showIgnored
         openFiles = try c.decodeIfPresent([String].self, forKey: .openFiles) ?? []

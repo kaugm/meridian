@@ -1,0 +1,36 @@
+# Deployment for the api
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: api   # trailing comment
+  labels: &labels
+    app: api
+    tier: backend
+spec:
+  replicas: 3
+  selector:
+    matchLabels: *labels
+  template:
+    metadata:
+      labels:
+        <<: *labels
+    spec:
+      containers:
+        - name: api
+          image: "nginx:1.27"
+          args: [--port, "8080",
+                 {a: 1}]
+          command:
+          - /bin/sh
+          - -c
+          - |
+            echo hello
+              indented more
+
+            echo after blank
+          env:
+            # comment before an item
+            - name: MODE
+              value: >-
+                folded text
+                continues

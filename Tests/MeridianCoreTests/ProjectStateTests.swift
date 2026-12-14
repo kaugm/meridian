@@ -27,8 +27,19 @@ import Testing
         state.awsProfile = "dev"
         state.openFiles = ["main.tf", "/etc/hosts"]
         state.selectedFile = "main.tf"
+        state.tofuWorkspaces = ["envs/prod": "staging", "": "qa"]
+        state.tofuRoot = "envs/prod"
         try store.save(state)
         #expect(store.load(for: path) == state)
+    }
+
+    /// Before Phase 10 the window viewed one workspace for every root; it
+    /// named no root, so it is dropped rather than guessed at.
+    @Test func dropsTheWindowWideWorkspace() throws {
+        let json = #"{"path":"/p","tofuWorkspace":"staging"}"#
+        let state = try JSONDecoder().decode(ProjectState.self, from: Data(json.utf8))
+        #expect(state.tofuWorkspaces.isEmpty)
+        #expect(state.tofuRoot == nil)
     }
 
     @Test func missingFileGivesDefaults() throws {

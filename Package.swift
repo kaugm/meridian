@@ -54,6 +54,10 @@ let package = Package(
         .package(url: "https://github.com/tree-sitter-grammars/tree-sitter-markdown", from: "0.5.4"),
         .package(url: "https://github.com/camdencheek/tree-sitter-dockerfile", from: "0.2.0"),
         .package(url: "https://github.com/tree-sitter-grammars/tree-sitter-toml", from: "0.7.0"),
+        // YAML validation (ARCHITECTURE §6, ADR 0003): libyaml's exact
+        // positions, multi-document streams and duplicate keys. Used to
+        // check and read YAML, never to write it. MeridianFormats only.
+        .package(url: "https://github.com/jpsim/Yams", from: "5.1.0"),
     ],
     targets: [
         .executableTarget(
@@ -73,9 +77,22 @@ let package = Package(
         // Runs git through `Exec` (ADR 0004). Core is the base library,
         // not a feature library, so this keeps features apart.
         case "MeridianGit": .target(name: name, dependencies: ["MeridianCore"])
+        // Diagnostics use Core's `Diagnostic`, shared with tofu validate.
+        case "MeridianFormats": .target(name: name, dependencies: [
+            "MeridianCore", .product(name: "Yams", package: "Yams"),
+        ])
+        // Reads `tofu show -json` into Formats' lazy JSON DOM and runs tofu
+        // through Core's `Exec`. Formats is a shared base library like
+        // Core, not a feature, so feature libraries still stay apart.
+        case "MeridianTofu": .target(name: name, dependencies: ["MeridianCore", "MeridianFormats"])
         default: .target(name: name)
         }
     }
-    + libraries.map { .testTarget(name: "\($0)Tests", dependencies: [.target(name: $0)]) },
+    + libraries.map { name in
+        // The YAML re-indent golden files and the tofu state fixtures are
+        // read through `#filePath`, not shipped as resources.
+        .testTarget(name: "\(name)Tests", dependencies: [.target(name: name)],
+                    exclude: ["MeridianFormats": ["Golden"], "MeridianTofu": ["Fixtures"]][name] ?? [])
+    },
     swiftLanguageModes: [.v6]
 )

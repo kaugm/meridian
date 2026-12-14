@@ -1,4 +1,4 @@
-import Foundation
+import AppKit
 import MeridianCore
 import os
 
@@ -36,7 +36,12 @@ final class FilesStore {
     var selection: String?
     /// The search field's text; changing it searches again after a short pause.
     var query = "" {
-        didSet { if query != oldValue { scheduleFilter() } }
+        didSet {
+            if query != oldValue {
+                replaceNotice = nil
+                scheduleFilter()
+            }
+        }
     }
     /// What the search field looks for: file names, filtering the tree, or
     /// text in the files, listing matching lines in its place.
@@ -60,6 +65,27 @@ final class FilesStore {
     var showsTextSearch: Bool {
         searchScope == .text && !query.trimmingCharacters(in: .whitespaces).isEmpty
     }
+    /// Whether the Text scope's replace row shows under the field (ADR
+    /// 0027). Opened by the field's chevron or Search and Replace
+    /// (Option-Command-F); it only shows in the Text scope.
+    var isReplaceOpen = false
+    /// The replace row's text: literal, or a template with `$1` capture
+    /// groups when the regular-expression toggle is on.
+    var replacement = ""
+    /// The replace row is open and the field is on Text.
+    var showsReplace: Bool { isReplaceOpen && searchScope == .text }
+    /// The query and files of the text search on screen, which a replace
+    /// works through: every file the search read, not only the first
+    /// `TextSearch.matchLimit` matches it lists. Nil while none ran.
+    private(set) var lastTextSearch: (query: TextSearch.Query, paths: [String])?
+    /// What the last replace did ("Replaced 12 matches in 3 files"), shown
+    /// over the results until the query changes.
+    var replaceNotice: String?
+    /// Incremented to focus the replace row's field.
+    private(set) var replaceFocusRequest = 0
+    /// The text of tabs with unsaved edits, by path, which the text search
+    /// reads in place of the files on disk (set by `ProjectModel`).
+    @ObservationIgnored var unsavedTexts: @MainActor () -> [String: String] = { [:] }
     /// Building the filter's index (the first filter in a big project).
     private(set) var isIndexing = false
     /// Why the root folder couldn't be listed, if it couldn't.
@@ -337,27 +363,59 @@ final class FilesStore {
 
     // MARK: Search
 
-    /// The search field's two scopes (ADR 0015).
+    /// The search field's scopes (ADR 0015): file names, text, and in
+    /// OpenTofu projects the resources in their states (ADR 0028), which
+    /// `TofuStore` searches; the Explorer shows its results.
     enum SearchScope: String, CaseIterable, Sendable {
-        case files, text
+        case files, text, state
 
-        var title: String { self == .files ? "Files" : "Text" }
+        var title: String {
+            switch self {
+            case .files: "Files"
+            case .text: "Text"
+            case .state: "State"
+            }
+        }
     }
 
-    /// The magnifying glass (`scope` nil: the last scope used), View ›
-    /// Search Files (Command-P) and Search Text in Files
-    /// (Shift-Command-F): opens the field in the title bar and focuses it.
+    /// The magnifying glass with `scope` nil, the last scope used; Edit ›
+    /// Find › Find (Command-F) and View › Search Text in Files
+    /// (Shift-Command-F) on Text; View › Search Files (Command-P) on
+    /// Files: opens the field in the title bar and focuses it.
     func openSearch(_ scope: SearchScope?) {
         if let scope { searchScope = scope }
         isSearchOpen = true
         searchFocusRequest += 1
     }
 
+    /// Edit › Find › Search and Replace (Option-Command-F): the field on
+    /// Text with the replace row open, the query focused when empty and
+    /// the replacement otherwise.
+    func openReplace() {
+        searchScope = .text
+        isSearchOpen = true
+        isReplaceOpen = true
+        if query.isEmpty { searchFocusRequest += 1 } else { replaceFocusRequest += 1 }
+    }
+
+    /// The field's chevron: shows or hides the replace row.
+    func toggleReplace() {
+        isReplaceOpen.toggle()
+        if isReplaceOpen { replaceFocusRequest += 1 } else { searchFocusRequest += 1 }
+    }
+
     /// The field's x, Escape, or focus leaving an empty field: clears the
-    /// search, so the tree comes back, and shows the glass again.
+    /// search, so the tree comes back, and shows the glass again. The
+    /// replacement text is kept for next time; the row closes.
     func closeSearch() {
         query = ""
         isSearchOpen = false
+        isReplaceOpen = false
+    }
+
+    /// Searches again now, after a replace changed the text.
+    func rerunSearch() {
+        scheduleFilter(immediately: true)
     }
 
     /// Down in the search field: the tree takes the keyboard, so the arrows
@@ -378,6 +436,9 @@ final class FilesStore {
         }
         let parsed = FileTypeQuery(trimmed)
         switch searchScope {
+        case .state:
+            filterRows = nil
+            clearTextSearch()
         case .files:
             clearTextSearch()
             scheduleNameFilter(parsed, immediately: immediately)
@@ -393,6 +454,7 @@ final class FilesStore {
     }
 
     private func clearTextSearch() {
+        lastTextSearch = nil
         textResult = nil
         textSearchError = nil
         isSearchingText = false
@@ -425,23 +487,37 @@ final class FilesStore {
             guard !Task.isCancelled else { return }
             let root = root
             let visibility = tree.visibility
-            let work = Task.detached(priority: .userInitiated) { () -> Result<TextSearch.Result, any Error> in
+            let overrides = unsavedTexts()
+            let work = Task.detached(priority: .userInitiated) { () -> ([String], Result<TextSearch.Result, any Error>) in
                 var paths = index.files.filter { types.accepts(Self.name(of: $0)) && Self.isShown($0, visibility) }
                 if types.hasTypes { paths += Self.ignoredFiles(of: types, visibility).sorted() }
-                return Result { try TextSearch.run(root: root, paths: paths, query: query) }
+                return (paths, Result { try TextSearch.run(root: root, paths: paths, query: query, overrides: overrides) })
             }
-            let outcome = await withTaskCancellationHandler { await work.value } onCancel: { work.cancel() }
+            let (paths, outcome) = await withTaskCancellationHandler { await work.value } onCancel: { work.cancel() }
             guard !Task.isCancelled else { return }
             isSearchingText = false
             switch outcome {
             case .success(let result):
                 textResult = result
                 textSearchError = nil
+                lastTextSearch = (query, paths)
+                if !query.isRegex { Self.shareFindString(query.text) }
             case .failure:
                 textResult = nil
                 textSearchError = "Not a valid regular expression"
+                lastTextSearch = nil
             }
         }
+    }
+
+    /// Puts a plain-text query on the system's find pasteboard, as Mac
+    /// find fields do, so Find Next (Command-G) steps through it in the
+    /// open file and other apps' find fields start from it.
+    private static func shareFindString(_ text: String) {
+        let pasteboard = NSPasteboard(name: .find)
+        guard pasteboard.string(forType: .string) != text else { return }
+        pasteboard.clearContents()
+        pasteboard.setString(text, forType: .string)
     }
 
     /// The whole-project index, built on first use: git's file list in a

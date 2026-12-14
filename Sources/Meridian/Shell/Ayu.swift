@@ -41,6 +41,8 @@ enum Ayu {
     static let vcsAdded = Swatch(light: 0x6CBF43FF, dark: 0x7FD962FF)          // gitDecoration.untracked, editorGutter.added
     static let vcsModified = Swatch(light: 0x478ACCFF, dark: 0x73B8FFFF)       // gitDecoration.modified, editorGutter.modified
     static let vcsRemoved = Swatch(light: 0xFF7383FF, dark: 0xF26D78FF)        // gitDecoration.deleted, editorGutter.deleted
+    static let error = Swatch(light: 0xE65050FF, dark: 0xD95757FF)             // editorError.foreground
+    static let warning = Swatch(light: 0xF29718FF, dark: 0xE6B450FF)           // editorWarning.foreground
 
     // MARK: Syntax (tokenColors)
 

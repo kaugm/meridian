@@ -1,6 +1,8 @@
 import MeridianCore
 import MeridianEditor
+import MeridianFormats
 import MeridianGit
+import MeridianTofu
 import SwiftUI
 
 /// The thin bar along the bottom of the window, laid out as VS Code's
@@ -31,11 +33,14 @@ struct StatusBar: View {
         HStack(spacing: 14) {
             branch
             syncStatus
-            ProblemCounts(problems: project.problems)
+            ProblemCounts(project: project)
             Spacer(minLength: 8)
             tofuWorkspace
             awsProfile
             if let buffer = textBuffer {
+                if let documents = buffer.analysis?.documents, documents.count > 1 {
+                    DocumentItem(buffer: buffer, documents: documents)
+                }
                 CaretStatus(buffer: buffer)
                 FormatMenus(buffer: buffer, settings: app.settings)
             }
@@ -81,23 +86,39 @@ struct StatusBar: View {
     }
 
     /// In projects with OpenTofu configuration, the cube and the workspace
-    /// the window's commands use: "default", or the workspace it views
+    /// the window's commands use in the OpenTofu pane's root: the folder's
+    /// selected one (`.terraform/environment`), or the workspace viewed
     /// through `TF_WORKSPACE` in orange (ADR 0004), since terminals opened
-    /// earlier may be on another. Like the AWS profile it only reports
-    /// (ADR 0016); the pane's OpenTofu tab opens the Tofu pane (ADR 0019).
+    /// earlier may be on another; "init needed" in orange when the root
+    /// must be initialized first (Phase 10). Like the AWS profile it only
+    /// reports (ADR 0016); the pane's OpenTofu tab opens the Tofu pane (ADR 0019).
     @ViewBuilder private var tofuWorkspace: some View {
-        if project.tofu.hasConfiguration {
-            let workspace = project.executionContext.tofuWorkspace
+        let tofu = project.tofu
+        if tofu.hasConfiguration {
+            let root = tofu.selectedRoot
+            let viewed = tofu.viewedWorkspace
+            let needsInit = root.map { tofu.status(of: $0).initStatus != .ready } ?? false
+            let name = root.map { tofu.workspace(of: $0) } ?? TofuWorkspaces.defaultName
             HStack(spacing: 4) {
                 ModeGlyph.tofu.icon(size: 12)
-                Text(workspace ?? "default")
+                Text(name)
                     .lineLimit(1)
-                    .foregroundStyle(workspace == nil ? AnyShapeStyle(.secondary) : AnyShapeStyle(.orange))
+                    .foregroundStyle(viewed == nil ? AnyShapeStyle(.secondary) : AnyShapeStyle(.orange))
+                if needsInit {
+                    Text("init needed").foregroundStyle(.orange).lineLimit(1)
+                }
             }
-            .help(workspace.map { "OpenTofu workspace \($0), viewed in this window through TF_WORKSPACE." }
-                  ?? "OpenTofu workspace: default")
+            .help(helpText(root: root, workspace: name, viewed: viewed != nil, needsInit: needsInit))
             .accessibilityElement(children: .combine)
         }
+    }
+
+    private func helpText(root: TofuRoot?, workspace: String, viewed: Bool, needsInit: Bool) -> String {
+        var text = root.map { "OpenTofu root \($0.displayName): " } ?? "OpenTofu: "
+        text += viewed ? "viewing workspace \(workspace) in this window through TF_WORKSPACE."
+                       : "workspace \(workspace)."
+        if needsInit { text += " It needs tofu init (see the OpenTofu pane)." }
+        return text
     }
 
     /// The AWS profile this window's commands and new terminals use, or
@@ -170,28 +191,101 @@ struct StatusBar: View {
     }
 }
 
-/// The project's error and warning counts, VS Code's problems item. The
-/// counts come from `ProblemsStore`, which later phases fill.
+/// The project's error and warning counts, VS Code's problems item. A
+/// click opens the Problems popup: each open file's problems, which jump
+/// to their place (ADR 0026). `ProblemsStore` holds them; YAML and JSON
+/// checks fill it now, `tofu validate` in Phase 11.
 private struct ProblemCounts: View {
-    let problems: ProblemsStore
+    let project: ProjectModel
 
     var body: some View {
-        HStack(spacing: 8) {
-            HStack(spacing: 3) {
-                Image(systemName: "xmark.circle")
-                Text("\(problems.errorCount)").monospacedDigit()
-            }
-            HStack(spacing: 3) {
-                Image(systemName: "exclamationmark.triangle")
-                Text("\(problems.warningCount)").monospacedDigit()
+        let problems = project.problems
+        StatusMenuButton(sections: { ProblemsPopup.sections(project) }, anchor: problems.anchor) {
+            HStack(spacing: 8) {
+                HStack(spacing: 3) {
+                    Image(systemName: "xmark.circle")
+                    Text("\(problems.errorCount)").monospacedDigit()
+                }
+                HStack(spacing: 3) {
+                    Image(systemName: "exclamationmark.triangle")
+                    Text("\(problems.warningCount)").monospacedDigit()
+                }
             }
         }
+        .fixedSize()
         .lineLimit(1)
         .help(problems.errorCount + problems.warningCount == 0
-              ? "No problems found. YAML, JSON and OpenTofu checks arrive with Phases 08 and 11."
-              : "\(problems.errorCount) errors, \(problems.warningCount) warnings")
+              ? "No problems in the open YAML and JSON files"
+              : "\(problems.errorCount) errors, \(problems.warningCount) warnings. Click to list them.")
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("\(problems.errorCount) errors, \(problems.warningCount) warnings")
+    }
+}
+
+/// The rows of the Problems popup, built when it opens.
+@MainActor enum ProblemsPopup {
+    /// The most rows it lists; the popup is a menu, not a report.
+    static let limit = 40
+
+    static func sections(_ project: ProjectModel) -> [StatusMenuSection] {
+        let files = project.problems.files
+        guard !files.isEmpty else {
+            return [StatusMenuSection(items: [.info("No problems", detail: "in open files and the last tofu validate")])]
+        }
+        var sections: [StatusMenuSection] = []
+        var shown = 0
+        let total = files.reduce(0) { $0 + $1.diagnostics.count }
+        for file in files where shown < limit {
+            let rows = file.diagnostics.prefix(limit - shown).map { diagnostic in
+                StatusMenuItem(
+                    title: truncate(diagnostic.message, 72), detail: "\(diagnostic.line):\(diagnostic.column)",
+                    key: "\(file.path):\(diagnostic.line):\(diagnostic.column):\(diagnostic.message)",
+                    icon: diagnostic.severity == .error
+                        ? ("xmark.circle.fill", Color(nsColor: Ayu.error.color))
+                        : ("exclamationmark.triangle.fill", Color(nsColor: Ayu.warning.color))
+                ) {
+                    project.open(file.path, line: diagnostic.line, column: diagnostic.column)
+                }
+            }
+            shown += rows.count
+            sections.append(StatusMenuSection(title: file.path, items: rows))
+        }
+        if shown < total {
+            sections.append(StatusMenuSection(items: [.info("\(total - shown) more", detail: "Go › Next Problem")]))
+        }
+        return sections
+    }
+
+    private static func truncate(_ text: String, _ length: Int) -> String {
+        text.count > length ? text.prefix(length - 1) + "…" : text
+    }
+}
+
+/// In a YAML file with several documents (a Kubernetes bundle), the
+/// document the caret is in, "Deployment/api"; a click lists them all to
+/// jump to. Meridian has no breadcrumbs bar, so this status item is where
+/// the document list lives (ADR 0026).
+private struct DocumentItem: View {
+    let buffer: Buffer
+    let documents: [YAMLDocumentInfo]
+
+    var body: some View {
+        let current = documents.last { $0.line <= buffer.cursor.line } ?? documents[0]
+        StatusMenuButton {
+            [StatusMenuSection(title: "\(documents.count) Documents", items: documents.map { document in
+                StatusMenuItem(title: document.title, detail: "Ln \(document.line)",
+                               isChecked: document.index == current.index, key: "doc:\(document.index)") {
+                    buffer.editorView?.goTo(line: document.line)
+                }
+            })]
+        } label: {
+            HStack(spacing: 4) {
+                Image(systemName: "doc.on.doc")
+                Text(current.title).lineLimit(1)
+            }
+        }
+        .fixedSize()
+        .help("Document \(current.index + 1) of \(documents.count). Click to jump to another.")
     }
 }
 

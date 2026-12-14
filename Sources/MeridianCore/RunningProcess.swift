@@ -98,9 +98,10 @@ final class RunningProcess: @unchecked Sendable {
     }
 
     /// Asks the process to stop: SIGTERM now, SIGKILL if it is still running
-    /// after `killGrace`. Safe to call more than once, before `start`, or
-    /// after the process exited.
-    func stop(_ cause: StopCause) {
+    /// after `killGrace`. With `interruptGrace`, SIGINT comes first and
+    /// SIGTERM only once that much time has passed. Safe to call more than
+    /// once, before `start`, or after the process exited.
+    func stop(_ cause: StopCause, interruptGrace: Duration? = nil) {
         let shouldSignal = lock.withLock { () -> Bool in
             // A process that already exited finished on its own terms.
             guard stopCause == nil, !terminated else { return false }
@@ -109,6 +110,20 @@ final class RunningProcess: @unchecked Sendable {
         }
         guard shouldSignal, process.isRunning else { return }
         let pid = process.processIdentifier
+        guard let interruptGrace else {
+            terminate(pid)
+            return
+        }
+        process.interrupt()
+        Task.detached { [weak self] in
+            try? await Task.sleep(for: interruptGrace)
+            guard let self, self.process.isRunning, self.process.processIdentifier == pid else { return }
+            self.terminate(pid)
+        }
+    }
+
+    /// SIGTERM, then SIGKILL after `killGrace`.
+    private func terminate(_ pid: Int32) {
         process.terminate()
         Task.detached { [weak self] in
             try? await Task.sleep(for: RunningProcess.killGrace)

@@ -121,11 +121,14 @@ enum MeridianCommands {
     static let shiftLeft = editorAction("edit.shiftLeft", "Shift Left", shortcut: .init("["),
                                         #selector(CodeTextView.outdentLines(_:)))
 
-    /// Edit › Find: the native find bar of the selected editor (which gets
-    /// focus first, so Command-F works from the file tree too).
+    /// Edit › Find: Command-F opens the title bar's search field on Text
+    /// (ADR 0027), which replaces the native find bar; Option-Command-F
+    /// opens it with the replace row too. Find Next and Previous still step
+    /// through the selected editor with `NSTextFinder`, which reads the
+    /// find pasteboard the Text search fills.
     static let find: [MeridianAction] = [
-        findAction("edit.find", "Find…", .init("f"), .showFindInterface),
-        findAction("edit.replace", "Find and Replace…", .init("f", modifiers: [.command, .option]), .showReplaceInterface),
+        findText,
+        searchAndReplace,
         findAction("edit.findNext", "Find Next", .init("g"), .nextMatch),
         findAction("edit.findPrevious", "Find Previous", .init("g", modifiers: [.command, .shift]), .previousMatch),
         findAction("edit.useSelection", "Use Selection for Find", .init("e"), .setSearchString),
@@ -212,6 +215,22 @@ enum MeridianCommands {
         systemImage: "magnifyingglass",
         isEnabled: { $0.project != nil }
     ) { $0.project?.files.openSearch(nil) }
+    /// Edit › Find › Find (Command-F): the field on Text, whatever scope it
+    /// last used, as Find is for text (ADR 0027).
+    static let findText = MeridianAction(
+        "edit.find", "Find",
+        systemImage: "text.magnifyingglass",
+        shortcut: .init("f"),
+        isEnabled: { $0.project != nil }
+    ) { $0.project?.files.openSearch(.text) }
+    /// Edit › Find › Search and Replace (Option-Command-F): the field on
+    /// Text with its replace row open (ADR 0027).
+    static let searchAndReplace = MeridianAction(
+        "view.searchAndReplace", "Search and Replace",
+        systemImage: "arrow.2.squarepath",
+        shortcut: .init("f", modifiers: [.command, .option]),
+        isEnabled: { $0.project != nil }
+    ) { $0.project?.files.openReplace() }
     static let wrapLines = MeridianAction(
         "view.wrapLines", "Wrap Lines",
         isChecked: { $0.app.settings.wrapLines }
@@ -252,9 +271,29 @@ enum MeridianCommands {
         "go.line", "Go to Line…", shortcut: .init("l"),
         isEnabled: { $0.project?.editor.selected?.content == .text }
     ) { $0.project?.editor.showGoToLine() }
-    static let goToKey = MeridianAction("go.key", "Go to Key…", phase: 8)
-    static let nextProblem = MeridianAction("go.nextProblem", "Next Problem", shortcut: .init("'"), phase: 8)
-    static let previousProblem = MeridianAction("go.previousProblem", "Previous Problem", shortcut: .init("'", modifiers: [.command, .shift]), phase: 8)
+    /// Shift-Command-O, as Xcode's Open Quickly and VS Code's Go to Symbol
+    /// in Editor; neither macOS nor the terminal uses it.
+    static let goToKey = MeridianAction(
+        "go.key", "Go to Key…", shortcut: .init("o", modifiers: [.command, .shift]),
+        isEnabled: { context in
+            guard let buffer = context.project?.editor.selected else { return false }
+            return buffer.dataFormat != nil && buffer.content == .text && !buffer.isInspecting
+        }
+    ) { $0.project?.showKeyFinder() }
+    static let nextProblem = MeridianAction(
+        "go.nextProblem", "Next Problem", shortcut: .init("'"),
+        isEnabled: { $0.project.map { !$0.problems.isEmpty } ?? false }
+    ) { context in
+        guard let project = context.project else { return }
+        project.editor.goToProblem(1, in: project.problems) { project.open($0, line: $1, column: $2) }
+    }
+    static let previousProblem = MeridianAction(
+        "go.previousProblem", "Previous Problem", shortcut: .init("'", modifiers: [.command, .shift]),
+        isEnabled: { $0.project.map { !$0.problems.isEmpty } ?? false }
+    ) { context in
+        guard let project = context.project else { return }
+        project.editor.goToProblem(-1, in: project.problems) { project.open($0, line: $1, column: $2) }
+    }
     /// In the diff view: the next or previous run of changed lines.
     static let nextChange = MeridianAction(
         "go.nextChange", "Next Change", shortcut: .init(.downArrow, modifiers: [.command, .option]),
@@ -264,6 +303,43 @@ enum MeridianCommands {
         "go.previousChange", "Previous Change", shortcut: .init(.upArrow, modifiers: [.command, .option]),
         isEnabled: { $0.project?.git.diff != nil }
     ) { $0.project?.git.diff?.step(-1) }
+
+    // MARK: Format
+
+    /// Checks the YAML or JSON file now and opens the Problems popup.
+    /// For an OpenTofu file, `tofu validate` of its root (Phase 11).
+    static let validateFile = MeridianAction(
+        "format.validate", "Validate",
+        isEnabled: { context in
+            guard let project = context.project, let buffer = project.editor.selected, buffer.content == .text
+            else { return false }
+            return buffer.dataFormat != nil
+                || ProjectModel.isTofuFile(buffer.url) && project.tofu.root(containing: buffer.url) != nil
+        }
+    ) { $0.project?.validateSelected() }
+    /// Shift-Command-I: JSON pretty-printed, YAML re-indented, at the
+    /// tab's indentation. Not used by macOS or the terminal.
+    static let formatDocument = formatAction("format.document", .format,
+                                             shortcut: .init("i", modifiers: [.command, .shift]))
+    static let minifyJSON = formatAction("format.minify", .minify)
+    static let reindentYAML = formatAction("format.reindent", .reindent)
+    /// Folding is Phase 04's remaining work; these show where it goes.
+    static let foldAll = MeridianAction("format.foldAll", "Fold All", phase: 4)
+    static let unfoldAll = MeridianAction("format.unfoldAll", "Unfold All", phase: 4)
+    /// The JSON inspector in place of the editor, for any JSON tab.
+    static let inspectJSON = MeridianAction(
+        "format.inspect", "Inspect JSON",
+        isChecked: { $0.project?.editor.selected?.isInspecting == true },
+        isEnabled: { $0.project?.editor.selected.map { $0.dataFormat == .json && $0.content == .text } ?? false }
+    ) { $0.project?.editor.selected?.toggleInspecting() }
+
+    private static func formatAction(_ id: String, _ command: EditorStore.FormatCommand,
+                                     shortcut: KeyboardShortcut? = nil) -> MeridianAction {
+        MeridianAction(id, command.title, shortcut: shortcut,
+                       isEnabled: { $0.project?.editor.canRun(command) == true }) { context in
+            context.project?.editor.run(command)
+        }
+    }
 
     // MARK: Git
 
@@ -338,11 +414,74 @@ enum MeridianCommands {
 
     // MARK: Tofu
 
-    static let selectWorkspace = MeridianAction("tofu.workspace", "Select Workspace…", systemImage: "square.stack.3d.up", phase: 10)
-    static let refreshState = MeridianAction("tofu.refreshState", "Reload State", phase: 10)
-    static let validate = MeridianAction("tofu.validate", "Validate", shortcut: .init("v", modifiers: [.command, .option]), phase: 11)
-    static let format = MeridianAction("tofu.fmt", "Format…", phase: 11)
-    static let plan = MeridianAction("tofu.plan", "Plan…", shortcut: .init("p", modifiers: [.command, .option]), phase: 11)
+    /// Reads the shown root's state again (`tofu show -json`), replacing
+    /// the cached copy for its workspace.
+    static let refreshState = MeridianAction(
+        "tofu.refreshState", "Reload State",
+        systemImage: "arrow.clockwise",
+        isEnabled: { $0.project?.tofu.selectedRoot != nil && $0.project?.tofu.isLoadingCurrent == false }
+    ) { context in
+        guard let tofu = context.project?.tofu, let root = tofu.selectedRoot else { return }
+        tofu.loadState(root, force: true)
+    }
+    static let newWorkspace = MeridianAction(
+        "tofu.newWorkspace", "New Workspace…",
+        isEnabled: { $0.project?.tofu.selectedRoot != nil }
+    ) { context in
+        guard let tofu = context.project?.tofu, let root = tofu.selectedRoot else { return }
+        tofu.promptNewWorkspace(in: root)
+    }
+    /// `tofu init` in a terminal tab, after asking (ARCHITECTURE §3).
+    static let runInit = MeridianAction(
+        "tofu.init", "Run tofu init…",
+        isEnabled: { $0.project?.tofu.selectedRoot != nil }
+    ) { context in
+        guard let tofu = context.project?.tofu, let root = tofu.selectedRoot else { return }
+        tofu.confirmInit(root)
+    }
+    /// The title bar's search field in its State scope (ADR 0028), in
+    /// OpenTofu projects.
+    static let searchState = MeridianAction(
+        "view.searchState", "Search OpenTofu State",
+        systemImage: "cube",
+        isEnabled: { $0.project?.tofu.hasConfiguration == true }
+    ) { $0.project?.files.openSearch(.state) }
+    /// `tofu validate` of the shown root; its problems open in the
+    /// Problems popup and mark the editor (Phase 11). Format › Validate
+    /// does the same for the file in the editor.
+    static let validate = MeridianAction(
+        "tofu.validate", title: { context in
+            context.project?.tofu.selectedRoot.map { "Validate \($0.displayName)" } ?? "Validate"
+        },
+        isEnabled: { context in
+            guard let tofu = context.project?.tofu, let root = tofu.selectedRoot else { return false }
+            return !tofu.validating.contains(root.path)
+        }
+    ) { context in
+        guard let tofu = context.project?.tofu, let root = tofu.selectedRoot else { return }
+        tofu.validate(root)
+    }
+    /// Previews `tofu fmt` in the editor area, with Apply Formatting.
+    static let format = MeridianAction(
+        "tofu.fmt", "Format…",
+        isEnabled: { $0.project?.tofu.selectedRoot != nil }
+    ) { context in
+        guard let tofu = context.project?.tofu, let root = tofu.selectedRoot else { return }
+        tofu.previewFormatting(root)
+    }
+    /// The Plan sheet for the shown root (ADR 0029). There is no apply.
+    static let plan = MeridianAction(
+        "tofu.plan", "Plan…",
+        isEnabled: { $0.project?.tofu.selectedRoot != nil }
+    ) { $0.project?.tofu.beginPlan() }
+    static let cancelPlan = MeridianAction(
+        "tofu.cancelPlan", "Cancel Plan",
+        isEnabled: { $0.project?.tofu.planSession?.isRunning == true }
+    ) { $0.project?.tofu.planSession?.cancel() }
+    static let showPlan = MeridianAction(
+        "tofu.showPlan", "Show Last Plan",
+        isEnabled: { $0.project?.tofu.planSession.map { $0.phase != .configuring } ?? false }
+    ) { $0.project?.tofu.showPlanSession() }
 
     // MARK: AWS
 
@@ -364,7 +503,7 @@ enum MeridianCommands {
             [commit, nil, stageAll, unstageAll, discardAll, nil, fetch, pull, push, cancelRemote, nil,
              switchBranch, newBranch, showBranches, nil, showHistory, showFileHistory]
         case .tofu:
-            [selectWorkspace, refreshState, nil, validate, format, plan]
+            [refreshState, newWorkspace, runInit, nil, validate, format, nil, plan, showPlan, cancelPlan]
         }
     }
 
@@ -398,7 +537,7 @@ enum MeridianCommands {
 
 // MARK: - Menu bar
 
-/// The menu bar: File, Edit, View, Go, Window, Help, plus Debug, all built
+/// The menu bar: File, Edit, View, Format, Go, Window, Help, plus Debug, all built
 /// from `MeridianCommands`. Git, OpenTofu and AWS have no menus of their
 /// own (ADR 0017): their actions live in their panes. Split into groups because a
 /// `Commands` body takes at most ten parts.
@@ -486,6 +625,7 @@ private struct StandardMenus: Commands {
             Divider()
             ActionMenuItem(MeridianCommands.searchFiles, context)
             ActionMenuItem(MeridianCommands.searchText, context)
+            ActionMenuItem(MeridianCommands.searchState, context)
             ActionMenuItem(MeridianCommands.showIgnoredFiles, context)
             Divider()
             ActionMenuItem(MeridianCommands.wrapLines, context)
@@ -507,13 +647,28 @@ private struct StandardMenus: Commands {
     }
 }
 
-/// Go and Debug: Meridian's own menus.
+/// Format, Go and Debug: Meridian's own menus.
 private struct FeatureMenus: Commands {
     let app: AppModel
     @FocusedValue(\.project) private var project
 
     var body: some Commands {
         let context = ActionContext(app: app, project: project)
+
+        // Format: the YAML and JSON tools (Phase 08). An editor menu, like
+        // Edit, not a feature menu (ADR 0026).
+        CommandMenu("Format") {
+            ActionMenuItem(MeridianCommands.validateFile, context)
+            Divider()
+            ActionMenuItem(MeridianCommands.formatDocument, context)
+            ActionMenuItem(MeridianCommands.minifyJSON, context)
+            ActionMenuItem(MeridianCommands.reindentYAML, context)
+            Divider()
+            ActionMenuItem(MeridianCommands.foldAll, context)
+            ActionMenuItem(MeridianCommands.unfoldAll, context)
+            Divider()
+            ActionMenuItem(MeridianCommands.inspectJSON, context)
+        }
 
         CommandMenu("Go") {
             ActionMenuItem(MeridianCommands.goToLine, context)

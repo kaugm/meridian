@@ -115,9 +115,14 @@ it disagrees with the brief, **this file wins**.
   end of the title bar that expands into a field with a Files | Text
   scope: Files (Command-P) filters the tree by name, Text
   (Shift-Command-F) lists matching lines in the tree's place
-  ([ADR 0015](decisions/0015-pane-switcher-search-and-tofu-item.md)). In
+  ([ADR 0015](decisions/0015-pane-switcher-search-and-tofu-item.md));
+  in OpenTofu projects a third scope, State, lists resources from every
+  root's state ([ADR 0028](decisions/0028-opentofu-workspaces-and-state.md)). In
   either scope a word like `.tf` or `*.tfvars` narrows to that file type
-  ([ADR 0023](decisions/0023-file-type-search.md)). Dotfiles
+  ([ADR 0023](decisions/0023-file-type-search.md)). Command-F opens the
+  field; in Text a replace row (Option-Command-F) drops down under it,
+  over the editor, and replaces the matches across the project
+  ([ADR 0027](decisions/0027-search-and-replace.md)). Dotfiles
   always show. The pane has no buttons: file operations are keyboard
   shortcuts (⌘N, ⇧⌘N, ⌘R, ⌘⌫) and context-menu items.
 - Single-click previews a file (a preview tab, replaced on the next
@@ -129,11 +134,17 @@ it disagrees with the brief, **this file wins**.
 
 - A **full editor** built on our **own TextKit 2 wrapper** (NSTextView),
   with **standard Mac keys**. No Vim mode.
-- **Tree-sitter** highlighting, folding and breadcrumbs. Native find bar
-  (NSTextFinder), go to line, comment toggle, auto-indent.
+- **Tree-sitter** highlighting, folding and breadcrumbs. Find is the
+  title bar's search and replace (Command-F,
+  [ADR 0027](decisions/0027-search-and-replace.md)); Find Next/Previous
+  step through the open file with NSTextFinder. Go to line, comment
+  toggle, auto-indent.
 - YAML/JSON depth as in the brief: validation with line/column, format,
   minify (JSON), re-indent (YAML), fold, structural navigation, and search
-  by key/value.
+  by key/value. They live in a Format menu and the editor's context menu,
+  not a toolbar strip; problems open from the status bar's counts; JSON
+  from 8 MB opens in an inspector
+  ([ADR 0026](decisions/0026-yaml-json-tools.md)).
 
 ## Git
 
@@ -164,6 +175,17 @@ it disagrees with the brief, **this file wins**.
 - **`tofu` only.** No Terraform fallback.
 - **Plan, never apply.** Workspaces, state inspection, validate, fmt, plan,
   and a structured plan view.
+- **Several roots per project**, each with its own viewed workspace
+  (`TF_WORKSPACE` for Meridian's commands only); switching the folder's
+  workspace and `tofu init` always ask first. Sensitive values are masked
+  until revealed one by one
+  ([ADR 0028](decisions/0028-opentofu-workspaces-and-state.md)).
+- **Validate, fmt and plan** live in the OpenTofu pane's context menu (no
+  Tofu menu); validate's problems join the editor's, fmt is previewed as a
+  diff before it runs, and a plan opens in a structured view in the
+  editor area. Meridian refuses to run `tofu apply` or `destroy` at all;
+  its hand-off is a copied command for a saved plan
+  ([ADR 0029](decisions/0029-opentofu-validate-fmt-plan.md)).
 
 ## Notifications
 

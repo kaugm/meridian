@@ -1,5 +1,6 @@
 import AppKit
 import MeridianCore
+import MeridianTofu
 import os
 import SwiftUI
 
@@ -81,19 +82,28 @@ final class ProjectModel {
                           appIsActive: NSApp.isActive)
         }
         git.pullRebases = { settings.gitPullRebase }
-        editor.contextMenuItems = { [weak self] url in
-            guard let git = self?.git, git.isRepository else { return [] }
-            let target = MenuTarget { git.showHistory(of: url) }
-            let item = NSMenuItem(title: "Show File History", action: #selector(MenuTarget.invoke), keyEquivalent: "")
-            item.target = target
-            // A menu item holds its target weakly; this keeps it alive.
-            item.representedObject = target
-            return [item]
+        editor.contextMenuItems = { [weak self] buffer in
+            guard let self else { return [] }
+            var items = self.formatMenuItems(for: buffer)
+            if self.git.isRepository {
+                let git = self.git
+                if !items.isEmpty { items.append(.separator()) }
+                items.append(MenuTarget.item("Show File History") { git.showHistory(of: buffer.url) })
+            }
+            return items
         }
+        editor.analysisChanged = { [weak self] buffer in self?.updateProblems(of: buffer) }
         git.start(root: ref.url)
         // The work tree's changes reach git through the tree's FSEvents stream.
         files.onChange = { [weak self] in self?.git.workTreeChanged() }
-        tofu.detect(root: ref.url)
+        // The text search reads unsaved tabs as they are, so a replace
+        // finds what the editor shows (ADR 0027).
+        files.unsavedTexts = { [weak self] in
+            guard let self else { return [:] }
+            return Dictionary(editor.dirtyBuffers.compactMap { buffer in buffer.text.map { (buffer.path, $0) } },
+                              uniquingKeysWith: { first, _ in first })
+        }
+        wireTofu(settings: settings)
         terminal.context = { [weak self] in self?.executionContext ?? ExecutionContext() }
         terminal.showPanel = { [weak self] in self?.showTerminal() }
         terminal.hidePanel = { [weak self] in self?.state.terminalVisible = false }
@@ -109,10 +119,181 @@ final class ProjectModel {
         trackOpenTabs()
     }
 
+    // MARK: OpenTofu
+
+    /// Connects the OpenTofu store to the window: its context, terminals,
+    /// the saved selections and the editor (Phase 10).
+    private func wireTofu(settings: AppSettings) {
+        tofu.restore(viewed: state.tofuWorkspaces, root: state.tofuRoot)
+        tofu.baseContext = { [weak self] in self?.executionContext ?? ExecutionContext() }
+        tofu.runInteractive = { [weak self] command, context, directory in
+            await self?.terminal.runInteractive(command, context: context, in: directory) ?? 1
+        }
+        tofu.persist = { [weak self] viewed, root in
+            self?.state.tofuWorkspaces = viewed
+            self?.state.tofuRoot = root
+        }
+        tofu.configuredRoots = { [weak self] in self?.config.tofuRoots ?? [] }
+        tofu.openSource = { [weak self] url, line in
+            guard let self else { return }
+            self.tofu.closeDetail()
+            let path = self.editor.path(for: url)
+            self.editor.open(path)
+            self.editor.buffer(for: path)?.reveal(line: line, column: 1)
+        }
+        tofu.showsDetail = { [weak self] in self?.git.closeDetail() }
+        wireTofuChecks(settings: settings)
+        tofu.detect(root: ref.url)
+    }
+
+    /// Validate, fmt and plan (Phase 11): validation results reach the
+    /// Problems store and the editor's gutter, fmt saves and reloads open
+    /// buffers, saving can validate and format, and plans notify.
+    private func wireTofuChecks(settings: AppSettings) {
+        tofu.validated = { [weak self] root, byFile in self?.showValidation(of: root, byFile) }
+        tofu.showProblems = { [weak self] in
+            guard let self else { return }
+            StatusMenuPopup.toggle(from: problems.anchor.view, sections: ProblemsPopup.sections(self))
+        }
+        tofu.showPane = { [weak self] in self?.show(.tofu) }
+        tofu.unsavedFiles = { [weak self] urls in
+            guard let self else { return [] }
+            return urls.compactMap { url in editor.buffer(for: editor.path(for: url)).flatMap { $0.isDirty ? $0.name : nil } }
+        }
+        tofu.saveFiles = { [weak self] urls in
+            guard let self else { return false }
+            return urls.allSatisfy { url in
+                guard let buffer = editor.buffer(for: editor.path(for: url)), buffer.isDirty else { return true }
+                return editor.save(buffer)
+            }
+        }
+        tofu.reloadFiles = { [weak self] urls in
+            guard let self else { return }
+            for url in urls {
+                if let buffer = editor.buffer(for: editor.path(for: url)), !buffer.isDirty { buffer.reloadFromDisk() }
+            }
+        }
+        let name = ref.name
+        tofu.notify = { title, body in
+            Notifier.post(title: title, body: "\(name) · \(body)", enabled: settings.notifyInBackground,
+                          appIsActive: NSApp.isActive)
+        }
+        editor.externalDiagnostics = { [weak self] path in
+            self?.problems.diagnostics(for: path, from: .tofu) ?? []
+        }
+        editor.didSave = { [weak self] buffer in
+            guard let self, settings.tofuValidateOnSave, Self.isTofuFile(buffer.url) else { return }
+            tofu.validate(file: buffer.url, showsResult: false)
+        }
+        editor.toolFormatter = { [weak self] buffer in
+            guard let self, Self.isFormattableTofuFile(buffer.url) else { return nil }
+            let tofu = tofu
+            let folder = buffer.url.deletingLastPathComponent()
+            return { text in
+                try await tofu.service.fmt(text: text, in: folder,
+                                           context: TofuService.folderContext(tofu.baseContext()))
+            }
+        }
+        editor.formatOnSave = { [weak self] buffer in
+            guard settings.tofuFormatOnSave, let formatter = self?.editor.toolFormatter(buffer) else { return nil }
+            return { text in try? await formatter(text) }
+        }
+    }
+
+    /// Files OpenTofu reads: configuration and variable definitions.
+    static func isTofuFile(_ url: URL) -> Bool {
+        let name = url.lastPathComponent
+        return ["tf", "tofu"].contains(url.pathExtension) || name.hasSuffix(".tfvars")
+            || name.hasSuffix(".tf.json") || name.hasSuffix(".tfvars.json")
+    }
+
+    /// Files `tofu fmt` formats: HCL configuration and `.tfvars`, not JSON.
+    static func isFormattableTofuFile(_ url: URL) -> Bool {
+        ["tf", "tofu", "tfvars"].contains(url.pathExtension)
+    }
+
+    /// Paths each root's last validation filed problems under, so the next
+    /// one replaces them (a fixed file drops out).
+    @ObservationIgnored private var validatedPaths: [String: Set<String>] = [:]
+
+    /// A root's `tofu validate` finished: its problems replace the root's
+    /// previous ones in the Problems store and the open buffers' gutters.
+    private func showValidation(of root: TofuRoot, _ byFile: [URL: [Diagnostic]]) {
+        let byPath = Dictionary(byFile.map { (editor.path(for: $0.key), $0.value) }, uniquingKeysWith: +)
+        for path in validatedPaths[root.path] ?? [] where byPath[path] == nil {
+            problems.set([], for: path, from: .tofu)
+        }
+        for (path, diagnostics) in byPath {
+            problems.set(diagnostics, for: path, from: .tofu)
+        }
+        validatedPaths[root.path] = Set(byPath.keys)
+        for buffer in editor.tabs {
+            buffer.externalDiagnostics = problems.diagnostics(for: buffer.path, from: .tofu)
+        }
+    }
+
+    // MARK: Problems
+
+    /// The path each buffer's problems are filed under, to move them when
+    /// its tab follows a rename.
+    @ObservationIgnored private var problemPaths: [Buffer.ID: String] = [:]
+
+    /// A buffer's latest check (or its closing) reaches the status bar's
+    /// counts and the Problems popup.
+    private func updateProblems(of buffer: Buffer) {
+        if let old = problemPaths[buffer.id], old != buffer.path { problems.remove(old) }
+        problemPaths[buffer.id] = buffer.path
+        problems.set(buffer.diagnostics, for: buffer.path)
+    }
+
+    /// Format › Validate: checks the selected file now, then opens the
+    /// Problems popup, which says "No problems" when there are none. For an
+    /// OpenTofu file that is `tofu validate` of its root (Phase 11).
+    func validateSelected() {
+        guard let buffer = editor.selected, buffer.content == .text else { return }
+        if Self.isTofuFile(buffer.url), tofu.root(containing: buffer.url) != nil {
+            if buffer.isDirty { editor.save(buffer) }
+            tofu.validate(file: buffer.url, showsResult: true)
+            return
+        }
+        guard buffer.dataFormat != nil else { return }
+        Task {
+            await buffer.analyzeNow()
+            StatusMenuPopup.toggle(from: problems.anchor.view, sections: ProblemsPopup.sections(self))
+        }
+    }
+
+    /// Go › Go to Key (Shift-Command-O), for the selected YAML or JSON tab.
+    func showKeyFinder() {
+        guard let buffer = editor.selected, let format = buffer.dataFormat, buffer.content == .text,
+              !buffer.isInspecting, let view = buffer.editorView, let text = buffer.text else { return }
+        KeyFinder.present(over: view, format: format, text: text,
+                          documents: buffer.analysis?.documents ?? []) { [weak view] entry in
+            view?.goTo(line: entry.line, column: entry.column)
+        }
+    }
+
+    /// The Format commands at the top of a YAML or JSON file's context menu.
+    private func formatMenuItems(for buffer: Buffer) -> [NSMenuItem] {
+        guard let format = buffer.dataFormat, buffer.content == .text else { return [] }
+        let editor = editor
+        var items = [MenuTarget.item(EditorStore.FormatCommand.format.title) { editor.run(.format) }]
+        switch format {
+        case .json: items.append(MenuTarget.item(EditorStore.FormatCommand.minify.title) { editor.run(.minify) })
+        case .yaml: break
+        }
+        items.append(MenuTarget.item("Go to Key…") { [weak self] in self?.showKeyFinder() })
+        if format == .json {
+            items.append(MenuTarget.item("Inspect JSON") { buffer.toggleInspecting() })
+        }
+        return items
+    }
+
     /// Stops background work (file watchers, recovery) when the window closes.
     func close() {
         files.stop()
         git.stop()
+        tofu.stop()
         terminal.shutdown()
         editor.shutdown()
         saveNow()
@@ -128,6 +309,7 @@ final class ProjectModel {
         editor.window = window
         terminal.window = window
         git.window = window
+        tofu.window = window
         closeGuard = WindowCloseGuard.install(on: window) { [weak self] window in
             self?.shouldClose(window) ?? true
         }
@@ -187,10 +369,12 @@ final class ProjectModel {
 
     /// The scope for every subprocess this window starts (ADR 0004). The
     /// profile picked for the project wins over `.meridian.toml`'s default.
+    /// The workspace is the one viewed in the OpenTofu pane's root; tofu
+    /// commands for other roots use their own (`TofuStore.context(for:)`).
     var executionContext: ExecutionContext {
         ExecutionContext(
             awsProfile: state.awsProfile ?? config.awsProfile,
-            tofuWorkspace: state.tofuWorkspace
+            tofuWorkspace: tofu.viewedWorkspace
         )
     }
 

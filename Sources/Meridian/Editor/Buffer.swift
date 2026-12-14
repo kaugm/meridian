@@ -1,6 +1,7 @@
 import AppKit
 import MeridianCore
 import MeridianEditor
+import MeridianFormats
 import MeridianSyntax
 
 /// One open file in the editor: its text view, its on-disk baseline and
@@ -20,6 +21,9 @@ final class Buffer: Identifiable {
         case text
         case binary(fileSize: Int)
         case tooLarge(fileSize: Int)
+        /// A JSON file too large to edit comfortably (from 8 MB), shown in
+        /// the JSON inspector instead of the editor (Phase 08).
+        case inspector(fileSize: Int)
         case unreadable(String)
     }
 
@@ -61,6 +65,16 @@ final class Buffer: Identifiable {
     private(set) var hadMixedLineEndings = false
     private(set) var diskState: DiskState = .inSync
     private(set) var cursor = Cursor()
+    /// JSON or YAML, which get live checks, formatting and Go to Key.
+    private(set) var dataFormat: DataFormat?
+    /// The latest check of the text; nil until the first one, and for
+    /// other formats.
+    private(set) var analysis: FormatAnalysis?
+    /// The JSON inspector over this file: the whole tab for a large JSON
+    /// file, or shown in place of the editor while `isInspecting`.
+    private(set) var inspector: JSONInspectorModel?
+    /// View › Inspect JSON: the inspector replaces the editor for this tab.
+    private(set) var isInspecting = false
     var indentation: Indentation? {
         didSet { if indentation != oldValue { editorView?.update(configuration) } }
     }
@@ -72,6 +86,11 @@ final class Buffer: Identifiable {
     @ObservationIgnored var onChange: ((Buffer) -> Void)?
     /// The app's items for the editor's context menu (Show File History).
     @ObservationIgnored var contextMenuItems: ((Buffer) -> [NSMenuItem])?
+    /// Called after each check, so the window's Problems store follows.
+    @ObservationIgnored var onAnalysis: ((Buffer) -> Void)?
+    @ObservationIgnored private var analysisTask: Task<Void, Never>?
+    /// Opens the file as text even when it would get the inspector.
+    @ObservationIgnored private var forcesText = false
     /// Bumped by every edit, so recovery knows what it already saved.
     @ObservationIgnored private(set) var generation = 0
     @ObservationIgnored private(set) var editorView: CodeEditorView?
@@ -96,6 +115,7 @@ final class Buffer: Identifiable {
         self.isPreview = isPreview
         self.settings = settings
         language = Language.detect(fileName: url.lastPathComponent)
+        dataFormat = DataFormat.detect(fileName: url.lastPathComponent)
     }
 
     // MARK: Configuration
@@ -134,10 +154,22 @@ final class Buffer: Identifiable {
 
     // MARK: Loading
 
-    /// Reads the file off the main actor and shows it.
+    /// Reads the file off the main actor and shows it. A JSON file from
+    /// 8 MB opens in the inspector instead (ADR 0002's large-file size),
+    /// unless the user asked for its text.
     func load() {
         content = .loading
         let url = self.url
+        if dataFormat == .json, !forcesText, pendingRecovery == nil,
+           let size = (try? url.resourceValues(forKeys: [.fileSizeKey]))?.fileSize,
+           size >= TextFile.largeFileThreshold {
+            content = .inspector(fileSize: size)
+            let model = JSONInspectorModel()
+            inspector = model
+            model.load(url)
+            startWatching()
+            return
+        }
         Task {
             let loaded = await Task.detached(priority: .userInitiated) { TextFile.load(url) }.value
             show(loaded)
@@ -160,6 +192,8 @@ final class Buffer: Identifiable {
             view.setText(contents.text)
             updateColoring()
             content = .text
+            updateProblemMarks()
+            scheduleAnalysis(after: .zero)
         case .binary(let size):
             content = .binary(fileSize: size)
         case .tooLarge(let size):
@@ -239,6 +273,60 @@ final class Buffer: Identifiable {
         isDirty = true
         onChange?(self)
         scheduleCleanCheck()
+        if !isLargeFile { scheduleAnalysis(after: .milliseconds(300)) }
+    }
+
+    // MARK: Checking
+
+    /// Checks the text (YAML or JSON) after `delay`, off the main actor.
+    /// Typing restarts the wait; a result for text that has changed since
+    /// is dropped, since its positions no longer fit. Large files are
+    /// checked only when asked (Format › Validate), as ADR 0002 says.
+    func scheduleAnalysis(after delay: Duration, force: Bool = false) {
+        analysisTask?.cancel()
+        guard let format = dataFormat, content == .text, force || !isLargeFile else {
+            if analysis != nil { setAnalysis(nil) }
+            return
+        }
+        analysisTask = Task { [weak self] in
+            if delay > .zero { try? await Task.sleep(for: delay) }
+            guard !Task.isCancelled, let self, let text = self.text else { return }
+            let generation = self.generation
+            let result = await Task.detached(priority: .userInitiated) { format.analyze(text) }.value
+            guard !Task.isCancelled, generation == self.generation else { return }
+            self.setAnalysis(result)
+        }
+    }
+
+    /// Checks now and waits for the result (Format › Validate).
+    func analyzeNow() async {
+        scheduleAnalysis(after: .zero, force: true)
+        await analysisTask?.value
+    }
+
+    private func setAnalysis(_ result: FormatAnalysis?) {
+        analysis = result
+        updateProblemMarks()
+        onAnalysis?(self)
+    }
+
+    /// The problems of the latest check.
+    var diagnostics: [Diagnostic] { analysis?.diagnostics ?? [] }
+
+    /// Problems found by something other than the buffer's own check: the
+    /// last `tofu validate` of the file's root (Phase 11). Kept until the
+    /// next validate, as VS Code keeps a linter's results.
+    var externalDiagnostics: [Diagnostic] = [] {
+        didSet { if externalDiagnostics != oldValue { updateProblemMarks() } }
+    }
+
+    /// Draws both kinds of problems in the gutter and under the text.
+    private func updateProblemMarks() {
+        guard content == .text, let view = editorView else { return }
+        view.problems = Diagnostic.ordered(diagnostics + externalDiagnostics).map { diagnostic in
+            CodeEditorView.Problem(line: diagnostic.line, column: diagnostic.column, length: diagnostic.length,
+                                   color: ProblemsStore.color(for: diagnostic.severity), message: diagnostic.message)
+        }
     }
 
     /// After a pause, compares the text with what was saved, so undoing
@@ -310,9 +398,11 @@ final class Buffer: Identifiable {
 
     private func moved() {
         language = Language.detect(fileName: url.lastPathComponent)
+        dataFormat = DataFormat.detect(fileName: url.lastPathComponent)
         editorView?.update(configuration)
         updateColoring()
         startWatching()
+        scheduleAnalysis(after: .zero)
     }
 
     /// Revert to Saved, and the conflict banner's Reload: replaces the text
@@ -328,6 +418,7 @@ final class Buffer: Identifiable {
             view.replaceAllText(with: contents.text)
             adopt(contents)
             onChange?(self)
+            scheduleAnalysis(after: .zero)
         }
     }
 
@@ -357,9 +448,15 @@ final class Buffer: Identifiable {
         diskCheck?.cancel()
         diskCheck = Task { [weak self] in
             try? await Task.sleep(for: .milliseconds(100))
-            guard !Task.isCancelled, let url = self?.url else { return }
+            guard !Task.isCancelled, let self else { return }
+            let url = self.url
+            // The large-file inspector just reads the file again.
+            if case .inspector = self.content {
+                self.inspector?.load(url)
+                return
+            }
             let loaded = await Task.detached(priority: .utility) { TextFile.load(url) }.value
-            self?.diskChanged(loaded)
+            self.diskChanged(loaded)
         }
     }
 
@@ -379,6 +476,7 @@ final class Buffer: Identifiable {
                 view.replaceAllText(with: contents.text)
                 adopt(contents)
                 onChange?(self)
+                scheduleAnalysis(after: .zero)
             }
         case .unreadable:
             if !FileManager.default.fileExists(atPath: url.path) { diskState = .deleted }
@@ -393,6 +491,34 @@ final class Buffer: Identifiable {
         watcher = nil
         cleanCheck?.cancel()
         diskCheck?.cancel()
+        analysisTask?.cancel()
+        // Its problems leave the Problems popup with the tab.
+        if analysis != nil {
+            analysis = nil
+            onAnalysis?(self)
+        }
+    }
+
+    // MARK: Inspector
+
+    /// View › Inspect JSON: shows the JSON inspector over the current text
+    /// in place of the editor, or the editor again.
+    func toggleInspecting() {
+        guard dataFormat == .json, content == .text else { return }
+        isInspecting.toggle()
+        if isInspecting, let text {
+            let model = inspector ?? JSONInspectorModel()
+            inspector = model
+            model.load(text: text)
+        }
+    }
+
+    /// The large-file inspector's Open as Text: loads the file into the
+    /// editor after all (in large-file mode, up to `TextFile.maximumSize`).
+    func openAsText() {
+        forcesText = true
+        inspector = nil
+        load()
     }
 }
 

@@ -18,8 +18,8 @@ struct GitPane: View {
     var body: some View {
         content
             .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .contextMenu {
-                ActionMenuItems(MeridianCommands.actions(for: .git), ActionContext(app: app, project: project))
+            .popupContextMenu {
+                StatusMenuSection.sections(for: MeridianCommands.actions(for: .git), ActionContext(app: app, project: project))
             }
             .task { await app.tools.check(.git) }
     }
@@ -474,7 +474,7 @@ private struct ChangeRow: View {
             git.selectionAnchor = change.id
             git.openDiff(change)
         })
-        .contextMenu { menu }
+        .popupContextMenu { menu }
         .accessibilityElement(children: .combine)
         .accessibilityLabel("\(change.name), \(change.status.label)\(change.isStaged ? ", staged" : "")")
         .accessibilityAddTraits(isSelected ? .isSelected : [])
@@ -498,23 +498,31 @@ private struct ChangeRow: View {
         }
     }
 
-    @ViewBuilder private var menu: some View {
+    /// The row's right-click popup: staging for the row (or the selection
+    /// it is part of), then opening it.
+    private var menu: [StatusMenuSection] {
         let targets = git.targets(for: change)
         let suffix = targets.count > 1 ? " \(targets.count) Files" : ""
+        var staging: [StatusMenuItem] = []
         if targets.contains(where: { !$0.isStaged }) {
-            Button("Stage" + suffix) { Task { await git.stage(targets) } }
+            staging.append(StatusMenuItem(title: "Stage" + suffix) { Task { await git.stage(targets) } })
         }
         if targets.contains(where: \.isStaged) {
-            Button("Unstage" + suffix) { Task { await git.unstage(targets) } }
+            staging.append(StatusMenuItem(title: "Unstage" + suffix) { Task { await git.unstage(targets) } })
         }
         if targets.contains(where: { !$0.isStaged && $0.section != .conflicts }) {
-            Button("Discard Changes" + suffix + "…") { git.confirmDiscard(targets) }
+            staging.append(StatusMenuItem(title: "Discard Changes" + suffix + "…", isDestructive: true) {
+                git.confirmDiscard(targets)
+            })
         }
-        Divider()
-        Button("Open Diff") { git.openDiff(change) }
-        Button("Open File") { git.open(change) }
-            .disabled(change.status == .deleted)
-        Button("Reveal in Finder") { git.reveal(change) }
+        return [
+            StatusMenuSection(items: staging),
+            StatusMenuSection(items: [
+                StatusMenuItem(title: "Open Diff") { git.openDiff(change) },
+                StatusMenuItem(title: "Open File", isEnabled: change.status != .deleted) { git.open(change) },
+                StatusMenuItem(title: "Reveal in Finder") { git.reveal(change) },
+            ]),
+        ].filter { !$0.items.isEmpty }
     }
 
     private func toggleSelection() {

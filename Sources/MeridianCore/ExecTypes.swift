@@ -75,13 +75,20 @@ public struct ExecOptions: Sendable {
     /// Throw `ExecError.failed` on a non-zero exit. Turn off for tools where a
     /// non-zero exit is an answer (`git diff --quiet`, `tofu plan -detailed-exitcode`).
     public var throwsOnFailure: Bool
+    /// When set, stopping the process (cancel or timeout) sends SIGINT
+    /// first and waits this long before SIGTERM, as Control-C would. tofu
+    /// stops a plan cleanly on SIGINT and releases its state lock, which
+    /// SIGTERM may not give it time to do.
+    public var interruptGrace: Duration?
 
     public init(timeout: Duration? = .seconds(60), input: Data? = nil,
-                purpose: ExecutionContext.Purpose = .command, throwsOnFailure: Bool = true) {
+                purpose: ExecutionContext.Purpose = .command, throwsOnFailure: Bool = true,
+                interruptGrace: Duration? = nil) {
         self.timeout = timeout
         self.input = input
         self.purpose = purpose
         self.throwsOnFailure = throwsOnFailure
+        self.interruptGrace = interruptGrace
     }
 }
 

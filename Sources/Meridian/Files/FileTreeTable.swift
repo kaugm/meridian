@@ -476,6 +476,16 @@ final class MenuTarget: NSObject {
     private let perform: @MainActor () -> Void
     init(_ perform: @escaping @MainActor () -> Void) { self.perform = perform }
     @objc func invoke() { perform() }
+
+    /// A menu item that runs `perform`. The item keeps its target alive
+    /// (a menu item holds its target weakly) through `representedObject`.
+    static func item(_ title: String, perform: @escaping @MainActor () -> Void) -> NSMenuItem {
+        let target = MenuTarget(perform)
+        let item = NSMenuItem(title: title, action: #selector(invoke), keyEquivalent: "")
+        item.target = target
+        item.representedObject = target
+        return item
+    }
 }
 
 // MARK: - Table and cells

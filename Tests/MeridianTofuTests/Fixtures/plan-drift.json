@@ -1,0 +1,320 @@
+{
+ "errored": false,
+ "format_version": "1.2",
+ "output_changes": {
+  "db_password": {
+   "actions": [
+    "update"
+   ],
+   "after": "new-pw",
+   "after_sensitive": true,
+   "after_unknown": false,
+   "before": "old-pw",
+   "before_sensitive": true
+  },
+  "region": {
+   "actions": [
+    "no-op"
+   ],
+   "after": "eu-west-1",
+   "after_sensitive": false,
+   "after_unknown": false,
+   "before": "eu-west-1",
+   "before_sensitive": false
+  },
+  "vpc_id": {
+   "actions": [
+    "create"
+   ],
+   "after": null,
+   "after_sensitive": false,
+   "after_unknown": true,
+   "before": null,
+   "before_sensitive": false
+  }
+ },
+ "resource_changes": [
+  {
+   "action_reason": "replace_because_cannot_update",
+   "address": "aws_instance.web",
+   "change": {
+    "actions": [
+     "create",
+     "delete"
+    ],
+    "after": {
+     "ami": "ami-new",
+     "tags": {
+      "Name": "web"
+     }
+    },
+    "after_sensitive": {
+     "tags": {}
+    },
+    "after_unknown": {
+     "id": true,
+     "tags": {}
+    },
+    "before": {
+     "ami": "ami-old",
+     "id": "i-1",
+     "tags": {
+      "Name": "web"
+     }
+    },
+    "before_sensitive": {
+     "tags": {}
+    },
+    "replace_paths": [
+     [
+      "ami"
+     ]
+    ]
+   },
+   "mode": "managed",
+   "name": "web",
+   "provider_name": "registry.opentofu.org/hashicorp/aws",
+   "type": "aws_instance"
+  },
+  {
+   "action_reason": "read_because_config_unknown",
+   "address": "data.aws_ami.latest",
+   "change": {
+    "actions": [
+     "read"
+    ],
+    "after": {
+     "owners": [
+      "self"
+     ]
+    },
+    "after_sensitive": false,
+    "after_unknown": {
+     "id": true,
+     "image_id": true
+    },
+    "before": null,
+    "before_sensitive": false
+   },
+   "mode": "data",
+   "name": "latest",
+   "provider_name": "registry.opentofu.org/hashicorp/aws",
+   "type": "aws_ami"
+  },
+  {
+   "address": "aws_s3_bucket.logs",
+   "change": {
+    "actions": [
+     "forget"
+    ],
+    "after": null,
+    "after_sensitive": false,
+    "after_unknown": false,
+    "before": {
+     "bucket": "logs"
+    },
+    "before_sensitive": false
+   },
+   "mode": "managed",
+   "name": "logs",
+   "provider_name": "registry.opentofu.org/hashicorp/aws",
+   "type": "aws_s3_bucket"
+  },
+  {
+   "address": "aws_iam_role.app",
+   "change": {
+    "actions": [
+     "no-op"
+    ],
+    "after": {
+     "name": "app"
+    },
+    "after_sensitive": false,
+    "after_unknown": false,
+    "before": {
+     "name": "app"
+    },
+    "before_sensitive": false
+   },
+   "mode": "managed",
+   "name": "app",
+   "previous_address": "aws_iam_role.old",
+   "provider_name": "registry.opentofu.org/hashicorp/aws",
+   "type": "aws_iam_role"
+  },
+  {
+   "address": "aws_vpc.main",
+   "change": {
+    "actions": [
+     "no-op"
+    ],
+    "after": {
+     "cidr_block": "10.0.0.0/16",
+     "id": "vpc-1"
+    },
+    "after_sensitive": false,
+    "after_unknown": false,
+    "before": {
+     "cidr_block": "10.0.0.0/16",
+     "id": "vpc-1"
+    },
+    "before_sensitive": false,
+    "importing": {
+     "id": "vpc-1"
+    }
+   },
+   "mode": "managed",
+   "name": "main",
+   "provider_name": "registry.opentofu.org/hashicorp/aws",
+   "type": "aws_vpc"
+  },
+  {
+   "address": "aws_instance.web",
+   "change": {
+    "actions": [
+     "delete"
+    ],
+    "after": null,
+    "after_sensitive": false,
+    "after_unknown": false,
+    "before": {
+     "ami": "ami-older",
+     "id": "i-0"
+    },
+    "before_sensitive": false
+   },
+   "deposed": "a1b2c3d4",
+   "mode": "managed",
+   "name": "web",
+   "provider_name": "registry.opentofu.org/hashicorp/aws",
+   "type": "aws_instance"
+  },
+  {
+   "address": "module.net.aws_subnet.private[\"a\"]",
+   "change": {
+    "actions": [
+     "update"
+    ],
+    "after": {
+     "id": "s-1",
+     "rules": [
+      {
+       "cidr": "10.0.0.0/24",
+       "port": 80
+      }
+     ],
+     "tags": {
+      "env": "prod",
+      "kubernetes.io/role": "internal"
+     }
+    },
+    "after_sensitive": {
+     "rules": [
+      {}
+     ],
+     "tags": {}
+    },
+    "after_unknown": {
+     "rules": [
+      {}
+     ],
+     "tags": {}
+    },
+    "before": {
+     "id": "s-1",
+     "rules": [
+      {
+       "cidr": "10.0.0.0/24",
+       "port": 80
+      },
+      {
+       "cidr": "10.0.1.0/24",
+       "port": 443
+      }
+     ],
+     "tags": {
+      "env": "dev",
+      "kubernetes.io/role": "internal"
+     }
+    },
+    "before_sensitive": {
+     "rules": [
+      {},
+      {}
+     ],
+     "tags": {}
+    }
+   },
+   "index": "a",
+   "mode": "managed",
+   "module_address": "module.net",
+   "name": "private",
+   "provider_name": "registry.opentofu.org/hashicorp/aws",
+   "type": "aws_subnet"
+  },
+  {
+   "address": "module.db.aws_db_instance.main",
+   "change": {
+    "actions": [
+     "update"
+    ],
+    "after": {
+     "id": "db-1",
+     "password": "new-pw",
+     "username": "admin"
+    },
+    "after_sensitive": {
+     "password": true
+    },
+    "after_unknown": false,
+    "before": {
+     "id": "db-1",
+     "password": "old-pw",
+     "username": "admin"
+    },
+    "before_sensitive": {
+     "password": true
+    }
+   },
+   "mode": "managed",
+   "module_address": "module.db",
+   "name": "main",
+   "provider_name": "registry.opentofu.org/hashicorp/aws",
+   "type": "aws_db_instance"
+  }
+ ],
+ "resource_drift": [
+  {
+   "address": "aws_vpc.main",
+   "change": {
+    "actions": [
+     "update"
+    ],
+    "after": {
+     "id": "vpc-1",
+     "tags": {
+      "env": "changed-by-hand"
+     }
+    },
+    "after_sensitive": {
+     "tags": {}
+    },
+    "after_unknown": false,
+    "before": {
+     "id": "vpc-1",
+     "tags": {
+      "env": "dev"
+     }
+    },
+    "before_sensitive": {
+     "tags": {}
+    }
+   },
+   "mode": "managed",
+   "name": "main",
+   "provider_name": "registry.opentofu.org/hashicorp/aws",
+   "type": "aws_vpc"
+  }
+ ],
+ "terraform_version": "1.12.5"
+}

@@ -135,7 +135,8 @@ public actor Exec {
     ) async throws(ExecError) -> ExecResult {
         let (runner, command) = try await prepare(tool, arguments, directory, context, options)
         let collected = Collected()
-        let exit = try await launch(runner, command: command, timeout: options.timeout) { stream, data in
+        let exit = try await launch(runner, command: command, timeout: options.timeout,
+                                    interruptGrace: options.interruptGrace) { stream, data in
             collected.append(stream, data)
         }
         let result = ExecResult(
@@ -168,7 +169,8 @@ public actor Exec {
                 do throws(ExecError) {
                     let (runner, command) = try await self.prepare(tool, arguments, directory, context, options)
                     let splitter = LineSplitter { continuation.yield($0) }
-                    let exit = try await self.launch(runner, command: command, timeout: options.timeout) { stream, data in
+                    let exit = try await self.launch(runner, command: command, timeout: options.timeout,
+                                                     interruptGrace: options.interruptGrace) { stream, data in
                         splitter.append(stream, data)
                     }
                     splitter.flush()
@@ -205,6 +207,12 @@ public actor Exec {
         _ tool: String, _ arguments: [String], _ directory: URL?,
         _ context: ExecutionContext, _ options: ExecOptions
     ) async throws(ExecError) -> (RunningProcess, [String]) {
+        // Checked before resolving, so a refused command never even looks
+        // for its tool (ADR 0029).
+        if let reason = CommandGuard.refusal(tool: tool, arguments: arguments) {
+            Self.log.error("refused \(tool, privacy: .public) \(arguments.first ?? "", privacy: .public)")
+            throw .launchFailed(command: [tool] + arguments, reason: reason)
+        }
         let executable = try await resolve(tool)
         let environment = context.environment(
             base: baseEnvironment,
@@ -228,6 +236,7 @@ public actor Exec {
         _ runner: RunningProcess,
         command: [String],
         timeout: Duration?,
+        interruptGrace: Duration?,
         onOutput: @escaping @Sendable (RunningProcess.Stream, Data) -> Void
     ) async throws(ExecError) -> Finished {
         let tool = (command[0] as NSString).lastPathComponent
@@ -238,7 +247,7 @@ public actor Exec {
         let timer = timeout.map { timeout in
             Task.detached {
                 try await Task.sleep(for: timeout)
-                runner.stop(.timedOut)
+                runner.stop(.timedOut, interruptGrace: interruptGrace)
             }
         }
         defer { timer?.cancel() }
@@ -254,7 +263,7 @@ public actor Exec {
                 }
             }
         } onCancel: {
-            runner.stop(.cancelled)
+            runner.stop(.cancelled, interruptGrace: interruptGrace)
         }
 
         let duration = clock.now - start

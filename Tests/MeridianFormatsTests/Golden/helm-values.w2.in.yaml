@@ -1,0 +1,23 @@
+replicaCount: 1
+
+image:
+    repository: nginx
+    pullPolicy: IfNotPresent   # one of Always, IfNotPresent
+    tag: ""
+
+    # A comment in a blank-separated block
+podAnnotations: {}
+ingress:
+    enabled: false
+    hosts:
+        -   host: chart-example.local
+            paths:
+                -   path: /
+                    pathType: ImplementationSpecific
+    tls: []
+config: |-
+    key = value
+      nested = true
+resources:
+    limits:
+        cpu: 100m

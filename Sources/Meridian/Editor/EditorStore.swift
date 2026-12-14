@@ -138,13 +138,30 @@ final class EditorStore {
     }
 
     /// Extra items for a file's editor context menu, from other features
-    /// (Git's Show File History); set by `ProjectModel`.
-    @ObservationIgnored var contextMenuItems: (URL) -> [NSMenuItem] = { _ in [] }
+    /// (Git's Show File History, the Format commands); set by `ProjectModel`.
+    @ObservationIgnored var contextMenuItems: (Buffer) -> [NSMenuItem] = { _ in [] }
+    /// A buffer's check finished (or its tab closed); `ProjectModel` passes
+    /// its problems to the window's `ProblemsStore`.
+    @ObservationIgnored var analysisChanged: (Buffer) -> Void = { _ in }
+    /// Problems another feature found in a file (`tofu validate`), for a
+    /// buffer as it opens; `ProjectModel` updates open ones directly.
+    @ObservationIgnored var externalDiagnostics: (String) -> [Diagnostic] = { _ in [] }
+    /// A buffer was written to disk (validate on save, Phase 11).
+    @ObservationIgnored var didSave: (Buffer) -> Void = { _ in }
+    /// Rewrites a buffer's text before Save writes it (`tofu fmt` on save,
+    /// Phase 11); nil when the buffer isn't formatted on save. The result
+    /// replaces the text as one undoable edit.
+    @ObservationIgnored var formatOnSave: (Buffer) -> ((String) async -> String?)? = { _ in nil }
+    /// Format Document for files no built-in formatter handles: `tofu fmt`
+    /// for OpenTofu files (Phase 11); nil for other files.
+    @ObservationIgnored var toolFormatter: (Buffer) -> ((String) async throws -> String)? = { _ in nil }
 
     private func makeBuffer(_ path: String, isPreview: Bool) -> Buffer {
         let buffer = Buffer(path: path, url: url(for: path), isPreview: isPreview, settings: settings)
         buffer.onChange = { [weak self] in self?.bufferChanged($0) }
-        buffer.contextMenuItems = { [weak self] buffer in self?.contextMenuItems(buffer.url) ?? [] }
+        buffer.contextMenuItems = { [weak self] buffer in self?.contextMenuItems(buffer) ?? [] }
+        buffer.onAnalysis = { [weak self] buffer in self?.analysisChanged(buffer) }
+        buffer.externalDiagnostics = externalDiagnostics(path)
         return buffer
     }
 
@@ -234,6 +251,7 @@ final class EditorStore {
         if buffer.diskState == .modified, !confirmOverwrite(buffer) { return false }
         do {
             try buffer.save()
+            didSave(buffer)
             return true
         } catch TextFile.WriteError.notRepresentable(let encoding) {
             return offerUTF8(buffer, encoding: encoding)
@@ -243,9 +261,44 @@ final class EditorStore {
         }
     }
 
-    /// File › Save (Command-S).
+    /// File › Save (Command-S). With format on save for the file, the
+    /// formatted text replaces the buffer's first (undoable), then it
+    /// saves; a formatter that fails leaves the text as it is.
     func saveSelected() {
-        if let selected { save(selected) }
+        guard let selected else { return }
+        guard let formatter = formatOnSave(selected), let text = selected.text else {
+            save(selected)
+            return
+        }
+        Task {
+            if let formatted = await formatter(text), formatted != text, selected.text == text,
+               let view = selected.editorView {
+                let caret = Self.offset(keepingLineOf: view.textView.selectedRange().location, from: text, in: formatted)
+                view.replaceAllText(with: formatted, caret: caret, actionName: "Format")
+            }
+            save(selected)
+        }
+    }
+
+    /// The offset in `new` on the same line (and column, clamped to the
+    /// line) as `offset` in `old`: a formatter changes indentation and
+    /// spacing within lines, so the caret stays on its line.
+    static func offset(keepingLineOf offset: Int, from old: String, in new: String) -> Int {
+        let oldText = old as NSString
+        let prefix = oldText.substring(to: min(offset, oldText.length))
+        let line = prefix.components(separatedBy: "\n").count - 1
+        let lastBreak = (prefix as NSString).range(of: "\n", options: .backwards)
+        let column = (prefix as NSString).length - (lastBreak.location == NSNotFound ? 0 : lastBreak.upperBound)
+        let newText = new as NSString
+        var start = 0
+        for _ in 0..<line {
+            let next = newText.range(of: "\n", range: NSRange(location: start, length: newText.length - start))
+            guard next.location != NSNotFound else { return newText.length }
+            start = next.upperBound
+        }
+        let lineEnd = newText.range(of: "\n", range: NSRange(location: start, length: newText.length - start))
+        let length = (lineEnd.location == NSNotFound ? newText.length : lineEnd.location) - start
+        return start + min(column, length)
     }
 
     /// File › Save All (Option-Command-S). Returns whether all saved.
@@ -437,7 +490,7 @@ final class EditorStore {
 
     // MARK: Alerts
 
-    private func showError(_ message: String, detail: String) {
+    func showError(_ message: String, detail: String) {
         let alert = NSAlert()
         alert.alertStyle = .warning
         alert.messageText = message

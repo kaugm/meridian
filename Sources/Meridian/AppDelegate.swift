@@ -16,6 +16,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         UNUserNotificationCenter.current().delegate = self
+        ContextMenus.install()
         let arguments = CommandLine.arguments
         if let index = arguments.firstIndex(of: FileTreeBenchmark.argument), arguments.indices.contains(index + 1) {
             FileTreeBenchmark.run(output: URL(fileURLWithPath: arguments[index + 1]), app: model)

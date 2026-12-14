@@ -1,0 +1,49 @@
+{
+  "format_version": "1.0",
+  "valid": false,
+  "error_count": 2,
+  "warning_count": 1,
+  "diagnostics": [
+    {
+      "severity": "error",
+      "summary": "Missing required argument",
+      "detail": "The argument \"x\" is required, but no definition was found.",
+      "range": {
+        "filename": "main.tf",
+        "start": {
+          "line": 14,
+          "column": 14,
+          "byte": 203
+        },
+        "end": {
+          "line": 14,
+          "column": 15,
+          "byte": 204
+        }
+      }
+    },
+    {
+      "severity": "warning",
+      "summary": "Deprecated attribute",
+      "detail": "The attribute \"ami\" is deprecated.\n\nUse image instead.",
+      "range": {
+        "filename": "modules/net/main.tf",
+        "start": {
+          "line": 2,
+          "column": 12,
+          "byte": 40
+        },
+        "end": {
+          "line": 2,
+          "column": 15,
+          "byte": 43
+        }
+      }
+    },
+    {
+      "severity": "error",
+      "summary": "Missing required provider",
+      "detail": "This configuration requires provider registry.opentofu.org/hashicorp/aws, but that provider isn't available."
+    }
+  ]
+}

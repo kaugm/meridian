@@ -38,7 +38,7 @@ would be a second field in a title bar that holds one.
   (`.tf`) is searched as text instead, since there is nothing to find in
   the filtered files otherwise.
 - **Discoverable in place.** The Files placeholder reads "Search files or
-  .tf". No chips or extra controls (the UI stays flat).
+  types". No chips or extra controls (the UI stays flat).
 
 ## Consequences
 

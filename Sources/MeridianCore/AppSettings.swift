@@ -29,6 +29,8 @@ public final class AppSettings {
         public static let terminalFontName = "Terminal.FontName"
         public static let terminalFontSize = "Terminal.FontSize"
         public static let gitPullRebase = "Git.PullRebase"
+        public static let tofuValidateOnSave = "Tofu.ValidateOnSave"
+        public static let tofuFormatOnSave = "Tofu.FormatOnSave"
         /// Prefix for per-tool path overrides: `Tools.Path.git`.
         public static let toolPathPrefix = "Tools.Path."
     }
@@ -55,6 +57,16 @@ public final class AppSettings {
     /// anything but a fast-forward (the default, which never makes a merge
     /// commit or rewrites commits behind the user's back).
     public var gitPullRebase: Bool { didSet { defaults.set(gitPullRebase, forKey: Key.gitPullRebase) } }
+
+    // MARK: OpenTofu
+
+    /// Run `tofu validate` in a configuration file's root after saving it
+    /// (Phase 11). Off by default: validate needs `tofu init` and takes a
+    /// moment on large roots.
+    public var tofuValidateOnSave: Bool { didSet { defaults.set(tofuValidateOnSave, forKey: Key.tofuValidateOnSave) } }
+    /// Run `.tf` and `.tofu` files through `tofu fmt` when saving (Phase
+    /// 11). Off by default, so saving never rewrites more than was typed.
+    public var tofuFormatOnSave: Bool { didSet { defaults.set(tofuFormatOnSave, forKey: Key.tofuFormatOnSave) } }
 
     // MARK: Editor
 
@@ -113,6 +125,8 @@ public final class AppSettings {
         self.defaults = defaults
         notifyInBackground = defaults.object(forKey: Key.notifyInBackground) as? Bool ?? true
         gitPullRebase = defaults.object(forKey: Key.gitPullRebase) as? Bool ?? false
+        tofuValidateOnSave = defaults.object(forKey: Key.tofuValidateOnSave) as? Bool ?? false
+        tofuFormatOnSave = defaults.object(forKey: Key.tofuFormatOnSave) as? Bool ?? false
         editorFontName = defaults.string(forKey: Key.editorFontName) ?? ""
         editorFontSize = defaults.object(forKey: Key.editorFontSize) as? Double ?? Default.fontSize
         tabWidth = defaults.object(forKey: Key.tabWidth) as? Int ?? Default.tabWidth

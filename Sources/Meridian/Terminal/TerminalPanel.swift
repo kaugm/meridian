@@ -152,41 +152,31 @@ struct TerminalSwitcher: View {
 
     // MARK: Menu
 
-    /// Pops up the tab menu with its top-left corner just under the label.
+    /// Pops up the tab menu under the label, as a status bar style popup.
     private func showMenu() {
         guard let view = anchor.view else { return }
-        let menu = NSMenu()
-        menu.autoenablesItems = false
-        menu.minimumWidth = view.bounds.width
         let selectedID = terminal.selectedID
-        for session in terminal.sessions {
+        let tabs = terminal.sessions.map { session in
             let stale = isStale(session)
-            let item = Self.item(session.title) { [terminal] in terminal.select(session) }
-            item.state = session.id == selectedID ? .on : .off
-            var image = NSImage(systemSymbolName: Self.symbol(for: session, stale: stale), accessibilityDescription: nil)
-            if stale { image = image?.withSymbolConfiguration(.init(paletteColors: [.systemOrange])) }
-            item.image = image
-            item.toolTip = stale ? "Started with a different AWS profile" : session.directoryDescription
-            menu.addItem(item)
+            return StatusMenuItem(title: session.title, isChecked: session.id == selectedID,
+                                  key: "tab:\(session.id)",
+                                  icon: stale ? ("exclamationmark.triangle.fill", PaneStyle.orange) : nil) { [terminal] in
+                terminal.select(session)
+            }
         }
-        menu.addItem(.separator())
+        var actions: [StatusMenuItem] = []
         if let session = terminal.selected {
-            menu.addItem(Self.item("Rename Tab…") {
+            actions.append(StatusMenuItem(title: "Rename Tab…") {
                 newName = session.customTitle ?? ""
                 renaming = session
             })
-            menu.addItem(Self.item("Close Tab") { [terminal] in terminal.requestClose(session) })
+            actions.append(StatusMenuItem(title: "Close Tab") { [terminal] in terminal.requestClose(session) })
         }
         let new = MeridianCommands.newTerminal
         let context = ActionContext(app: app, project: project)
-        let newItem = Self.item(new.title(context)) { new.perform(context) }
-        if let shortcut = new.shortcut {
-            newItem.keyEquivalent = String(shortcut.key.character)
-            newItem.keyEquivalentModifierMask = Self.modifierFlags(shortcut.modifiers)
-        }
-        menu.addItem(newItem)
-        let origin = NSPoint(x: 0, y: view.isFlipped ? view.bounds.height + 4 : -4)
-        menu.popUp(positioning: nil, at: origin, in: view)
+        actions.append(StatusMenuItem(title: new.title(context), detail: new.shortcutDescription) { new.perform(context) })
+        StatusMenuPopup.toggle(from: view, sections: [StatusMenuSection(items: tabs), StatusMenuSection(items: actions)],
+                               dropsDown: true)
     }
 
     /// A menu item that runs `perform`; the item holds its target, since
