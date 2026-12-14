@@ -422,7 +422,8 @@ final class FilesStore {
             let root = root
             let visibility = tree.visibility
             let work = Task.detached(priority: .userInitiated) { () -> Result<TextSearch.Result, any Error> in
-                let paths = index.files.filter { types.accepts(Self.name(of: $0)) && Self.isShown($0, visibility) }
+                var paths = index.files.filter { types.accepts(Self.name(of: $0)) && Self.isShown($0, visibility) }
+                if types.hasTypes { paths += Self.ignoredFiles(of: types, visibility).sorted() }
                 return Result { try TextSearch.run(root: root, paths: paths, query: query) }
             }
             let outcome = await withTaskCancellationHandler { await work.value } onCancel: { work.cancel() }
@@ -467,14 +468,15 @@ final class FilesStore {
 
     /// Matches names in the index, keeps the best `filterLimit`, and lays
     /// them out as a tree. With file types (ADR 0023) only files of those
-    /// types match; with types alone every such file does, its type
-    /// highlighted, up to `typeFilterLimit`.
+    /// types match, git-ignored ones included (dimmed); with types alone
+    /// every such file does, its type highlighted, up to `typeFilterLimit`.
     nonisolated private static func filter(_ index: FileIndex, query: FileTypeQuery, visibility: FileVisibility) -> [FileRow] {
         var scored: [(path: String, score: Int, positions: [Int])] = []
         func consider(_ path: String, isFile: Bool) {
             let name = name(of: path)
             if query.hasTypes && !(isFile && query.accepts(name)) { return }
             let positions: [Int]
+        let ignored = query.hasTypes ? ignoredFiles(of: query, visibility) : []
             var score = 0
             if query.text.isEmpty {
                 positions = query.typePositions(in: name)
@@ -483,7 +485,7 @@ final class FilesStore {
                 positions = match.positions
                 score = match.score
             }
-            guard isShown(path, visibility) else { return }
+            guard ignored.contains(path) || isShown(path, visibility) else { return }
             scored.append((path, score, positions))
         }
         index.files.forEach { consider($0, isFile: true) }
@@ -491,8 +493,18 @@ final class FilesStore {
         scored.sort { $0.score != $1.score ? $0.score > $1.score : $0.path < $1.path }
         var matches: [String: [Int]] = [:]
         let limit = query.text.isEmpty ? typeFilterLimit : filterLimit
+        ignored.forEach { consider($0, isFile: true) }
         for item in scored.prefix(limit) { matches[item.path] = item.positions }
-        return FileTree.filteredRows(matches: matches, folders: index.folders)
+        return FileTree.filteredRows(matches: matches, folders: index.folders, ignored: ignored)
+    }
+
+    /// Git-ignored files of the query's types that the index leaves out:
+    /// loose ones only, never those inside an ignored folder, and not ones
+    /// the excludes or hidden rules hide (ADR 0023).
+    nonisolated private static func ignoredFiles(of types: FileTypeQuery, _ visibility: FileVisibility) -> Set<String> {
+        visibility.ignored.looseFiles.filter {
+            types.accepts(name(of: $0)) && visibility.shows($0, allowingIgnoredFile: true)
+        }
     }
 
     /// The last component of an index path.
@@ -503,16 +515,7 @@ final class FilesStore {
     /// Applies hidden and exclude rules to an index path, component by
     /// component (git's index already leaves out what git ignores).
     nonisolated private static func isShown(_ path: String, _ visibility: FileVisibility) -> Bool {
-        var prefix = ""
-        var ignored = false
-        let components = path.split(separator: "/")
-        for (offset, component) in components.enumerated() {
-            prefix = FileEntry.join(prefix, String(component))
-            let entry = FileEntry(name: String(component), path: prefix, isDirectory: offset < components.count - 1)
-            ignored = visibility.isIgnored(entry, parentIgnored: ignored)
-            if !visibility.isVisible(entry, ignored: ignored) { return false }
-        }
-        return true
+        visibility.shows(path)
     }
 
     /// Selects the parent folder of the selection (Command-Up).

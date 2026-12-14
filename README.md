@@ -93,8 +93,8 @@ the cloud icon publishes it), and the project's error and warning counts
 (always zero until YAML, JSON and OpenTofu checks arrive). On the right:
 in projects with `.tf` or `.tofu` files the OpenTofu cube and workspace
 (*default*, or the viewed workspace in orange), the AWS profile the
-window uses, or *default* when none is chosen (both only report), then the caret position and the file's language,
-indentation, encoding and line endings, all in the same text size.
+window uses, or *default* when none is chosen (both only report), then the caret position and the file's language
+(in Ayu's orange), indentation, encoding and line endings, all in the same text size.
 ⌘1–⌘3 still toggle the three modes.
 Above the editor's first line, in smaller, fainter text that scrolls
 away with the code, are the file's
@@ -126,9 +126,10 @@ an icon for its type and, at the right of its row, its size on disk.
   - *Files* (⌘P): type part of a name; letters only need to appear in
     order (`vlyml` finds `values.yaml`). It searches the whole project, not
     just the open folders, and shows matches with their folders in the
-    Files pane. ↓ moves into the results. Add a file type to narrow it:
-    `.tf` alone shows every `.tf` file, `vpc .tf .tfvars` only those
-    types.
+    Files pane. ↓ moves into the results. Add any file extension to narrow
+    it: `.tf` alone shows every `.tf` file, `vpc .tf .tfvars` only those
+    types. Type searches also find git-ignored files such as
+    `terraform.tfvars` (dimmed), but not ones inside ignored folders.
   - *Text* (⇧⌘F): lists the lines that contain the text, grouped by file,
     in the tree's place, with Match Case and Regular Expression toggles.
     Click a line to open the file there. `aws_vpc .tf` searches only `.tf`

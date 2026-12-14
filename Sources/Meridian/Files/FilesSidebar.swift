@@ -107,9 +107,11 @@ struct FilesSidebar: View {
             if let error = files.rootError {
                 ContentUnavailableView("Can’t Read Folder", systemImage: "exclamationmark.triangle",
                                        description: Text(error))
+                .frame(maxHeight: .infinity)
             } else if files.filterRows?.isEmpty == true {
                 ContentUnavailableView(files.isIndexing ? "Searching…" : "No Matches",
                                        systemImage: "line.3.horizontal.decrease")
+                .frame(maxHeight: .infinity)
             } else {
                 FileTreeTable(
                     rows: files.displayedRows,
@@ -121,6 +123,10 @@ struct FilesSidebar: View {
             }
         }
     }
+        // Fill the pane and pin to its top: with no rows the empty-state
+        // view alone would leave the stack short, and the pane would centre
+        // it, dropping the root row halfway down.
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
 
     /// The Favorites section: a short list above the tree, reordered by
     /// dragging. Selecting one reveals it in the tree.

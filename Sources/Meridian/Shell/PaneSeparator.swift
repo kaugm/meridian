@@ -75,6 +75,10 @@ enum PaneStyle {
     static let separator = Color(nsColor: separatorColor)
     static let divider = Color(nsColor: dividerColor)
     static let accent = Color(nsColor: accentColor)
+    /// Ayu's bright orange (its keyword colour), for the status bar's
+    /// language name: brighter and redder than the gold `accent` in dark
+    /// mode, so the file's language stands out from the grey items.
+    static let orange = Color(nsColor: Ayu.keyword.color)
     /// The fill behind the selected editor or terminal tab.
     static let selectedTab = Color(nsColor: accentWashColor)
     /// Behind a row under the pointer in the side pane (tree rows, the

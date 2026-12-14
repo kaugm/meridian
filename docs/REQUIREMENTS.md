@@ -92,7 +92,8 @@ it disagrees with the brief, **this file wins**.
   OpenTofu workspace and AWS profile only report (left: Git branch,
   ahead/behind "↑ 2 ↓ 0" with click-to-sync, error and warning counts;
   right: in OpenTofu projects the cube and workspace, the AWS profile or
-  "default", then caret and format, all in one text size;
+  "default", then caret and format, all in one text size, the language
+  name in Ayu's keyword orange;
   [ADR 0019](decisions/0019-tofu-status-item-compact-tabs-and-root-row.md);
   [ADR 0013](decisions/0013-status-bar-sync-and-blame-line.md),
   [ADR 0016](decisions/0016-tofu-tab-and-quiet-status-bar.md)). The

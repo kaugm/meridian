@@ -11,20 +11,37 @@ import Darwin
 public struct IgnoredPaths: Equatable, Sendable {
     /// Relative paths, folders without their trailing slash.
     public private(set) var paths: Set<String>
+    /// The paths in `paths` that git reported as whole folders.
+    public private(set) var folders: Set<String>
 
-    public init(paths: Set<String> = []) {
+    public init(paths: Set<String> = [], folders: Set<String> = []) {
         self.paths = paths
+        self.folders = folders
     }
 
-    /// Parses NUL-separated `git ls-files -z` output.
+    /// Parses NUL-separated `git ls-files -z` output, where folders end in
+    /// a slash.
     public init(gitOutput: String) {
         var paths = Set<String>()
+        var folders = Set<String>()
         for item in gitOutput.split(separator: "\0") {
             var path = String(item)
+            let isFolder = path.hasSuffix("/")
             while path.hasSuffix("/") { path.removeLast() }
-            if !path.isEmpty { paths.insert(path) }
+            guard !path.isEmpty else { continue }
+            paths.insert(path)
+            if isFolder { folders.insert(path) }
         }
-        self.paths = paths
+        self.init(paths: paths, folders: folders)
+    }
+
+    /// Ignored files that sit outside any ignored folder: `terraform.tfvars`,
+    /// `.terraform.lock.hcl`, `.env`. The search's file index (git's list
+    /// of files it does not ignore) leaves them out, so a file-type search
+    /// adds them back (ADR 0023). Files inside ignored folders such as
+    /// `.venv/` or `build/` are never listed here, which keeps them out.
+    public var looseFiles: Set<String> {
+        paths.subtracting(folders)
     }
 
     /// The arguments for the git call this parses.
@@ -74,6 +91,27 @@ public struct FileVisibility: Equatable, Sendable {
         if Self.alwaysHidden.contains(entry.name) { return false }
         if entry.isHidden && !showHidden { return false }
         if isIgnored && !showIgnored { return false }
+        return true
+    }
+
+    /// Whether the tree would show `path` (relative, every component
+    /// checked as the tree would on its way down). With
+    /// `allowingIgnoredFile`, git ignoring the last component itself is
+    /// overlooked, though its folders and the excludes still count: that is
+    /// how a file-type search shows loose ignored files (ADR 0023).
+    public func shows(_ path: String, allowingIgnoredFile: Bool = false) -> Bool {
+        var prefix = ""
+        var ignored = false
+        let components = path.split(separator: "/")
+        for (offset, component) in components.enumerated() {
+            prefix = FileEntry.join(prefix, String(component))
+            let isLast = offset == components.count - 1
+            let entry = FileEntry(name: String(component), path: prefix, isDirectory: !isLast)
+            ignored = isLast && allowingIgnoredFile
+                ? ignored || isExcluded(entry)
+                : isIgnored(entry, parentIgnored: ignored)
+            if !isVisible(entry, ignored: ignored) { return false }
+        }
         return true
     }
 

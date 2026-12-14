@@ -223,9 +223,11 @@ private struct CaretStatus: View {
     }
 }
 
-/// The selected file's language, indentation, encoding and line endings.
+/// The selected file's language, in Ayu's orange, then its indentation,
+/// encoding and line endings.
 /// The last three open `StatusMenuPopup`s, above the bar and inside the
 /// window, that change this file only.
+                .foregroundStyle(PaneStyle.orange)
 private struct FormatMenus: View {
     let buffer: Buffer
     let settings: AppSettings

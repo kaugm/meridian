@@ -102,6 +102,27 @@ import Testing
         #expect(ignored.paths == ["build", "debug.log", "nested/out"])
     }
 
+    @Test func looseIgnoredFilesLeaveOutFolders() {
+        let ignored = IgnoredPaths(gitOutput: "build/\0infra/admin.auto.tfvars\0infra/.terraform/\0debug.log\0")
+        #expect(ignored.folders == ["build", "infra/.terraform"])
+        #expect(ignored.looseFiles == ["infra/admin.auto.tfvars", "debug.log"])
+    }
+
+    @Test func showsWalksEveryComponent() {
+        let visibility = FileVisibility(
+            ignored: IgnoredPaths(gitOutput: "infra/admin.auto.tfvars\0venv/\0"),
+            excludes: FileVisibility.builtInExcludes + ["*.backup"])
+        #expect(visibility.shows("infra/main.tf"))
+        #expect(!visibility.shows("infra/admin.auto.tfvars"))
+        #expect(!visibility.shows("infra/.terraform/modules/vpc/main.tf"))
+        // A type search lets a loose ignored file through, but not one in an
+        // ignored or excluded folder, nor an excluded file.
+        #expect(visibility.shows("infra/admin.auto.tfvars", allowingIgnoredFile: true))
+        #expect(!visibility.shows("venv/lib/site.py", allowingIgnoredFile: true))
+        #expect(!visibility.shows("infra/.terraform/x.tf", allowingIgnoredFile: true))
+        #expect(!visibility.shows("state.tfstate.backup", allowingIgnoredFile: true))
+    }
+
     @Test func hiddenAndIgnoredToggles() {
         var visibility = FileVisibility(ignored: IgnoredPaths(paths: ["build"]))
         let hidden = file(".env")
@@ -205,6 +226,13 @@ import Testing
         #expect(rows.map(\.depth) == [0, 1, 2, 0])
         #expect(rows[0].isDirectory && rows[0].isExpanded && rows[0].matches.isEmpty)
         #expect(rows[2].matches == [0])
+    }
+
+    @Test func filteredRowsDimIgnoredMatches() {
+        let rows = FileTree.filteredRows(matches: ["infra/main.tf": [5], "infra/admin.auto.tfvars": [10]],
+                                         folders: [], ignored: ["infra/admin.auto.tfvars"])
+        #expect(rows.map(\.path) == ["infra", "infra/admin.auto.tfvars", "infra/main.tf"])
+        #expect(rows.map(\.isIgnored) == [false, true, false])
     }
 }
 

@@ -191,8 +191,10 @@ public struct FileTree: Sendable {
 
     /// Rows for a filter: each matching path with its ancestor folders,
     /// shown expanded, in tree order. `matches` maps a matching path to its
-    /// highlight positions; `folders` lists the paths that are folders.
-    public static func filteredRows(matches: [String: [Int]], folders: Set<String>) -> [FileRow] {
+    /// highlight positions; `folders` lists the paths that are folders;
+    /// `ignored` the matches drawn dimmed, as ignored.
+    public static func filteredRows(matches: [String: [Int]], folders: Set<String>,
+                                    ignored: Set<String> = []) -> [FileRow] {
         var paths = Set<String>()
         for path in matches.keys {
             paths.insert(path)
@@ -213,6 +215,7 @@ public struct FileTree: Sendable {
                 depth: path.reduce(0) { $1 == "/" ? $0 + 1 : $0 },
                 isDirectory: isDir,
                 isExpanded: isDir,
+                isIgnored: ignored.contains(path),
                 matches: matches[path] ?? []
             )
         }

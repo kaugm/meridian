@@ -25,6 +25,15 @@ would be a second field in a title bar that holds one.
   its type highlighted, up to 10,000 (the name filter keeps its 500: past
   that a fuzzy ranking is noise, but every `.tf` file is as relevant as
   the next). With text too, it is the usual fuzzy match among them.
+- **Ignored files count.** The search's index is git's list of files it
+  does not ignore, so `terraform.tfvars`, `.terraform.lock.hcl`, state
+  files and `.env` were never found by type. A type search adds the
+  git-ignored files that sit outside ignored folders
+  (`IgnoredPaths.looseFiles`, from the ignore query the tree already
+  runs), drawn dimmed like ignored rows, whether or not Show Ignored
+  Files is on. Files inside ignored folders (`.venv/`, `build/`,
+  `.terraform/`) and anything the excludes hide stay out, so `.py` or
+  `.tf` isn't flooded by vendored copies.
 - **Text.** The types narrow which files are read. A query of types alone
   (`.tf`) is searched as text instead, since there is nothing to find in
   the filtered files otherwise.
@@ -37,5 +46,7 @@ would be a second field in a title bar that holds one.
   the regular-expression toggle (`\.tf`). Words containing `/`, `*` other
   than a leading `*.`, or a trailing dot stay text.
 - Text queries with types lose runs of spaces between words.
+- Name searches without a type still leave ignored files out, as the tree
+  does.
 - Phase 10 adds a state-resource search to the same field (a resource type
   such as `aws_vpc`); see `docs/phases/10-tofu-state.md`.
