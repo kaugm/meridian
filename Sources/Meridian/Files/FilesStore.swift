@@ -85,6 +85,9 @@ final class FilesStore {
     @ObservationIgnored private var tree = FileTree()
     @ObservationIgnored private var loads: [String: Task<Void, Never>] = [:]
     @ObservationIgnored private var watcher: DirectoryWatcher?
+    /// Called after each batch of file system changes, so git's status
+    /// follows the work tree without a second FSEvents stream.
+    @ObservationIgnored var onChange: (() -> Void)?
     @ObservationIgnored private var index: FileIndex?
     @ObservationIgnored private var indexTask: Task<FileIndex, Never>?
     @ObservationIgnored private var filterTask: Task<Void, Never>?
@@ -254,6 +257,7 @@ final class FilesStore {
             loads[folder] = Task { await load(folder) }
         }
         index = nil
+        onChange?()
         if isGitRepository == true { refreshIgnored() }
         if filterRows != nil || textResult != nil { scheduleFilter(immediately: true) }
     }
@@ -472,11 +476,11 @@ final class FilesStore {
     /// every such file does, its type highlighted, up to `typeFilterLimit`.
     nonisolated private static func filter(_ index: FileIndex, query: FileTypeQuery, visibility: FileVisibility) -> [FileRow] {
         var scored: [(path: String, score: Int, positions: [Int])] = []
+        let ignored = query.hasTypes ? ignoredFiles(of: query, visibility) : []
         func consider(_ path: String, isFile: Bool) {
             let name = name(of: path)
             if query.hasTypes && !(isFile && query.accepts(name)) { return }
             let positions: [Int]
-        let ignored = query.hasTypes ? ignoredFiles(of: query, visibility) : []
             var score = 0
             if query.text.isEmpty {
                 positions = query.typePositions(in: name)
@@ -489,11 +493,11 @@ final class FilesStore {
             scored.append((path, score, positions))
         }
         index.files.forEach { consider($0, isFile: true) }
+        ignored.forEach { consider($0, isFile: true) }
         if !query.hasTypes { index.folders.forEach { consider($0, isFile: false) } }
         scored.sort { $0.score != $1.score ? $0.score > $1.score : $0.path < $1.path }
         var matches: [String: [Int]] = [:]
         let limit = query.text.isEmpty ? typeFilterLimit : filterLimit
-        ignored.forEach { consider($0, isFile: true) }
         for item in scored.prefix(limit) { matches[item.path] = item.positions }
         return FileTree.filteredRows(matches: matches, folders: index.folders, ignored: ignored)
     }

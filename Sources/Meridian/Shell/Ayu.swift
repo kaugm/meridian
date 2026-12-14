@@ -38,6 +38,9 @@ enum Ayu {
     static let cursor = Swatch(light: 0xF29718FF, dark: 0xE6B450FF)            // editorCursor.foreground, focusBorder
     static let listSelection = Swatch(light: 0x6B7D8F24, dark: 0x47526640)     // list.activeSelectionBackground
     static let border = Swatch(light: 0x6B7D8F1F, dark: 0x1B1F29FF)            // panel.border, sideBar.border
+    static let vcsAdded = Swatch(light: 0x6CBF43FF, dark: 0x7FD962FF)          // gitDecoration.untracked, editorGutter.added
+    static let vcsModified = Swatch(light: 0x478ACCFF, dark: 0x73B8FFFF)       // gitDecoration.modified, editorGutter.modified
+    static let vcsRemoved = Swatch(light: 0xFF7383FF, dark: 0xF26D78FF)        // gitDecoration.deleted, editorGutter.deleted
 
     // MARK: Syntax (tokenColors)
 

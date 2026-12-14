@@ -255,18 +255,65 @@ enum MeridianCommands {
     static let goToKey = MeridianAction("go.key", "Go to Key…", phase: 8)
     static let nextProblem = MeridianAction("go.nextProblem", "Next Problem", shortcut: .init("'"), phase: 8)
     static let previousProblem = MeridianAction("go.previousProblem", "Previous Problem", shortcut: .init("'", modifiers: [.command, .shift]), phase: 8)
+    /// In the diff view: the next or previous run of changed lines.
+    static let nextChange = MeridianAction(
+        "go.nextChange", "Next Change", shortcut: .init(.downArrow, modifiers: [.command, .option]),
+        isEnabled: { $0.project?.git.diff != nil }
+    ) { $0.project?.git.diff?.step(1) }
+    static let previousChange = MeridianAction(
+        "go.previousChange", "Previous Change", shortcut: .init(.upArrow, modifiers: [.command, .option]),
+        isEnabled: { $0.project?.git.diff != nil }
+    ) { $0.project?.git.diff?.step(-1) }
 
     // MARK: Git
 
-    static let commit = MeridianAction("git.commit", "Commit…", shortcut: .init("c", modifiers: [.command, .option]), phase: 6)
-    static let stageAll = MeridianAction("git.stageAll", "Stage All Changes", phase: 6)
-    static let unstageAll = MeridianAction("git.unstageAll", "Unstage All Changes", phase: 6)
-    static let discardAll = MeridianAction("git.discardAll", "Discard All Changes…", phase: 6)
-    static let fetch = MeridianAction("git.fetch", "Fetch", phase: 7)
-    static let pull = MeridianAction("git.pull", "Pull", shortcut: .init("x", modifiers: [.command, .option]), phase: 7)
-    static let push = MeridianAction("git.push", "Push", phase: 7)
-    static let switchBranch = MeridianAction("git.switchBranch", "Switch Branch…", systemImage: "arrow.triangle.branch", phase: 7)
-    static let newBranch = MeridianAction("git.newBranch", "New Branch…", phase: 7)
+    /// Shows the Git pane and focuses the commit message.
+    static let commit = MeridianAction(
+        "git.commit", "Commit…", shortcut: .init("c", modifiers: [.command, .option]),
+        isEnabled: { $0.project?.git.isRepository == true }
+    ) { $0.project?.git.focusCommitMessage() }
+    static let stageAll = MeridianAction(
+        "git.stageAll", "Stage All Changes",
+        isEnabled: { ($0.project?.git.unstagedCount ?? 0) > 0 }
+    ) { context in Task { await context.project?.git.stageAll() } }
+    static let unstageAll = MeridianAction(
+        "git.unstageAll", "Unstage All Changes",
+        isEnabled: { ($0.project?.git.stagedCount ?? 0) > 0 }
+    ) { context in Task { await context.project?.git.unstageAll() } }
+    /// Asks for a typed confirmation first (ARCHITECTURE §3, Confirmations).
+    static let discardAll = MeridianAction(
+        "git.discardAll", "Discard All Changes…",
+        isEnabled: { ($0.project?.git.unstagedCount ?? 0) > 0 }
+    ) { $0.project?.git.confirmDiscardAll() }
+    // Fetch, Pull and Push run in a terminal tab, where git can ask for
+    // credentials (ADR 0004). Phase 07 moves them onto streamed commands.
+    static let fetch = MeridianAction(
+        "git.fetch", "Fetch",
+        isEnabled: { $0.project?.git.isRepository == true && $0.project?.git.isSyncing == false }
+    ) { context in Task { await context.project?.git.fetch() } }
+    static let pull = MeridianAction(
+        "git.pull", "Pull", shortcut: .init("x", modifiers: [.command, .option]),
+        isEnabled: { if case .tracking = $0.project?.git.sync { $0.project?.git.isSyncing == false } else { false } }
+    ) { context in Task { await context.project?.git.pull() } }
+    static let push = MeridianAction(
+        "git.push", "Push",
+        isEnabled: { $0.project?.git.sync != nil && $0.project?.git.isSyncing == false }
+    ) { context in Task { await context.project?.git.push() } }
+    /// Opens the status bar's branch popup, which lists the branches.
+    static let switchBranch = MeridianAction(
+        "git.switchBranch", "Switch Branch…", systemImage: "arrow.triangle.branch",
+        isEnabled: { $0.project?.git.isRepository == true }
+    ) { context in
+        guard let git = context.project?.git else { return }
+        Task { @MainActor in
+            await git.loadBranches()
+            StatusMenuPopup.toggle(from: git.branchAnchor.view, sections: GitPopups.branchSections(git))
+        }
+    }
+    static let newBranch = MeridianAction(
+        "git.newBranch", "New Branch…",
+        isEnabled: { $0.project?.git.status.map { !$0.branch.isUnborn } ?? false }
+    ) { $0.project?.git.isCreatingBranch = true }
     static let showHistory = MeridianAction("git.history", "Show History", phase: 7)
 
     // MARK: Tofu
@@ -454,6 +501,9 @@ private struct FeatureMenus: Commands {
             Divider()
             ActionMenuItem(MeridianCommands.nextProblem, context)
             ActionMenuItem(MeridianCommands.previousProblem, context)
+            Divider()
+            ActionMenuItem(MeridianCommands.nextChange, context)
+            ActionMenuItem(MeridianCommands.previousChange, context)
         }
 
         CommandMenu("Debug") {

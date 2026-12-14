@@ -70,6 +70,9 @@ let package = Package(
         switch name {
         case "MeridianCore": .target(name: name, dependencies: ["TOMLDecoder"])
         case "MeridianSyntax": .target(name: name, dependencies: syntaxDependencies)
+        // Runs git through `Exec` (ADR 0004). Core is the base library,
+        // not a feature library, so this keeps features apart.
+        case "MeridianGit": .target(name: name, dependencies: ["MeridianCore"])
         default: .target(name: name)
         }
     }

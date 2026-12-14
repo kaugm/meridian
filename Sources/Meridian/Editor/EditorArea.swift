@@ -22,13 +22,17 @@ struct EditorArea: View {
                 RecoveryBanner(editor: editor)
                 Divider()
             }
-            if let buffer = editor.selected {
+            if let diff = project.git.diff {
+                DiffArea(model: diff, git: project.git, settings: settings)
+            } else if let buffer = editor.selected {
                 BufferContent(buffer: buffer, project: project, settings: settings)
             } else {
                 ContentUnavailableView("No File Open", systemImage: "doc.text",
                                        description: Text("Select a file in the Files pane to open it."))
             }
         }
+        // Choosing a tab (or opening a file) leaves the diff.
+        .onChange(of: editor.selectedID) { project.git.closeDiff() }
         .alert("Go to Line", isPresented: Binding(get: { editor.isGoToLinePresented },
                                                  set: { editor.isGoToLinePresented = $0 })) {
             TextField("Line or line:column", text: $goToLineInput)
@@ -61,7 +65,7 @@ private struct BufferContent: View {
         case .text:
             VStack(spacing: 0) {
                 if buffer.diskState != .inSync {
-                    DiskBanner(buffer: buffer, editor: project.editor)
+                    DiskBanner(buffer: buffer, editor: project.editor, git: project.git)
                     Divider()
                 }
                 EditorHost(buffer: buffer, configuration: buffer.configuration,
@@ -69,6 +73,10 @@ private struct BufferContent: View {
                                                showsBlame: project.git.isRepository && !buffer.isLargeFile),
                            wantsFocus: project.editor.pendingFocus == buffer.id) {
                     project.editor.pendingFocus = nil
+                }
+                .task(id: GitMarkersKey(url: buffer.url, revision: project.git.statusRevision,
+                                        isDirty: buffer.isDirty, repository: project.git.isRepository)) {
+                    await updateGitMarkers()
                 }
             }
         case .binary(let size):
@@ -79,6 +87,22 @@ private struct BufferContent: View {
         case .unreadable(let message):
             ContentUnavailableView("Can’t Open File", systemImage: "exclamationmark.triangle",
                                    description: Text(message))
+        }
+    }
+
+    /// Marks lines changed since `HEAD` in the gutter (added, modified,
+    /// and where lines were deleted), from the file as saved: they are read
+    /// again on save and when git's status changes, not on every key.
+    private func updateGitMarkers() async {
+        let changes = await project.git.lineChanges(for: buffer.url)
+        if Task.isCancelled { return }
+        buffer.editorView?.gutter.markers = changes.map { change in
+            let help = switch change.kind {
+            case .added: "Added since the last commit"
+            case .modified: "Changed since the last commit"
+            case .deleted: "Lines deleted here since the last commit"
+            }
+            return GutterMarker(line: change.line, color: GitStyle.color(for: change.kind), help: help)
         }
     }
 
@@ -107,6 +131,7 @@ func formatByteCount(_ bytes: Int) -> String {
 private struct DiskBanner: View {
     let buffer: Buffer
     let editor: EditorStore
+    let git: GitStore
 
     var body: some View {
         HStack(spacing: 10) {
@@ -120,9 +145,8 @@ private struct DiskBanner: View {
                 Spacer()
                 Button("Keep Mine") { buffer.keepMine() }
                 Button("Reload") { buffer.reloadFromDisk() }
-                Button("Compare") {}
-                    .disabled(true)
-                    .help("Arrives in Phase 06")
+                Button("Compare") { git.compare(buffer) }
+                    .help("Show how your unsaved text differs from the file on disk")
             }
         }
         .font(.callout)
@@ -131,6 +155,15 @@ private struct DiskBanner: View {
         .padding(.vertical, 6)
         .background(.orange.opacity(0.12))
     }
+}
+
+/// What the gutter's git markers depend on: the file, git's status, and
+/// whether the buffer was saved since.
+private struct GitMarkersKey: Hashable {
+    let url: URL
+    let revision: Int
+    let isDirty: Bool
+    let repository: Bool
 }
 
 /// Offers back unsaved text found from a previous session that crashed or

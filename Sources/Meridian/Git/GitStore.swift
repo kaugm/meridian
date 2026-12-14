@@ -1,0 +1,723 @@
+import AppKit
+import MeridianCore
+import MeridianGit
+import os
+
+/// One row of the Changes view: a path in one of its sections. The same
+/// file can show twice (staged and with further unstaged changes), so the
+/// section is part of its identity.
+struct GitChange: Identifiable, Hashable {
+    enum Section: String, CaseIterable {
+        case conflicts
+        case staged
+        case unstaged
+        case untracked
+
+        var title: String {
+            switch self {
+            case .conflicts: "Merge Conflicts"
+            case .staged: "Staged Changes"
+            case .unstaged: "Changes"
+            case .untracked: "Untracked"
+            }
+        }
+    }
+
+    let section: Section
+    let entry: GitStatus.Entry
+    /// The status shown for this row: the staged change in the Staged
+    /// section, the work tree's elsewhere.
+    let status: GitFileStatus
+
+    var id: String { section.rawValue + ":" + entry.path }
+    /// The path from the repository's top level.
+    var path: String { entry.path }
+    var name: String {
+        let trimmed = path.hasSuffix("/") ? String(path.dropLast()) : path
+        return (trimmed as NSString).lastPathComponent + (path.hasSuffix("/") ? "/" : "")
+    }
+    /// The folder part, shown dimmed after the name.
+    var folder: String {
+        let trimmed = path.hasSuffix("/") ? String(path.dropLast()) : path
+        return (trimmed as NSString).deletingLastPathComponent
+    }
+    var isStaged: Bool { section == .staged }
+    var isUntracked: Bool { section == .untracked }
+}
+
+/// Status, staging, commits, diffs and branches for one window
+/// (ARCHITECTURE §4, Git). It finds the repository, keeps `git status`
+/// current (refreshed from FSEvents in the work tree and the git folder,
+/// and after Meridian's own git calls, coalesced so no more than one runs
+/// at a time), and publishes what the Git pane, the Files tree's badges,
+/// the status bar and the editor's blame line and gutter show. Every git
+/// call goes through `GitService` and so through `Exec` (ADR 0004).
+@MainActor @Observable final class GitStore {
+    private static let log = Logger(subsystem: "dev.meridian.app", category: "git")
+
+    // MARK: Repository
+
+    /// The repository holding the project; nil outside one, or until found.
+    private(set) var repository: GitRepository?
+    /// The first look for a repository is in flight.
+    private(set) var isDetecting = true
+    /// Whether the project is inside a repository at all.
+    var isRepository: Bool { repository != nil }
+
+    /// The checked-out branch or detached commit, read straight from
+    /// `HEAD` so the status bar follows a checkout in the terminal at once.
+    private(set) var head: GitHead?
+    /// Counts changes to the git folder (commits, checkouts, resets), so
+    /// views holding a blame know to ask again.
+    private(set) var revision = 0
+
+    // MARK: Status
+
+    /// The last `git status`; nil until the first one finishes.
+    private(set) var status: GitStatus?
+    /// Counts status refreshes that changed something, so the diff view
+    /// and gutter markers know to read again.
+    private(set) var statusRevision = 0
+    /// The Files tree's badges, from `status`.
+    private(set) var badges = GitBadges.empty
+    /// The Changes view's rows, by section.
+    private(set) var changes: [GitChange.Section: [GitChange]] = [:]
+    /// The tip commit, for the branch popup.
+    private(set) var lastCommit: (hash: String, subject: String, date: Date)?
+    /// Local and remote branches, newest first; read when the branch popup
+    /// opens and after a switch.
+    private(set) var branches: [GitBranch] = []
+
+    /// The branch against its upstream, for the status bar's "↑ 2 ↓ 0".
+    /// Nil when detached, before the first commit, or for a branch with no
+    /// upstream in a repository with no remote (nothing to sync with).
+    var sync: GitSync? {
+        guard let sync = status?.branch.sync else { return nil }
+        if sync == .unpublished && publishRemote == nil { return nil }
+        return sync
+    }
+    /// Where an unpublished branch would be pushed (`origin` if present).
+    private(set) var publishRemote: String?
+    /// A pull, push, fetch or publish is running in a terminal tab.
+    private(set) var isSyncing = false
+    /// A git command the user started from the pane is running.
+    private(set) var isBusy = false
+
+    /// The last command that failed, shown at the top of the Git pane.
+    var lastError: ExecError?
+
+    // MARK: Changes view
+
+    /// Selected rows of the Changes view, by `GitChange.id`.
+    var selection: Set<String> = []
+    /// The row a Shift-click extends from.
+    @ObservationIgnored var selectionAnchor: String?
+
+    // MARK: Commit box
+
+    var commitSummary = ""
+    var commitBody = ""
+    /// Amend the last commit; turning it on loads that commit's message.
+    private(set) var amend = false
+    /// The message typed before Amend was turned on, put back when it is
+    /// turned off.
+    @ObservationIgnored private var draftBeforeAmend: (String, String)?
+    /// Asks the commit box to take keyboard focus (Commit… in the menu).
+    private(set) var commitFocusRequest = 0
+
+    // MARK: Diff
+
+    /// The diff shown in the editor area, if any.
+    private(set) var diff: GitDiffModel?
+
+    // MARK: Prompts
+
+    /// The New Branch dialog is showing.
+    var isCreatingBranch = false
+    /// The Initialize Repository confirmation is showing.
+    var isConfirmingInit = false
+
+    // MARK: Wiring (set by ProjectModel)
+
+    /// The window's current scope, for every git call.
+    @ObservationIgnored var context: () -> ExecutionContext = { ExecutionContext() }
+    /// Runs a command in a terminal tab (`TerminalStore.runInteractive`),
+    /// where git can ask for credentials.
+    @ObservationIgnored var runInteractive: ([String]) async -> Int32 = { _ in 1 }
+    /// Whether the Git pane is showing: failures there show in the pane,
+    /// elsewhere (the status bar's popups) in an alert.
+    @ObservationIgnored var isPaneVisible: () -> Bool = { false }
+    /// Shows the Git pane.
+    @ObservationIgnored var showPane: () -> Void = {}
+    /// Opens a file (an absolute path) in the editor.
+    @ObservationIgnored var openFile: (String) -> Void = { _ in }
+    /// The window, for confirmation sheets.
+    @ObservationIgnored weak var window: NSWindow?
+    /// The status bar's branch item, so Switch Branch… can open its popup.
+    @ObservationIgnored let branchAnchor = StatusMenuAnchor()
+
+    @ObservationIgnored private var root: URL?
+    @ObservationIgnored private var service: GitService?
+    @ObservationIgnored private var watcher: DirectoryWatcher?
+    @ObservationIgnored private var isRefreshing = false
+    @ObservationIgnored private var refreshPending = false
+
+    // MARK: Lifecycle
+
+    /// Finds the repository holding `root`, reads its status and starts
+    /// watching its git folder. The work tree's changes come from the
+    /// Files tree's FSEvents stream through `workTreeChanged()`.
+    func start(root: URL) {
+        self.root = root
+        head = GitHead.gitDirectory(containing: root).flatMap(GitHead.read(gitDirectory:))
+        Task { await detect() }
+    }
+
+    private func detect() async {
+        guard let root else { return }
+        let repository = await GitService.detect(in: root, context: context())
+        isDetecting = false
+        self.repository = repository
+        watcher?.stop()
+        watcher = nil
+        guard let repository else {
+            service = nil
+            status = nil
+            badges = .empty
+            changes = [:]
+            return
+        }
+        service = GitService(repository: repository)
+        readHead()
+        watcher = DirectoryWatcher(root: ProjectRef.canonicalPath(repository.gitDirectory.path)) { [weak self] _ in
+            Task { @MainActor in
+                guard let self else { return }
+                self.revision += 1
+                self.readHead()
+                self.scheduleRefresh()
+            }
+        }
+        scheduleRefresh()
+    }
+
+    func stop() {
+        watcher?.stop()
+        watcher = nil
+    }
+
+    /// Reads `HEAD` again (the app became active, or the git folder changed).
+    func refresh() {
+        readHead()
+        scheduleRefresh()
+    }
+
+    /// Something in the work tree changed (from the Files tree's FSEvents).
+    func workTreeChanged() {
+        scheduleRefresh()
+    }
+
+    private func readHead() {
+        let head = repository.flatMap { GitHead.read(gitDirectory: $0.gitDirectory) }
+        if head != self.head { self.head = head }
+    }
+
+    // MARK: Refreshing
+
+    /// Reads the status again. While one read runs, further requests
+    /// collapse into a single read after it, so a burst of file events
+    /// costs at most two `git status` calls.
+    func scheduleRefresh() {
+        guard service != nil else { return }
+        if isRefreshing {
+            refreshPending = true
+            return
+        }
+        isRefreshing = true
+        Task {
+            repeat {
+                refreshPending = false
+                await readStatus()
+            } while refreshPending
+            isRefreshing = false
+        }
+    }
+
+    private func readStatus() async {
+        guard let service, let repository else { return }
+        let context = context()
+        do {
+            let status = try await service.status(context: context)
+            let needsRemote = status.branch.sync == .unpublished || status.branch.upstream != nil
+            let remote = needsRemote ? GitSync.publishRemote(fromRemoteList:
+                (try? await service.remotes(context: context))?.joined(separator: "\n") ?? "") : nil
+            let commit = status.branch.isUnborn ? nil : await service.lastCommit(context: context)
+            apply(status, prefix: repository.prefix, remote: remote, commit: commit)
+        } catch {
+            // A failed background read keeps the last status; it is logged, not shown.
+            Self.log.error("git status failed: \(error.summary, privacy: .public)")
+        }
+    }
+
+    private func apply(_ status: GitStatus, prefix: String, remote: String?,
+                       commit: (hash: String, subject: String, date: Date)?) {
+        if remote != publishRemote { publishRemote = remote }
+        if commit?.hash != lastCommit?.hash || commit?.subject != lastCommit?.subject { lastCommit = commit }
+        guard status != self.status else { return }
+        self.status = status
+        statusRevision += 1
+        let badges = GitBadges(status: status, prefix: prefix)
+        if badges != self.badges { self.badges = badges }
+        var changes: [GitChange.Section: [GitChange]] = [:]
+        changes[.conflicts] = status.conflicts.map { GitChange(section: .conflicts, entry: $0, status: .conflicted) }
+        changes[.staged] = status.staged.compactMap { entry in
+            entry.staged.map { GitChange(section: .staged, entry: entry, status: $0) }
+        }
+        changes[.unstaged] = status.unstaged.compactMap { entry in
+            entry.unstaged.map { GitChange(section: .unstaged, entry: entry, status: $0) }
+        }
+        changes[.untracked] = status.untracked.map { GitChange(section: .untracked, entry: $0, status: .untracked) }
+        self.changes = changes
+        let ids = Set(changes.values.joined().map(\.id))
+        if !selection.isSubset(of: ids) { selection.formIntersection(ids) }
+        if let diff { Task { await diff.reload() } }
+    }
+
+    /// Every row, in the order the Changes view lists them.
+    var orderedChanges: [GitChange] {
+        GitChange.Section.allCases.flatMap { changes[$0] ?? [] }
+    }
+
+    var stagedCount: Int { changes[.staged]?.count ?? 0 }
+    var unstagedCount: Int { (changes[.unstaged]?.count ?? 0) + (changes[.untracked]?.count ?? 0) }
+    var conflictCount: Int { changes[.conflicts]?.count ?? 0 }
+
+    // MARK: Running commands
+
+    /// Runs a command the user asked for, shows its failure if it fails,
+    /// and reads the status again either way.
+    private func perform(_ work: @escaping (GitService, ExecutionContext) async throws -> Void) async -> Bool {
+        guard let service else { return false }
+        isBusy = true
+        defer {
+            isBusy = false
+            scheduleRefresh()
+        }
+        do {
+            try await work(service, context())
+            lastError = nil
+            return true
+        } catch let error as ExecError {
+            report(error)
+            return false
+        } catch {
+            report(.launchFailed(command: ["git"], reason: error.localizedDescription))
+            return false
+        }
+    }
+
+    /// Shows a failure: in the pane when it is showing, else as an alert.
+    func report(_ error: ExecError) {
+        lastError = error
+        Self.log.error("git failed: \(error.summary, privacy: .public)")
+        guard !isPaneVisible() else { return }
+        let alert = NSAlert()
+        alert.alertStyle = .warning
+        alert.messageText = error.summary
+        alert.informativeText = String(error.details.prefix(2000))
+        if let window { alert.beginSheetModal(for: window) } else { alert.runModal() }
+    }
+
+    private var isUnborn: Bool { status?.branch.isUnborn ?? false }
+
+    // MARK: Staging
+
+    /// The rows an action on `change` applies to: the selection, when the
+    /// row is part of it, else the row alone.
+    func targets(for change: GitChange) -> [GitChange] {
+        guard selection.contains(change.id) else { return [change] }
+        return orderedChanges.filter { selection.contains($0.id) }
+    }
+
+    func stage(_ changes: [GitChange]) async {
+        let paths = changes.filter { !$0.isStaged }.map(\.path)
+        _ = await perform { try await $0.stage(paths, context: $1) }
+    }
+
+    func unstage(_ changes: [GitChange]) async {
+        let paths = changes.filter(\.isStaged).map(\.path)
+        let unborn = isUnborn
+        _ = await perform { try await $0.unstage(paths, unborn: unborn, context: $1) }
+    }
+
+    /// Stages unstaged rows and unstages staged ones (Space in the list).
+    func toggleStaged(_ changes: [GitChange]) async {
+        if changes.allSatisfy(\.isStaged) { await unstage(changes) } else { await stage(changes) }
+    }
+
+    func stageAll() async {
+        _ = await perform { try await $0.stageAll(context: $1) }
+    }
+
+    func unstageAll() async {
+        let unborn = isUnborn
+        _ = await perform { try await $0.unstageAll(unborn: unborn, context: $1) }
+    }
+
+    // MARK: Discarding
+
+    /// Asks (Cancel is the default), then throws away the work tree's
+    /// changes to `changes`. Untracked files go to the Trash, not `rm`.
+    func confirmDiscard(_ changes: [GitChange]) {
+        let changes = changes.filter { !$0.isStaged && $0.section != .conflicts }
+        guard !changes.isEmpty else { return }
+        let alert = NSAlert()
+        alert.alertStyle = .warning
+        if changes.count == 1, let change = changes.first {
+            alert.messageText = change.isUntracked
+                ? "Move “\(change.name)” to the Trash?"
+                : "Discard changes to “\(change.name)”?"
+        } else {
+            alert.messageText = "Discard changes to \(changes.count) files?"
+        }
+        alert.informativeText = changes.contains(where: \.isUntracked)
+            ? "Changed files go back to their staged or committed version. New files move to the Trash."
+            : "The files go back to their staged or committed version. This can’t be undone."
+        alert.addButton(withTitle: "Cancel")
+        alert.addButton(withTitle: changes.allSatisfy(\.isUntracked) ? "Move to Trash" : "Discard")
+        alert.buttons[1].hasDestructiveAction = true
+        present(alert) { [weak self] response in
+            guard response == .alertSecondButtonReturn else { return }
+            Task { await self?.discard(changes) }
+        }
+    }
+
+    private func discard(_ changes: [GitChange]) async {
+        let tracked = changes.filter { !$0.isUntracked }.map(\.path)
+        let untracked = changes.filter(\.isUntracked).map(\.path)
+        _ = await perform { [repository] service, context in
+            try await service.discard(tracked, context: context)
+            guard let top = repository?.topLevel else { return }
+            for path in untracked {
+                do {
+                    try FileManager.default.trashItem(at: top.appendingPathComponent(path), resultingItemURL: nil)
+                } catch {
+                    throw ExecError.launchFailed(command: ["trash", path], reason: error.localizedDescription)
+                }
+            }
+        }
+    }
+
+    /// Discard All: a typed confirmation, since it touches every file.
+    func confirmDiscardAll() {
+        let all = (changes[.unstaged] ?? []) + (changes[.untracked] ?? [])
+        guard !all.isEmpty else { return }
+        let alert = NSAlert()
+        alert.alertStyle = .critical
+        alert.messageText = "Discard all \(all.count) changes?"
+        alert.informativeText = "Changed files go back to their staged or committed version and new files move to "
+            + "the Trash. Staged changes are kept. Type “discard” to confirm."
+        let field = NSTextField(frame: NSRect(x: 0, y: 0, width: 240, height: 22))
+        field.placeholderString = "discard"
+        alert.accessoryView = field
+        alert.addButton(withTitle: "Cancel")
+        alert.addButton(withTitle: "Discard All")
+        alert.buttons[1].hasDestructiveAction = true
+        alert.window.initialFirstResponder = field
+        present(alert) { [weak self] response in
+            guard response == .alertSecondButtonReturn,
+                  field.stringValue.trimmingCharacters(in: .whitespaces).lowercased() == "discard" else { return }
+            Task { await self?.discard(all) }
+        }
+    }
+
+    private func present(_ alert: NSAlert, completion: @escaping (NSApplication.ModalResponse) -> Void) {
+        if let window {
+            alert.beginSheetModal(for: window, completionHandler: completion)
+        } else {
+            completion(alert.runModal())
+        }
+    }
+
+    // MARK: Committing
+
+    /// The message as git gets it: the summary, a blank line, the body.
+    var commitMessage: String {
+        let summary = commitSummary.trimmingCharacters(in: .whitespacesAndNewlines)
+        let body = commitBody.trimmingCharacters(in: .whitespacesAndNewlines)
+        return body.isEmpty ? summary : summary + "\n\n" + body
+    }
+
+    /// Commit needs a summary and something staged (or Amend, which may
+    /// only reword).
+    var canCommit: Bool {
+        !commitSummary.trimmingCharacters(in: .whitespaces).isEmpty && (stagedCount > 0 || amend)
+            && conflictCount == 0 && !isBusy
+    }
+
+    func commit() async {
+        guard canCommit else { return }
+        let message = commitMessage
+        let amend = amend
+        if await perform({ try await $0.commit(message: message, amend: amend, context: $1) }) {
+            commitSummary = ""
+            commitBody = ""
+            self.amend = false
+            draftBeforeAmend = nil
+        }
+    }
+
+    /// Turns Amend on (loading the last commit's message) or off (putting
+    /// the earlier draft back).
+    func setAmend(_ on: Bool) {
+        guard on != amend else { return }
+        amend = on
+        if on {
+            draftBeforeAmend = (commitSummary, commitBody)
+            guard let service else { return }
+            let context = context()
+            Task {
+                guard let message = try? await service.lastCommitMessage(context: context), amend else { return }
+                let parts = message.split(separator: "\n", maxSplits: 1, omittingEmptySubsequences: false)
+                commitSummary = parts.first.map(String.init) ?? ""
+                commitBody = parts.count > 1 ? parts[1].trimmingCharacters(in: .newlines) : ""
+            }
+        } else if let draft = draftBeforeAmend {
+            (commitSummary, commitBody) = draft
+            draftBeforeAmend = nil
+        }
+    }
+
+    /// Commit… (Option-Command-C): shows the pane and focuses the message.
+    func focusCommitMessage() {
+        showPane()
+        commitFocusRequest += 1
+    }
+
+    // MARK: Diffs
+
+    /// Shows the diff of `change` in the editor area: staged rows in Staged
+    /// mode, others in Unstaged.
+    func openDiff(_ change: GitChange) {
+        guard let service else { return }
+        let mode: GitDiff.Mode = change.isStaged ? .staged : .unstaged
+        let model = GitDiffModel(source: .change(path: change.path, untracked: change.isUntracked,
+                                                 unborn: isUnborn),
+                                 title: change.name, mode: mode, service: service, context: context)
+        diff = model
+        Task { await model.reload() }
+    }
+
+    /// The editor's Compare: the buffer's unsaved text against the file
+    /// that changed on disk under it.
+    func compare(_ buffer: Buffer) {
+        guard let text = buffer.editorView?.text else { return }
+        let service = service ?? GitService(repository: GitRepository(
+            topLevel: buffer.url.deletingLastPathComponent(), gitDirectory: buffer.url, prefix: ""))
+        let model = GitDiffModel(source: .compare(file: buffer.url, text: text),
+                                 title: buffer.name, mode: .unstaged, service: service, context: context)
+        diff = model
+        Task { await model.reload() }
+    }
+
+    func closeDiff() {
+        diff = nil
+    }
+
+    /// Opens the file behind `change` in the editor (deleted files can't be).
+    func open(_ change: GitChange) {
+        guard let top = repository?.topLevel, change.status != .deleted else { return }
+        openFile(top.appendingPathComponent(change.path).path)
+    }
+
+    func reveal(_ change: GitChange) {
+        guard let top = repository?.topLevel else { return }
+        let url = top.appendingPathComponent(change.path)
+        if FileManager.default.fileExists(atPath: url.path) {
+            NSWorkspace.shared.activateFileViewerSelecting([url])
+        } else {
+            NSWorkspace.shared.activateFileViewerSelecting([url.deletingLastPathComponent()])
+        }
+    }
+
+    /// The editor gutter's markers for the file at `url`: lines changed
+    /// since `HEAD`. Empty outside the repository.
+    func lineChanges(for url: URL) async -> [(line: Int, kind: GitLineChanges.Kind)] {
+        guard let service, let repository else { return [] }
+        let top = ProjectRef.canonicalPath(repository.topLevel.path)
+        let file = ProjectRef.canonicalPath(url.path)
+        guard file.hasPrefix(top + "/") else { return [] }
+        return await service.lineChanges(String(file.dropFirst(top.count + 1)), context: context())
+    }
+
+    // MARK: Branches
+
+    /// Reads the branch list again (the branch popup is opening).
+    func loadBranches() async {
+        guard let service else { return }
+        if let branches = try? await service.branches(context: context()), branches != self.branches {
+            self.branches = branches
+        }
+    }
+
+    func switchTo(_ branch: GitBranch) async {
+        guard !branch.isCurrent else { return }
+        if await perform({ try await $0.switchTo(branch, context: $1) }) {
+            await loadBranches()
+        }
+    }
+
+    func createBranch(_ name: String) async {
+        let name = name.trimmingCharacters(in: .whitespaces)
+        if await perform({ try await $0.createBranch(name, context: $1) }) {
+            await loadBranches()
+        }
+    }
+
+    /// Makes the project folder a repository, after the user confirmed.
+    func initializeRepository() async {
+        guard let root else { return }
+        do {
+            try await GitService.initialize(root, context: context())
+            lastError = nil
+            await detect()
+        } catch {
+            report(error)
+        }
+    }
+
+    // MARK: Remote
+
+    /// Pulls and pushes the branch (or publishes it) in a terminal tab, as
+    /// VS Code's sync item does. The status bar's popup is where the user
+    /// chooses it, so it doesn't ask again.
+    func syncWithRemote() async {
+        guard let sync else { return }
+        await runRemote(sync.syncCommand(remote: publishRemote ?? "origin"))
+    }
+
+    func fetch() async { await runRemote(["git", "fetch", "--prune"]) }
+    func pull() async { await runRemote(["git", "pull", "--ff-only"]) }
+    func push() async {
+        if case .tracking = sync {
+            await runRemote(["git", "push"])
+        } else {
+            await runRemote(["git", "push", "--set-upstream", publishRemote ?? "origin", "HEAD"])
+        }
+    }
+
+    /// Runs a command that talks to the remote in a terminal tab, where git
+    /// can ask for credentials (ADR 0004), then reads the status again.
+    private func runRemote(_ command: [String]) async {
+        guard !isSyncing else { return }
+        isSyncing = true
+        _ = await runInteractive(command)
+        isSyncing = false
+        scheduleRefresh()
+        await loadBranches()
+    }
+
+    // MARK: Blame
+
+    /// Who last changed each line of the file at `url`: `git blame` through
+    /// `Exec` with the window's context. Given `contents` (the bytes an
+    /// unsaved buffer would save), git blames those instead of the file on
+    /// disk, so line numbers match the editor. Nil outside a repository,
+    /// for untracked files, or if git fails: the blame line then shows
+    /// nothing rather than an error.
+    func blame(_ url: URL, contents: Data?, context: ExecutionContext) async -> GitBlame? {
+        guard repository != nil || head != nil else { return nil }
+        let arguments = GitBlame.arguments(fileName: url.lastPathComponent, fromStandardInput: contents != nil)
+        let options = ExecOptions(timeout: .seconds(10), input: contents,
+                                  purpose: .gitBackgroundRead, throwsOnFailure: false)
+        guard let result = try? await Exec.shared.run("git", arguments, in: url.deletingLastPathComponent(),
+                                                      context: context, options: options),
+              result.exitCode == 0 else { return nil }
+        let output = result.stdout
+        // Parsing a long file's blame takes a moment; keep it off the main actor.
+        return await Task.detached(priority: .utility) {
+            GitBlame.parse(String(decoding: output, as: UTF8.self))
+        }.value
+    }
+}
+
+// MARK: - Diff model
+
+/// What the diff view shows: one file's diff in one mode, read again when
+/// the mode changes or the status does.
+@MainActor @Observable final class GitDiffModel: Identifiable {
+    enum Source: Equatable {
+        /// A file in the Changes view, by its path from the top level.
+        case change(path: String, untracked: Bool, unborn: Bool)
+        /// An editor buffer's text against its file on disk.
+        case compare(file: URL, text: String)
+    }
+
+    let id = UUID()
+    let source: Source
+    let title: String
+    var mode: GitDiff.Mode {
+        didSet { if mode != oldValue { Task { await reload() } } }
+    }
+    private(set) var file: GitDiff.File?
+    private(set) var isLoading = true
+    private(set) var error: ExecError?
+    /// Asks the view to move to the next (+1) or previous (-1) change.
+    private(set) var stepRequest: (id: Int, direction: Int) = (0, 0)
+
+    @ObservationIgnored private let service: GitService
+    @ObservationIgnored private let context: () -> ExecutionContext
+
+    init(source: Source, title: String, mode: GitDiff.Mode, service: GitService,
+         context: @escaping () -> ExecutionContext) {
+        self.source = source
+        self.title = title
+        self.mode = mode
+        self.service = service
+        self.context = context
+    }
+
+    /// The path the view names, for highlighting and the header.
+    var path: String {
+        switch source {
+        case .change(let path, _, _): path
+        case .compare(let file, _): file.path
+        }
+    }
+
+    /// Whether the mode picker applies: untracked files and Compare have
+    /// one side only.
+    var hasModes: Bool {
+        if case .change(_, let untracked, _) = source { return !untracked }
+        return false
+    }
+
+    func step(_ direction: Int) {
+        stepRequest = (stepRequest.id + 1, direction)
+    }
+
+    func reload() async {
+        let context = context()
+        do {
+            let diff: GitDiff
+            switch source {
+            case .change(let path, let untracked, let unborn):
+                diff = try await service.diff(path, mode: mode, untracked: untracked, unborn: unborn, context: context)
+            case .compare(let file, let text):
+                let temporary = FileManager.default.temporaryDirectory
+                    .appendingPathComponent("meridian-compare-\(UUID().uuidString)")
+                    .appendingPathComponent(file.lastPathComponent)
+                try? FileManager.default.createDirectory(at: temporary.deletingLastPathComponent(),
+                                                         withIntermediateDirectories: true)
+                try? Data(text.utf8).write(to: temporary)
+                defer { try? FileManager.default.removeItem(at: temporary.deletingLastPathComponent()) }
+                diff = try await service.diffFiles(old: file, new: temporary, context: context)
+            }
+            let file = diff.files.first
+            if file != self.file { self.file = file }
+            error = nil
+        } catch {
+            self.error = error
+        }
+        isLoading = false
+    }
+}

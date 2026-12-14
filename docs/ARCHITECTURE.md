@@ -58,7 +58,7 @@ meridian/
 │   ├── MeridianSyntax/           SwiftTreeSitter wrapper, language registry, highlight/fold/outline queries
 │   ├── MeridianFormats/          JSON parser/DOM/formatter, YAML validation + re-indent, Markdown → HTML
 │   ├── MeridianEditor/           TextKit 2 CodeEditor (AppKit), gutter, folding, highlighting bridge
-│   ├── MeridianGit/              git adapter, porcelain v2 + diff parsers, word diff, (later) patch builder
+│   ├── MeridianGit/              GitService (via Exec), porcelain v2 + diff parsers, word diff, badges, (later) patch builder
 │   ├── MeridianAWS/              INI reader, profile model, STS/SSO, expiry
 │   └── MeridianTofu/             project detection, workspace, state/plan JSON models
 └── Tests/                        one test target per library; fixtures under Tests/Fixtures
@@ -266,10 +266,17 @@ underlines, and in a **Problems** popover.
   upstream, ahead/behind, entries). It refreshes on FSEvents and after
   Meridian's own git calls, coalesced, so there is never more than one call
   in flight.
+  `GitService` (an actor in MeridianGit, which depends on MeridianCore for
+  `Exec`) runs it; the same status feeds the Changes view, the Files
+  tree's badges and the status bar (ADR 0024).
+- **Status bar popups**: the branch item opens a popup with the branch,
+  last commit, change counts, New Branch… and branches to switch to; the
+  sync item opens Sync / Pull / Push / Fetch (ADR 0024).
 - **Changes view**: Staged and Unstaged sections with checkboxes, plus
   Stage / Unstage / Discard on hover and in context menus. The commit
   message box (with amend) sits at the top, as in VS Code.
-- **Diff view**: a read-only TextKit 2 view. The unified diff is parsed into
+- **Diff view**: a read-only TextKit 2 view, shown in the editor area in
+  place of the selected tab (ADR 0024). The unified diff is parsed into
   file, hunk and line records, and paired removed/added runs get a
   word-level diff, so **modified** lines look different from pure
   additions and removals. Tree-sitter highlights the file's language.

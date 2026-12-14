@@ -2,14 +2,27 @@ import AppKit
 import SwiftUI
 
 /// One row of a status bar menu: a choice that runs `action` and closes
-/// the menu, with a checkmark when it is the current one.
+/// the menu, with a checkmark when it is the current one. A row can carry
+/// a `detail` at its right edge (a date, "↑ 1 ↓ 2"), and an info row
+/// (`StatusMenuItem.info`) only reports: it can't be chosen or highlighted,
+/// so popups can show more than their choices in the same look.
 struct StatusMenuItem: Identifiable {
     let title: String
+    var detail: String?
     var isChecked = false
     var isEnabled = true
+    /// Reports rather than offers a choice.
+    var isInfo = false
+    /// Tells apart rows with the same title in different sections.
+    var key: String?
     let action: @MainActor () -> Void
 
-    var id: String { title }
+    var id: String { key ?? title }
+
+    /// A row that only shows `title` (and `detail`), in the secondary colour.
+    static func info(_ title: String, detail: String? = nil, key: String? = nil) -> StatusMenuItem {
+        StatusMenuItem(title: title, detail: detail, isInfo: true, key: key ?? "info:" + title) {}
+    }
 }
 
 /// A run of rows under an optional heading; sections are divided by a
@@ -29,13 +42,30 @@ struct StatusMenuSection: Identifiable {
 struct StatusMenuButton<Label: View>: View {
     /// Built when the menu opens, so the checkmarks show the current state.
     let sections: @MainActor () -> [StatusMenuSection]
+    /// Work to finish before the menu opens (reading the branch list), so
+    /// it opens with current rows rather than changing under the pointer.
+    var prepare: (@MainActor () async -> Void)?
+    /// Where the popup lines up; pass one to open the same popup from
+    /// elsewhere (a menu command), else the button keeps its own.
+    var anchor: StatusMenuAnchor?
     @ViewBuilder let label: () -> Label
 
-    @State private var anchor = StatusMenuAnchor()
+    @State private var ownAnchor = StatusMenuAnchor()
+
+    init(sections: @escaping @MainActor () -> [StatusMenuSection],
+         prepare: (@MainActor () async -> Void)? = nil,
+         anchor: StatusMenuAnchor? = nil,
+         @ViewBuilder label: @escaping () -> Label) {
+        self.sections = sections
+        self.prepare = prepare
+        self.anchor = anchor
+        self.label = label
+    }
 
     var body: some View {
+        let anchor = anchor ?? ownAnchor
         Button {
-            StatusMenuPopup.toggle(from: anchor.view, sections: sections())
+            StatusMenuPopup.open(from: anchor, sections: sections, prepare: prepare)
         } label: {
             label()
         }
@@ -90,6 +120,20 @@ final class StatusMenuPopup {
     private var monitor: Any?
     private var observers: [NSObjectProtocol] = []
 
+    /// Opens the menu above `anchor` once `prepare` is done, or closes it
+    /// when that anchor's menu is already open.
+    static func open(from anchor: StatusMenuAnchor, sections: @escaping @MainActor () -> [StatusMenuSection],
+                     prepare: (@MainActor () async -> Void)?) {
+        guard let prepare, current?.anchor !== anchor.view else {
+            toggle(from: anchor.view, sections: sections())
+            return
+        }
+        Task { @MainActor in
+            await prepare()
+            toggle(from: anchor.view, sections: sections())
+        }
+    }
+
     /// Opens the menu above `anchor`, or closes it when that anchor's menu
     /// is already open (a second click on the item).
     static func toggle(from anchor: NSView?, sections: [StatusMenuSection]) {
@@ -138,7 +182,7 @@ final class StatusMenuPopup {
     }
 
     private func choose(_ item: StatusMenuItem) {
-        guard item.isEnabled else { return }
+        guard item.isEnabled, !item.isInfo else { return }
         close()
         item.action()
     }
@@ -219,7 +263,7 @@ final class StatusMenuModel {
     }
 
     private var enabledItems: [StatusMenuItem] {
-        sections.flatMap(\.items).filter(\.isEnabled)
+        sections.flatMap(\.items).filter { $0.isEnabled && !$0.isInfo }
     }
 
     var highlightedItem: StatusMenuItem? {
@@ -270,7 +314,27 @@ private struct StatusMenuView: View {
         }
     }
 
-    private func row(_ item: StatusMenuItem) -> some View {
+    @ViewBuilder private func row(_ item: StatusMenuItem) -> some View {
+        if item.isInfo { info(item) } else { choice(item) }
+    }
+
+    /// A row that only reports, aligned with the choices' titles.
+    private func info(_ item: StatusMenuItem) -> some View {
+        HStack(spacing: 6) {
+            Color.clear.frame(width: 10)
+            Text(item.title).lineLimit(1)
+            Spacer(minLength: 16)
+            if let detail = item.detail {
+                Text(detail).foregroundStyle(.tertiary).lineLimit(1)
+            }
+        }
+        .foregroundStyle(.secondary)
+        .padding(.horizontal, 6)
+        .frame(maxWidth: .infinity, minHeight: 20, alignment: .leading)
+        .accessibilityElement(children: .combine)
+    }
+
+    private func choice(_ item: StatusMenuItem) -> some View {
         Button {
             choose(item)
         } label: {
@@ -280,7 +344,10 @@ private struct StatusMenuView: View {
                     .frame(width: 10)
                     .opacity(item.isChecked ? 1 : 0)
                 Text(item.title).lineLimit(1)
-                Spacer(minLength: 0)
+                Spacer(minLength: item.detail == nil ? 0 : 16)
+                if let detail = item.detail {
+                    Text(detail).foregroundStyle(.tertiary).lineLimit(1)
+                }
             }
             .padding(.horizontal, 6)
             .frame(maxWidth: .infinity, minHeight: 22, alignment: .leading)

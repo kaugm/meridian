@@ -69,7 +69,15 @@ final class ProjectModel {
         reloadConfig()
         git.context = { [weak self] in self?.executionContext ?? ExecutionContext() }
         git.runInteractive = { [weak self] command in await self?.terminal.runInteractive(command) ?? 1 }
+        git.isPaneVisible = { [weak self] in self?.showsGitTab ?? false }
+        git.showPane = { [weak self] in self?.show(.git) }
+        git.openFile = { [weak self] path in
+            self?.git.closeDiff()
+            self?.editor.open(path)
+        }
         git.start(root: ref.url)
+        // The work tree's changes reach git through the tree's FSEvents stream.
+        files.onChange = { [weak self] in self?.git.workTreeChanged() }
         tofu.detect(root: ref.url)
         terminal.context = { [weak self] in self?.executionContext ?? ExecutionContext() }
         terminal.showPanel = { [weak self] in self?.showTerminal() }
@@ -104,6 +112,7 @@ final class ProjectModel {
         self.window = window
         editor.window = window
         terminal.window = window
+        git.window = window
         closeGuard = WindowCloseGuard.install(on: window) { [weak self] window in
             self?.shouldClose(window) ?? true
         }

@@ -141,6 +141,7 @@ it disagrees with the brief, **this file wins**.
 |---|---|
 | Staging | **File-level first.** Hunk staging comes in a later phase. Line-level staging is not planned. |
 | Diff view | **Inline first**, with syntax highlighting and word-level changes. Side-by-side comes later. |
+| Status bar | The branch and sync items open popups with more data and actions: switch and create branches, sync, pull, push, fetch ([ADR 0024](decisions/0024-git-service-and-status-bar-git-popups.md)). |
 | Everything else | As in the brief: status, commit, history, branches, fetch/pull/push, incoming/outgoing, confirmed discards. |
 
 ## AWS (carried over)

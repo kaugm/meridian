@@ -74,6 +74,7 @@ private struct ProjectWorkspace: View {
         .background(PaneStyle.background)
         .tint(PaneStyle.accent)
         .focusedSceneValue(\.project, project)
+        .modifier(GitPrompts(git: project.git))
         .background(WindowReader { project.attach($0) })
         .onChange(of: project.editor.hasUnsavedChanges, initial: true) { _, dirty in
             // The dot in the close button, as in document apps.
@@ -146,6 +147,8 @@ private struct SidePane: View {
                     TerminalPanel(project: project, app: app)
                 } else if project.state.sidebarMode == .files {
                     FilesSidebar(project: project, app: app)
+                } else if project.state.sidebarMode == .git {
+                    GitPane(project: project, app: app)
                 } else {
                     SidebarModeContent(mode: project.state.sidebarMode, project: project, app: app)
                 }

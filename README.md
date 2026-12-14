@@ -12,7 +12,9 @@ or the terminal), a status bar, and the menu bar. The Files mode, the editor and
 work: a fast file tree with filter, favorites and file operations; editor
 tabs with syntax highlighting, saving, crash recovery and outside-change
 detection; and terminal tabs running your own shell. Folding, breadcrumbs
-and the Markdown preview (the rest of Phase 04) are still to come. Git, Tofu and AWS are placeholders until their phases; actions for
+and the Markdown preview (the rest of Phase 04) are still to come. Git
+has its Source Control pane (changes, staging, commit, inline diff) and
+status bar popups for branches and sync; Tofu and AWS are placeholders until their phases; actions for
 later phases are shown but disabled. Layout is remembered per project, a
 project's `.meridian.toml` is read, and Settings (⌘,) has General, Editor,
 Terminal and Tools tabs.
@@ -85,11 +87,14 @@ right end and brings back what the pane last showed. A faint line runs
 under the editor's tabs and between the editor and the side pane.
 
 The thin status bar along the bottom holds the window's status, laid out
-like VS Code's, and has no mode icons. On the left: the Git branch (click it for
-the Git pane), how the branch stands against its upstream (*↑ 2 ↓ 0*:
-commits to push and to pull, as of the last fetch; click to pull and push
-in a terminal tab after a confirmation, or, for a branch with no upstream,
-the cloud icon publishes it), and the project's error and warning counts
+like VS Code's, and has no mode icons. On the left: the Git branch, with
+`*` when files changed, `+` when changes are staged and `!` for conflicts
+(click it for a popup with the branch's upstream, last commit and change
+counts, Show Source Control, Commit…, New Branch…, and the branches to
+switch to, newest first), how the branch stands against its upstream
+(*↑ 2 ↓ 0*: commits to push and to pull, as of the last fetch; click it
+for Sync, Pull, Push and Fetch, which run in a terminal tab, or, for a
+branch with no upstream, the cloud icon offers to publish it), and the project's error and warning counts
 (always zero until YAML, JSON and OpenTofu checks arrive). On the right:
 in projects with `.tf` or `.tofu` files the OpenTofu cube and workspace
 (*default*, or the viewed workspace in orange), the AWS profile the
@@ -183,8 +188,11 @@ off.
   last three are menus that change the current file.
 - **Outside changes**: when a file changes on disk (git checkout, a
   formatter, another editor), an open tab without unsaved changes reloads
-  by itself. With unsaved changes, a banner offers *Keep Mine* or *Reload*
-  (*Compare* arrives with the diff view in Phase 06).
+  by itself. With unsaved changes, a banner offers *Keep Mine*, *Reload*
+  or *Compare*, which shows how your text differs from the file on disk.
+- **Git markers**: in a repository, the gutter marks lines added (green),
+  changed (blue) or deleted below (red) since the last commit, as of the
+  last save; hover a marker for what it means.
 - **Nothing is lost**: unsaved text is copied to
   `~/Library/Application Support/Meridian/recovery/` a moment after you
   stop typing. If Meridian crashes or is killed, reopening the project
@@ -233,6 +241,42 @@ it; clicking the mode's name switches back.
   shell that fails before its first prompt keeps its tab with the exit
   status, as does a command Meridian ran for you (SSO login, `tofu init`).
 
+## Git
+
+The Source Control pane (⌘2, or *Show Source Control* in the branch
+popup) works like VS Code's:
+
+- **Branch line** at the top: the branch, *↑ ahead ↓ behind* and its
+  upstream. Click it for the branch popup.
+- **Commit box**: a summary (counted to 50 characters, orange past it), an
+  optional description with a guide at column 72, *Amend* (loads the last
+  commit's message) and *Commit* (⌘↩, or Return in the summary). Commit
+  needs a summary and staged changes. Hooks run; if one fails, its output
+  shows at the top of the pane.
+- **Changes** in sections: Merge Conflicts, Staged Changes, Changes and
+  Untracked. Each file shows its status as a coloured letter (M modified,
+  A added, D deleted, R renamed, U untracked, ! conflicted). Hover a row
+  for Open File, Discard and Stage (or Unstage), or a section header for
+  Stage All, Unstage All and Discard All. Right-click for the same and
+  Open Diff and Reveal in Finder. ⌘-click and ⇧-click select several
+  files; actions apply to the selection.
+- **Keyboard**: with the list focused, ↑ ↓ move (and show the diff), Space
+  stages or unstages, Return shows the diff, ⌫ discards.
+- **Discarding** asks first. New files go to the Trash, not `rm`. Discard
+  All asks you to type *discard*.
+- **Diff**: clicking a file shows its diff in place of the editor, with old
+  and new line numbers, `+` added, `−` removed and `~` modified lines (a
+  blue bar, with the changed words highlighted), syntax colours, and the
+  unchanged stretches between changes folded into one *⋯ N unchanged
+  lines* row. Choose *Unstaged*, *Staged* or *vs HEAD* at the top; ⌥⌘↓ and
+  ⌥⌘↑ jump between changes; Esc or a tab closes it.
+- **No repository**: the pane offers *Initialize Repository…* (asks first).
+- **Badges**: the Files tree colours changed files and shows their letter;
+  folders with changes inside show a dot.
+
+Fetch, Pull, Push, publishing and Sync run in a terminal tab so git can
+ask for credentials. Right-click the pane for every Git action.
+
 ## Shortcuts
 
 | | |
@@ -255,12 +299,14 @@ it; clicking the mode's name switches back.
 | ⌘G ⇧⌘G ⌘E | Find next / previous, use selection for find |
 | ⌘L | Go to line (`12` or `12:5`) |
 | ⌘/ | Toggle comment |
+| ⌘↩ | Commit (in the Source Control pane) |
+| ⌥⌘↓ ⌥⌘↑ | Next / previous change in a diff |
 | ⌘] ⌘[ | Shift lines right / left |
 | ⌘, | Settings |
 
 Shortcuts already reserved for later phases: ⌘' and ⇧⌘' (next/previous
-problem, in the Go menu), ⌥⌘C (commit) and ⌥⌘X (pull) in the Git pane's
-context menu, ⌥⌘V (validate) and ⌥⌘P (plan) in the Tofu pane's, and ⌥⌘A
+problem, in the Go menu), ⌥⌘C (Commit…, focuses the message) and ⌥⌘X
+(pull) are listed in the Git pane's context menu, ⌥⌘V (validate) and ⌥⌘P (plan) in the Tofu pane's, and ⌥⌘A
 (switch AWS profile), which Phase 09 places. Control and
 Option combinations are left to the terminal, except ⌃` (which would only
 send the same NUL as ⌃Space). Esc always goes to the program in the

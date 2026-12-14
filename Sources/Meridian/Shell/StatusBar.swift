@@ -5,11 +5,11 @@ import SwiftUI
 
 /// The thin bar along the bottom of the window, laid out as VS Code's
 /// (ADR 0007). On the left the Git branch, how it stands against its
-/// upstream ("↑ 2 ↓ 0", a click syncs) and the project's error and warning
-/// counts; on the right the OpenTofu workspace (in OpenTofu projects) and
+/// upstream ("↑ 2 ↓ 0") and the project's error and warning counts, the
+/// first two opening Git popups (ADR 0024); on the right the OpenTofu workspace (in OpenTofu projects) and
 /// the AWS profile, then the caret and the file's
 /// language and format menus. It has no mode icons (ADR 0015): the branch
-/// opens the Git pane, the AWS profile is information only (ADR 0016), the
+/// popup opens the Git pane, the AWS profile is information only (ADR 0016), the
 /// pane's title row switches between the Explorer, OpenTofu and the
 /// terminal, and the search field and the pane's show/hide button are in
 /// the title bar. The file's path and who last
@@ -21,8 +21,6 @@ struct StatusBar: View {
     static let height: CGFloat = 28
     /// Every item's text is this size: labels, counts, buttons and menus.
     static let fontSize: CGFloat = 11
-
-    @State private var confirmingSync = false
 
     private var context: ActionContext { ActionContext(app: app, project: project) }
     private var textBuffer: Buffer? {
@@ -50,19 +48,36 @@ struct StatusBar: View {
         .background(PaneStyle.background)
     }
 
-    /// The checked-out branch; clicking it opens the Git pane.
+    /// The checked-out branch, with VS Code's marks for local changes (`*`
+    /// changed, `+` staged, `!` conflicts). A click opens the branch popup:
+    /// the branch, its last commit and changes, Source Control, New
+    /// Branch…, and the branches to switch to (ADR 0024).
     @ViewBuilder private var branch: some View {
         if let head = project.git.head {
-            Button {
-                project.show(.git)
-            } label: {
+            let git = project.git
+            StatusMenuButton(sections: { GitPopups.branchSections(git) },
+                             prepare: { await git.loadBranches() },
+                             anchor: git.branchAnchor) {
                 HStack(spacing: 4) {
                     ModeGlyph.git.view.scaleEffect(0.8)
-                    Text(head.displayName).lineLimit(1)
+                    Text(head.displayName + Self.changeMarks(git)).lineLimit(1)
+                    if git.isBusy {
+                        ProgressView().controlSize(.mini).scaleEffect(0.6).frame(width: 10, height: 10)
+                    }
                 }
             }
-            .help(Self.branchHelp(head))
+            .fixedSize()
+            .help(Self.branchHelp(head, git: git))
         }
+    }
+
+    /// `*` for work tree changes, `+` for staged ones, `!` for conflicts.
+    private static func changeMarks(_ git: GitStore) -> String {
+        var marks = ""
+        if git.unstagedCount > 0 { marks += "*" }
+        if git.stagedCount > 0 { marks += "+" }
+        if git.conflictCount > 0 { marks += "!" }
+        return marks
     }
 
     /// In projects with OpenTofu configuration, the cube and the workspace
@@ -109,14 +124,14 @@ struct StatusBar: View {
     }
 
     /// Commits to push and pull, "↑ 2 ↓ 0", VS Code's sync item. A click
-    /// asks, then pulls and pushes in a terminal tab (git may want
+    /// opens the sync popup: the upstream and the counts, then Sync, Pull,
+    /// Push and Fetch, which run in a terminal tab (git may want
     /// credentials there). A branch with no upstream shows a cloud and
-    /// publishes instead.
+    /// offers to publish instead.
     @ViewBuilder private var syncStatus: some View {
         if let sync = project.git.sync {
-            Button {
-                confirmingSync = true
-            } label: {
+            let git = project.git
+            StatusMenuButton(sections: { GitPopups.syncSections(git) }) {
                 HStack(spacing: 4) {
                     switch sync {
                     case .tracking(_, let ahead, let behind):
@@ -124,30 +139,21 @@ struct StatusBar: View {
                     case .unpublished, .gone:
                         Image(systemName: "icloud.and.arrow.up")
                     }
-                    if project.git.isSyncing {
+                    if git.isSyncing {
                         ProgressView().controlSize(.mini).scaleEffect(0.6).frame(width: 10, height: 10)
                     }
                 }
             }
-            .disabled(project.git.isSyncing)
-            .help(Self.syncHelp(sync, remote: project.git.publishRemote))
-            .confirmationDialog(Self.syncQuestion(sync, branch: project.git.head?.displayName ?? "",
-                                                  remote: project.git.publishRemote ?? "origin"),
-                                isPresented: $confirmingSync) {
-                Button(Self.syncConfirm(sync)) {
-                    Task { await project.git.syncWithRemote() }
-                }
-                Button("Cancel", role: .cancel) {}
-            } message: {
-                Text("It runs in a terminal tab, where git can ask for credentials.")
-            }
+            .fixedSize()
+            .disabled(git.isSyncing)
+            .help(Self.syncHelp(sync, remote: git.publishRemote))
         }
     }
 
     private static func syncHelp(_ sync: GitSync, remote: String?) -> String {
         switch sync {
         case .tracking(let upstream, let ahead, let behind):
-            "\(ahead) to push and \(behind) to pull with \(upstream), as of the last fetch. Click to sync."
+            "\(ahead) to push and \(behind) to pull with \(upstream), as of the last fetch. Click for Sync, Pull, Push and Fetch."
         case .unpublished:
             "This branch has no upstream. Click to publish it to \(remote ?? "origin")."
         case .gone(let upstream):
@@ -155,25 +161,12 @@ struct StatusBar: View {
         }
     }
 
-    private static func syncQuestion(_ sync: GitSync, branch: String, remote: String) -> String {
-        switch sync {
-        case .tracking(let upstream, let ahead, _):
-            ahead > 0 ? "Pull and push commits from and to \(upstream)?" : "Pull commits from \(upstream)?"
-        case .unpublished, .gone:
-            "Publish \(branch) to \(remote)?"
+    private static func branchHelp(_ head: GitHead, git: GitStore) -> String {
+        let place = switch head {
+        case .branch(let name): "On branch \(name)."
+        case .detached(let hash): "Detached at \(hash)."
         }
-    }
-
-    private static func syncConfirm(_ sync: GitSync) -> String {
-        if case .tracking = sync { return "Sync" }
-        return "Publish Branch"
-    }
-
-    private static func branchHelp(_ head: GitHead) -> String {
-        switch head {
-        case .branch(let name): "On branch \(name). Click to show the Git pane."
-        case .detached(let hash): "Detached at \(hash). Click to show the Git pane."
-        }
+        return place + " " + GitPopups.changeSummary(git) + ". Click for branches and actions."
     }
 }
 
@@ -227,7 +220,6 @@ private struct CaretStatus: View {
 /// encoding and line endings.
 /// The last three open `StatusMenuPopup`s, above the bar and inside the
 /// window, that change this file only.
-                .foregroundStyle(PaneStyle.orange)
 private struct FormatMenus: View {
     let buffer: Buffer
     let settings: AppSettings
@@ -235,6 +227,7 @@ private struct FormatMenus: View {
     var body: some View {
         HStack(spacing: 14) {
             Text(buffer.language.name)
+                .foregroundStyle(PaneStyle.orange)
             indentationMenu
             encodingMenu
             lineEndingMenu

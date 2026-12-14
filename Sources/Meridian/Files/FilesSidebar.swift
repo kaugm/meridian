@@ -117,16 +117,17 @@ struct FilesSidebar: View {
                     rows: files.displayedRows,
                     selection: $files.selection,
                     favorites: Set(project.state.favorites),
+                    gitBadges: project.git.badges,
                     focusRequest: files.treeFocusRequest,
                     actions: treeActions
                 )
             }
         }
-    }
         // Fill the pane and pin to its top: with no rows the empty-state
         // view alone would leave the stack short, and the pane would centre
         // it, dropping the root row halfway down.
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+    }
 
     /// The Favorites section: a short list above the tree, reordered by
     /// dragging. Selecting one reveals it in the tree.

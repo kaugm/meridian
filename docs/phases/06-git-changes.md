@@ -16,45 +16,52 @@ word-level changes, and editor "Compare" (from 03).
 
 ## Tasks
 
-- [ ] Repo detection (`git rev-parse --show-toplevel --git-dir`); a
+- [x] Repo detection (`git rev-parse --show-toplevel --git-dir`); a
       non-repo state with an "Initialize Repository" button (confirmed).
-- [ ] Status: `git status --porcelain=v2 -z --branch` parser (ordinary,
+- [x] Status: `git status --porcelain=v2 -z --branch` parser (ordinary,
       renamed/copied, unmerged, untracked, ignored), `GIT_OPTIONAL_LOCKS=0`,
       coalesced refresh from FSEvents and after Meridian's own git calls.
-- [ ] Badges in the Files tree with folder roll-up; the branch line at the
+- [x] Badges in the Files tree with folder roll-up; the branch line at the
       top of the Git pane shows ahead/behind (no toolbar items, ADR 0006).
-- [ ] Changes view: Staged / Unstaged / Untracked / Conflicts sections;
+- [x] Changes view: Staged / Unstaged / Untracked / Conflicts sections;
       hover buttons and context menus (Stage, Unstage, Discard, Open File,
       Open Diff, Reveal); multi-select; Stage All / Unstage All.
-- [ ] Discard: confirmation alert per file; a typed confirmation for
+- [x] Discard: confirmation alert per file; a typed confirmation for
       "Discard All"; untracked files go to Trash, not `rm`.
-- [ ] Diff: parse `git diff --no-color --no-ext-diff` (unstaged), `--cached`
+- [x] Diff: parse `git diff --no-color --no-ext-diff` (unstaged), `--cached`
       (staged) and `HEAD`, including renames, binary files, mode changes
       and no-newline markers. Word-level diff for paired removed/added
       runs.
-- [ ] Inline diff view (read-only TextKit 2): old/new line-number gutter,
+- [x] Inline diff view (read-only TextKit 2): old/new line-number gutter,
       added/removed/modified styling distinct in light and dark, word
       highlights, syntax highlighting, collapsed unchanged regions, and
       next/previous change (Cmd-Option-Down/Up). Mode picker: Unstaged /
       Staged / vs HEAD.
-- [ ] Commit box: summary + body, a character guide at 50/72, an Amend
+- [x] Commit box: summary + body, a character guide at 50/72, an Amend
       toggle (loads the last message), Commit (Cmd-Return), disabled with no
       staged changes. Hooks run; their output appears in `CommandFailure`
       on error.
-- [ ] Editor gutter git markers (added, modified, deleted) for open files.
-- [ ] Editor conflict banner "Compare" opens the diff of the buffer vs
+- [x] Editor gutter git markers (added, modified, deleted) for open files.
+- [x] Editor conflict banner "Compare" opens the diff of the buffer vs
       disk.
-- [ ] Tests: porcelain v2 fixtures, diff parser fixtures (renames, binary,
+- [x] Tests: porcelain v2 fixtures, diff parser fixtures (renames, binary,
       no-newline), word diff, and integration tests in temp repos for
       stage/unstage/commit/discard.
 
 ## Acceptance criteria
 
 - [ ] In a 10k-file repo, status refresh never blocks typing or scrolling.
-- [ ] Added, removed, modified, untracked, staged and unstaged states are
+- [x] Added, removed, modified, untracked, staged and unstaged states are
       all visually distinct and labeled (not by color alone).
 - [ ] The full loop (edit, see the diff, stage, commit) works by mouse
       only and by keyboard only.
+
+## Notes
+
+- Collapsed unchanged regions are the gaps between git's hunks, shown as
+  one "⋯ N unchanged lines" row; expanding them is left for later.
+- Branch switching and New Branch came forward from Phase 07, in the
+  status bar's branch popup (ADR 0024).
 
 ## Kickoff prompt
 

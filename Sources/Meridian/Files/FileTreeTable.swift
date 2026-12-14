@@ -1,6 +1,7 @@
 import AppKit
 import Quartz
 import MeridianCore
+import MeridianGit
 import SwiftUI
 
 /// One entry in the tree's context menu, built by `FilesSidebar` and turned
@@ -57,6 +58,8 @@ struct FileTreeTable: NSViewRepresentable {
     let rows: [FileRow]
     @Binding var selection: String?
     let favorites: Set<String>
+    /// Git status per path, with folders rolled up (`GitBadges`).
+    var gitBadges = GitBadges.empty
     /// Changes when the table should become first responder.
     var focusRequest = 0
     let actions: FileTreeActions
@@ -133,6 +136,7 @@ struct FileTreeTable: NSViewRepresentable {
         private var revealAfterCollapse: (path: String, slot: Int)?
         private var rows: [FileRow] = []
         private var favorites: Set<String> = []
+        private var gitBadges = GitBadges.empty
         private var actions: FileTreeActions?
         private var selectionBinding: Binding<String?>?
         /// Set while the table's selection is changed from code, so the
@@ -149,8 +153,12 @@ struct FileTreeTable: NSViewRepresentable {
         func update(_ view: FileTreeTable) {
             actions = view.actions
             selectionBinding = view.$selection
-            let favoritesChanged = favorites != view.favorites
+            let favoritesChanged = favorites != view.favorites || gitBadges != view.gitBadges
             favorites = view.favorites
+            if gitBadges != view.gitBadges {
+                gitBadges = view.gitBadges
+                stickyContents = nil
+            }
             guard let table else { return }
 
             let old = rows
@@ -265,7 +273,8 @@ struct FileTreeTable: NSViewRepresentable {
             stickyContents = (sticky.rows, pinned, selected, favorites)
             for (slot, (index, view)) in zip(sticky.rows, views).enumerated() {
                 let item = rows[index]
-                view.cell.configure(item, isFavorite: favorites.contains(item.path)) { [weak self] in
+                view.cell.configure(item, isFavorite: favorites.contains(item.path),
+                                    git: gitBadges.status(for: item.path)) { [weak self] in
                     self?.revealAfterCollapse = (item.path, slot)
                     self?.actions?.toggle(item.path)
                 }
@@ -332,7 +341,8 @@ struct FileTreeTable: NSViewRepresentable {
                 return cell
             }()
             let item = rows[row]
-            cell.configure(item, isFavorite: favorites.contains(item.path)) { [weak self] in
+            cell.configure(item, isFavorite: favorites.contains(item.path),
+                           git: gitBadges.status(for: item.path)) { [weak self] in
                 self?.actions?.toggle(item.path)
             }
             FileTreeBenchmark.rowAppeared?(item.path)
@@ -611,6 +621,10 @@ final class FileCellView: NSTableCellView {
     private let badges = NSStackView()
     /// A file's size, dimmed; empty for folders. The name truncates before it.
     private let sizeLabel = NSTextField(labelWithString: "")
+    /// The git status letter (M, A, U, D, R, !) for a file, or a dot for a
+    /// folder with changes inside, in the status's colour.
+    private let gitLabel = NSTextField(labelWithString: "")
+    private var gitStatus: GitFileStatus?
     private let spinner = NSProgressIndicator()
     private var leading: NSLayoutConstraint!
     private var onToggle: (() -> Void)?
@@ -650,8 +664,12 @@ final class FileCellView: NSTableCellView {
         sizeLabel.alignment = .right
         sizeLabel.setContentCompressionResistancePriority(.required, for: .horizontal)
         sizeLabel.setContentHuggingPriority(.required, for: .horizontal)
+        gitLabel.font = PaneStyle.chromeNSFont(size: 10.5, weight: .semibold)
+        gitLabel.alignment = .center
+        gitLabel.setContentCompressionResistancePriority(.required, for: .horizontal)
+        gitLabel.setContentHuggingPriority(.required, for: .horizontal)
 
-        for view in [chevron, icon, label, badges, sizeLabel] as [NSView] {
+        for view in [chevron, icon, label, badges, gitLabel, sizeLabel] as [NSView] {
             view.translatesAutoresizingMaskIntoConstraints = false
             addSubview(view)
         }
@@ -669,7 +687,9 @@ final class FileCellView: NSTableCellView {
             label.leadingAnchor.constraint(equalTo: icon.trailingAnchor, constant: 4),
             label.centerYAnchor.constraint(equalTo: centerYAnchor),
             badges.leadingAnchor.constraint(equalTo: label.trailingAnchor, constant: 4),
-            badges.trailingAnchor.constraint(lessThanOrEqualTo: sizeLabel.leadingAnchor, constant: -6),
+            badges.trailingAnchor.constraint(lessThanOrEqualTo: gitLabel.leadingAnchor, constant: -4),
+            gitLabel.trailingAnchor.constraint(equalTo: sizeLabel.leadingAnchor, constant: -6),
+            gitLabel.firstBaselineAnchor.constraint(equalTo: label.firstBaselineAnchor),
             badges.centerYAnchor.constraint(equalTo: centerYAnchor),
             sizeLabel.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -8),
             sizeLabel.firstBaselineAnchor.constraint(equalTo: label.firstBaselineAnchor),
@@ -678,9 +698,12 @@ final class FileCellView: NSTableCellView {
 
     required init?(coder: NSCoder) { fatalError("not used") }
 
-    func configure(_ row: FileRow, isFavorite: Bool, toggle: @escaping () -> Void) {
+    func configure(_ row: FileRow, isFavorite: Bool, git: GitFileStatus? = nil, toggle: @escaping () -> Void) {
         onToggle = toggle
         self.row = row
+        gitStatus = git
+        gitLabel.stringValue = git.map { row.isDirectory ? "•" : $0.letter } ?? ""
+        gitLabel.toolTip = git.map { row.isDirectory ? "Contains \($0.label.lowercased()) files" : $0.label }
         leading.constant = Self.inset + CGFloat(row.depth) * Self.indent
         chevron.isHidden = !row.isDirectory
         chevron.image = NSImage(systemSymbolName: row.isExpanded ? "chevron.down" : "chevron.right",
@@ -690,7 +713,7 @@ final class FileCellView: NSTableCellView {
         icon.image = FileIcon.image(for: row.name, isDirectory: row.isDirectory, isExpanded: row.isExpanded)
         applyColors()
         alphaValue = row.isIgnored ? 0.5 : 1
-        toolTip = row.path
+        toolTip = git.map { "\(row.path) — \($0.label)" } ?? row.path
         sizeLabel.stringValue = row.size.map(Self.formatSize) ?? ""
 
         badges.arrangedSubviews.forEach { $0.removeFromSuperview() }
@@ -719,7 +742,10 @@ final class FileCellView: NSTableCellView {
         // Bundled icons keep their own colours; the SF Symbol fallback is a template.
         icon.contentTintColor = icon.image?.isTemplate == true ? .secondaryLabelColor : nil
         chevron.contentTintColor = emphasized ? .alternateSelectedControlTextColor : .secondaryLabelColor
-        label.attributedStringValue = Self.title(row, emphasized: emphasized)
+        label.attributedStringValue = Self.title(row, emphasized: emphasized,
+                                                 git: row.isDirectory ? nil : gitStatus)
+        gitLabel.textColor = emphasized ? .alternateSelectedControlTextColor
+                                        : gitStatus.map(GitStyle.color(for:)) ?? .clear
         sizeLabel.textColor = emphasized ? .alternateSelectedControlTextColor : .tertiaryLabelColor
     }
 
@@ -747,9 +773,12 @@ final class FileCellView: NSTableCellView {
 
     /// The name, with the filter's matched characters bold (and tinted,
     /// unless the row is highlighted).
-    private static func title(_ row: FileRow, emphasized: Bool) -> NSAttributedString {
+    private static func title(_ row: FileRow, emphasized: Bool, git: GitFileStatus? = nil) -> NSAttributedString {
         let font = PaneStyle.chromeNSFont(size: 12)
-        let color: NSColor = emphasized ? .alternateSelectedControlTextColor : .labelColor
+        // A changed file's name takes its status colour, as in VS Code; the
+        // letter beside it says which status, so colour isn't the only cue.
+        let color: NSColor = emphasized ? .alternateSelectedControlTextColor
+                                        : git.map(GitStyle.color(for:)) ?? .labelColor
         let text = NSMutableAttributedString(string: row.name, attributes: [
             .font: font, .foregroundColor: color, .paragraphStyle: paragraph,
         ])
