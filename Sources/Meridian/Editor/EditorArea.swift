@@ -24,6 +24,8 @@ struct EditorArea: View {
             }
             if let diff = project.git.diff {
                 DiffArea(model: diff, git: project.git, settings: settings)
+            } else if let commit = project.git.commitDetail {
+                CommitDetailArea(model: commit, git: project.git)
             } else if let buffer = editor.selected {
                 BufferContent(buffer: buffer, project: project, settings: settings)
             } else {
@@ -32,7 +34,7 @@ struct EditorArea: View {
             }
         }
         // Choosing a tab (or opening a file) leaves the diff.
-        .onChange(of: editor.selectedID) { project.git.closeDiff() }
+        .onChange(of: editor.selectedID) { project.git.closeDetail() }
         .alert("Go to Line", isPresented: Binding(get: { editor.isGoToLinePresented },
                                                  set: { editor.isGoToLinePresented = $0 })) {
             TextField("Line or line:column", text: $goToLineInput)

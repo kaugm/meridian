@@ -8,7 +8,8 @@ import Foundation
 ///
 /// The counts compare against the remote-tracking branch as of the last
 /// fetch: Meridian doesn't fetch in the background, so "↓ 0" can be stale
-/// until a sync (which pulls, and so fetches) or a fetch in the terminal.
+/// until a sync (which pulls, and so fetches) or a Fetch. What a sync runs
+/// is `GitRemoteCommand.sync`.
 public enum GitSync: Equatable, Sendable {
     /// The branch tracks `upstream` (`origin/main`).
     case tracking(upstream: String, ahead: Int, behind: Int)
@@ -47,21 +48,6 @@ public enum GitSync: Equatable, Sendable {
             }
         }
         return .tracking(upstream: upstream, ahead: ahead, behind: behind)
-    }
-
-    /// The command a click on the item runs, in a terminal tab so git can
-    /// ask for credentials: pull (fast-forward only, as Phase 07 plans) and,
-    /// with commits to send, push; or, for a branch without a live upstream,
-    /// push it to `remote` and track it there.
-    public func syncCommand(remote: String) -> [String] {
-        switch self {
-        case .tracking(_, let ahead, _):
-            ahead > 0
-                ? ["/bin/sh", "-c", "git pull --ff-only && git push"]
-                : ["git", "pull", "--ff-only"]
-        case .unpublished, .gone:
-            ["git", "push", "--set-upstream", remote, "HEAD"]
-        }
     }
 
     /// The remote to publish to: `origin` if there is one, else the first

@@ -45,13 +45,15 @@ struct GitChange: Identifiable, Hashable {
     var isUntracked: Bool { section == .untracked }
 }
 
-/// Status, staging, commits, diffs and branches for one window
-/// (ARCHITECTURE §4, Git). It finds the repository, keeps `git status`
-/// current (refreshed from FSEvents in the work tree and the git folder,
-/// and after Meridian's own git calls, coalesced so no more than one runs
-/// at a time), and publishes what the Git pane, the Files tree's badges,
-/// the status bar and the editor's blame line and gutter show. Every git
-/// call goes through `GitService` and so through `Exec` (ADR 0004).
+/// Status, staging, commits, diffs, history, branches and remotes for one
+/// window (ARCHITECTURE §4, Git). It finds the repository, keeps `git
+/// status` current (refreshed from FSEvents in the work tree and the git
+/// folder, and after Meridian's own git calls, coalesced so no more than one
+/// runs at a time), and publishes what the Git pane, the Files tree's
+/// badges, the status bar and the editor's blame line and gutter show.
+/// Every git call goes through `GitService` and so through `Exec` (ADR
+/// 0004); fetch, pull and push stream their progress into the pane (ADR
+/// 0025).
 @MainActor @Observable final class GitStore {
     private static let log = Logger(subsystem: "dev.meridian.app", category: "git")
 
@@ -98,13 +100,72 @@ struct GitChange: Identifiable, Hashable {
     }
     /// Where an unpublished branch would be pushed (`origin` if present).
     private(set) var publishRemote: String?
-    /// A pull, push, fetch or publish is running in a terminal tab.
-    private(set) var isSyncing = false
     /// A git command the user started from the pane is running.
     private(set) var isBusy = false
 
     /// The last command that failed, shown at the top of the Git pane.
-    var lastError: ExecError?
+    var lastError: ExecError? {
+        didSet { if lastError == nil { terminalRetry = nil } }
+    }
+    /// When the last failure was a remote command that needed credentials
+    /// git couldn't ask for: that command, to run again in a terminal tab.
+    private(set) var terminalRetry: [String]?
+
+    // MARK: Pane
+
+    /// What the Git pane shows under its branch line.
+    enum PaneView: String, CaseIterable {
+        case changes
+        case history
+        case branches
+
+        var title: String {
+            switch self {
+            case .changes: "Changes"
+            case .history: "History"
+            case .branches: "Branches"
+            }
+        }
+    }
+
+    var paneView: PaneView = .changes
+    /// Asks the Branches view to focus its filter (Switch Branch…); the
+    /// view clears it once done.
+    var wantsBranchFilterFocus = false
+
+    // MARK: Remote
+
+    /// A fetch, pull or push in progress, as the Git pane's progress line
+    /// shows it.
+    struct RemoteOperation: Equatable {
+        let command: GitRemoteCommand
+        /// git's last progress report, if it gave one.
+        var progress: GitProgress?
+        /// git's last line of output, for when there is no progress to show.
+        var lastLine = ""
+    }
+
+    private(set) var remoteOperation: RemoteOperation?
+    /// A fetch, pull, push or publish is running.
+    var isSyncing: Bool { remoteOperation != nil }
+
+    // MARK: History
+
+    /// The History view's commits, newest first, a page at a time.
+    private(set) var history: [GitCommit] = []
+    /// The last page came back short: there is nothing older to load.
+    private(set) var historyComplete = false
+    private(set) var isLoadingHistory = false
+    /// The history couldn't be read (a filter git rejects, say).
+    private(set) var historyError: ExecError?
+    /// What the History view's filter field holds.
+    var historyFilter = GitLog.Filter(.message, "")
+    /// Commits to push and to pull, as of the last fetch: the History view
+    /// lists them above the log.
+    private(set) var outgoing: [GitCommit] = []
+    private(set) var incoming: [GitCommit] = []
+    /// The commit whose detail shows in the editor area, if any.
+    private(set) var commitDetail: CommitDetailModel?
 
     // MARK: Changes view
 
@@ -133,7 +194,12 @@ struct GitChange: Identifiable, Hashable {
     // MARK: Prompts
 
     /// The New Branch dialog is showing.
-    var isCreatingBranch = false
+    var isCreatingBranch = false {
+        didSet { if !isCreatingBranch { newBranchStart = nil } }
+    }
+    /// Where New Branch starts the branch: a commit or branch chosen in the
+    /// History or Branches view (its ref and how to name it), or `HEAD`.
+    var newBranchStart: (ref: String, label: String)?
     /// The Initialize Repository confirmation is showing.
     var isConfirmingInit = false
 
@@ -144,6 +210,11 @@ struct GitChange: Identifiable, Hashable {
     /// Runs a command in a terminal tab (`TerminalStore.runInteractive`),
     /// where git can ask for credentials.
     @ObservationIgnored var runInteractive: ([String]) async -> Int32 = { _ in 1 }
+    /// Posts a notification (title, body) if Meridian is in the background
+    /// and the user wants them (`Notifier`).
+    @ObservationIgnored var notify: (String, String) -> Void = { _, _ in }
+    /// Pull rebases instead of fast-forwarding only (Settings › General).
+    @ObservationIgnored var pullRebases: () -> Bool = { false }
     /// Whether the Git pane is showing: failures there show in the pane,
     /// elsewhere (the status bar's popups) in an alert.
     @ObservationIgnored var isPaneVisible: () -> Bool = { false }
@@ -161,6 +232,13 @@ struct GitChange: Identifiable, Hashable {
     @ObservationIgnored private var watcher: DirectoryWatcher?
     @ObservationIgnored private var isRefreshing = false
     @ObservationIgnored private var refreshPending = false
+    @ObservationIgnored private var remoteTask: Task<Void, Never>?
+    /// The filter the loaded history was read with, so a reload knows
+    /// whether to keep the pages already loaded or start over.
+    @ObservationIgnored private var loadedFilter: GitLog.Filter?
+    /// Bumped by each history reload, so an older read that finishes late
+    /// doesn't overwrite a newer one.
+    @ObservationIgnored private var historyGeneration = 0
 
     // MARK: Lifecycle
 
@@ -203,6 +281,7 @@ struct GitChange: Identifiable, Hashable {
     func stop() {
         watcher?.stop()
         watcher = nil
+        remoteTask?.cancel()
     }
 
     /// Reads `HEAD` again (the app became active, or the git folder changed).
@@ -316,15 +395,26 @@ struct GitChange: Identifiable, Hashable {
     }
 
     /// Shows a failure: in the pane when it is showing, else as an alert.
-    func report(_ error: ExecError) {
+    /// `retry` is a command to offer in a terminal tab instead (a remote
+    /// command that needed credentials).
+    func report(_ error: ExecError, terminalRetry retry: [String]? = nil) {
         lastError = error
+        terminalRetry = retry
         Self.log.error("git failed: \(error.summary, privacy: .public)")
         guard !isPaneVisible() else { return }
         let alert = NSAlert()
         alert.alertStyle = .warning
         alert.messageText = error.summary
         alert.informativeText = String(error.details.prefix(2000))
-        if let window { alert.beginSheetModal(for: window) } else { alert.runModal() }
+        if retry != nil {
+            alert.informativeText += "\n\ngit couldn’t ask for credentials here. In a terminal it can."
+            alert.addButton(withTitle: "Retry in Terminal")
+            alert.addButton(withTitle: "Cancel")
+        }
+        present(alert) { [weak self] response in
+            guard retry != nil, response == .alertFirstButtonReturn else { return }
+            Task { await self?.retryInTerminal() }
+        }
     }
 
     private var isUnborn: Bool { status?.branch.isUnborn ?? false }
@@ -519,8 +609,15 @@ struct GitChange: Identifiable, Hashable {
         Task { await model.reload() }
     }
 
+    /// Closes the diff; a commit's diff goes back to the commit's detail.
     func closeDiff() {
         diff = nil
+    }
+
+    /// Closes the diff and any commit detail (a tab was chosen).
+    func closeDetail() {
+        diff = nil
+        commitDetail = nil
     }
 
     /// Opens the file behind `change` in the editor (deleted files can't be).
@@ -559,18 +656,127 @@ struct GitChange: Identifiable, Hashable {
         }
     }
 
+    /// Switches to `branch`. With changes to tracked files it asks first:
+    /// stash them and switch, or bring them along (git refuses if they
+    /// would be overwritten, and says so). Untracked files always come along.
     func switchTo(_ branch: GitBranch) async {
         guard !branch.isCurrent else { return }
-        if await perform({ try await $0.switchTo(branch, context: $1) }) {
+        let dirty = stagedCount + (changes[.unstaged]?.count ?? 0)
+        guard dirty > 0 else { return await performSwitch(branch, stashFirst: false) }
+        let name = branch.isRemote ? branch.localName : branch.name
+        let alert = NSAlert()
+        alert.messageText = "Switch to \(name) with local changes?"
+        alert.informativeText = "\(dirty) changed \(dirty == 1 ? "file" : "files"). Stash them to get them back later "
+            + "with git stash pop, or bring them to \(name). git won’t switch if they would be overwritten."
+        alert.addButton(withTitle: "Stash and Switch")
+        alert.addButton(withTitle: "Bring Changes")
+        alert.addButton(withTitle: "Cancel")
+        present(alert) { [weak self] response in
+            switch response {
+            case .alertFirstButtonReturn: Task { await self?.performSwitch(branch, stashFirst: true) }
+            case .alertSecondButtonReturn: Task { await self?.performSwitch(branch, stashFirst: false) }
+            default: break
+            }
+        }
+    }
+
+    private func performSwitch(_ branch: GitBranch, stashFirst: Bool) async {
+        let from = head?.displayName ?? "HEAD"
+        let switched = await perform { service, context in
+            if stashFirst {
+                try await service.stash(message: "Meridian: switching from \(from) to \(branch.name)", context: context)
+            }
+            try await service.switchTo(branch, context: context)
+        }
+        if switched { await loadBranches() }
+    }
+
+    /// Creates `name` where `newBranchStart` says (or at `HEAD`) and
+    /// switches to it.
+    func createBranch(_ name: String, at startPoint: String? = nil) async {
+        let name = name.trimmingCharacters(in: .whitespaces)
+        if await perform({ try await $0.createBranch(name, at: startPoint, context: $1) }) {
             await loadBranches()
         }
     }
 
-    func createBranch(_ name: String) async {
-        let name = name.trimmingCharacters(in: .whitespaces)
-        if await perform({ try await $0.createBranch(name, context: $1) }) {
+    /// New Branch… starting at a commit or branch rather than `HEAD`.
+    func newBranch(from ref: String, label: String) {
+        isCreatingBranch = true
+        newBranchStart = (ref, label)
+    }
+
+    /// Deletes a local branch after asking: an alert (Cancel the default)
+    /// when its commits are merged into `HEAD` or its upstream, a typed
+    /// confirmation of its name when they are not (ARCHITECTURE §3).
+    func confirmDelete(_ branch: GitBranch) async {
+        guard let service, !branch.isRemote, !branch.isCurrent else { return }
+        let merged = await service.isMerged(branch, context: context())
+        let alert = NSAlert()
+        alert.alertStyle = merged ? .warning : .critical
+        alert.addButton(withTitle: "Cancel")
+        alert.addButton(withTitle: merged ? "Delete" : "Delete Anyway")
+        alert.buttons[1].hasDestructiveAction = true
+        // Unmerged: the name must be typed (ARCHITECTURE §3, Confirmations).
+        let field: NSTextField? = merged ? nil : NSTextField(frame: NSRect(x: 0, y: 0, width: 260, height: 22))
+        if let field {
+            alert.messageText = "“\(branch.name)” has commits that aren’t merged."
+            alert.informativeText = "They aren’t in \(head?.displayName ?? "HEAD")"
+                + (branch.upstream.map { " or \($0)" } ?? "")
+                + ". Deleting the branch leaves them unreachable. Type the branch name to delete it anyway."
+            field.placeholderString = branch.name
+            alert.accessoryView = field
+            alert.window.initialFirstResponder = field
+        } else {
+            alert.messageText = "Delete the branch “\(branch.name)”?"
+            alert.informativeText = "Its commits are already merged, so none are lost."
+        }
+        present(alert) { [weak self] response in
+            guard response == .alertSecondButtonReturn else { return }
+            if let field, field.stringValue.trimmingCharacters(in: .whitespaces) != branch.name { return }
+            Task { await self?.deleteBranch(branch, force: !merged) }
+        }
+    }
+
+    private func deleteBranch(_ branch: GitBranch, force: Bool) async {
+        if await perform({ try await $0.deleteBranch(branch.name, force: force, context: $1) }) {
             await loadBranches()
         }
+    }
+
+    /// Makes `branch` track `upstream`, or nothing.
+    func setUpstream(of branch: GitBranch, to upstream: String?) async {
+        if await perform({ try await $0.setUpstream(of: branch.name, to: upstream, context: $1) }) {
+            await loadBranches()
+        }
+    }
+
+    /// Set Upstream › Other…: asks for a remote branch by name.
+    func promptUpstream(for branch: GitBranch) {
+        let alert = NSAlert()
+        alert.messageText = "Set the upstream of “\(branch.name)”"
+        alert.informativeText = "The remote branch it pulls from and pushes to, such as origin/\(branch.name)."
+        let field = NSTextField(frame: NSRect(x: 0, y: 0, width: 260, height: 22))
+        field.stringValue = branch.upstream ?? "\(publishRemote ?? "origin")/\(branch.name)"
+        alert.accessoryView = field
+        alert.window.initialFirstResponder = field
+        alert.addButton(withTitle: "Set Upstream")
+        alert.addButton(withTitle: "Cancel")
+        present(alert) { [weak self] response in
+            let upstream = field.stringValue.trimmingCharacters(in: .whitespaces)
+            guard response == .alertFirstButtonReturn, !upstream.isEmpty else { return }
+            Task { await self?.setUpstream(of: branch, to: upstream) }
+        }
+    }
+
+    /// Shows the Git pane's Branches view with its filter focused: the
+    /// branch menu's Switch Branch…, for when the branch isn't among the
+    /// recent ones.
+    func showBranches() {
+        paneView = .branches
+        showPane()
+        wantsBranchFilterFocus = true
+        Task { await loadBranches() }
     }
 
     /// Makes the project folder a repository, after the user confirmed.
@@ -587,33 +793,231 @@ struct GitChange: Identifiable, Hashable {
 
     // MARK: Remote
 
-    /// Pulls and pushes the branch (or publishes it) in a terminal tab, as
-    /// VS Code's sync item does. The status bar's popup is where the user
-    /// chooses it, so it doesn't ask again.
-    func syncWithRemote() async {
+    /// Pulls and pushes the branch (or publishes it), as VS Code's sync item
+    /// does. The status bar's popup is where the user chooses it, so it
+    /// doesn't ask again.
+    func syncWithRemote() {
         guard let sync else { return }
-        await runRemote(sync.syncCommand(remote: publishRemote ?? "origin"))
+        runRemote(GitRemoteCommand.sync(sync, remote: publishRemote ?? "origin", rebase: pullRebases()))
     }
 
-    func fetch() async { await runRemote(["git", "fetch", "--prune"]) }
-    func pull() async { await runRemote(["git", "pull", "--ff-only"]) }
-    func push() async {
+    func fetch() { runRemote([.fetch]) }
+    func pull() { runRemote([.pull(rebase: pullRebases())]) }
+
+    /// Pushes, publishing the branch (and setting its upstream) the first time.
+    func push() {
         if case .tracking = sync {
-            await runRemote(["git", "push"])
+            runRemote([.push(setUpstream: nil)])
         } else {
-            await runRemote(["git", "push", "--set-upstream", publishRemote ?? "origin", "HEAD"])
+            runRemote([.push(setUpstream: publishRemote ?? "origin")])
         }
     }
 
-    /// Runs a command that talks to the remote in a terminal tab, where git
-    /// can ask for credentials (ADR 0004), then reads the status again.
-    private func runRemote(_ command: [String]) async {
-        guard !isSyncing else { return }
-        isSyncing = true
+    /// Runs `commands` one after another in the background, streaming git's
+    /// progress into `remoteOperation`, and stops at the first failure.
+    /// When it ends, the status, branches and incoming/outgoing lists are
+    /// read again, and a notification goes out if Meridian is in the
+    /// background.
+    private func runRemote(_ commands: [GitRemoteCommand]) {
+        guard remoteTask == nil, let service, let last = commands.last else { return }
+        lastError = nil
+        let context = context()
+        remoteTask = Task {
+            var failed: (GitRemoteCommand, ExecError)?
+            for command in commands {
+                remoteOperation = RemoteOperation(command: command)
+                do {
+                    for try await line in service.remote(command, context: context) {
+                        progress(line)
+                    }
+                } catch {
+                    let error = error as? ExecError ?? .launchFailed(command: command.interactiveArguments,
+                                                                     reason: error.localizedDescription)
+                    failed = (command, error)
+                    break
+                }
+            }
+            remoteOperation = nil
+            remoteTask = nil
+            let branch = head?.displayName ?? "HEAD"
+            switch failed {
+            case nil:
+                notify("\(last.title) finished", branch)
+            case (_, .cancelled)?:
+                break
+            case let (command, error)?:
+                let needsTerminal = GitRemoteCommand.isAuthenticationFailure(error.details)
+                report(error, terminalRetry: needsTerminal ? command.interactiveArguments : nil)
+                notify("\(command.title) failed", needsTerminal ? "git needs credentials: retry in a terminal."
+                                                                 : error.summary)
+            }
+            scheduleRefresh()
+            await loadBranches()
+            await loadIncomingOutgoing()
+        }
+    }
+
+    /// Takes one line of git's output into the progress line.
+    private func progress(_ line: OutputLine) {
+        guard var operation = remoteOperation else { return }
+        let text = line.text.trimmingCharacters(in: .whitespaces)
+        guard !text.isEmpty else { return }
+        if let progress = GitProgress.parse(text) {
+            operation.progress = progress
+        } else {
+            operation.lastLine = text
+        }
+        if operation != remoteOperation { remoteOperation = operation }
+    }
+
+    /// Stops the running fetch, pull or push.
+    func cancelRemote() {
+        remoteTask?.cancel()
+    }
+
+    /// Runs the failed remote command again in a terminal tab, where git can
+    /// ask for a password, token or passphrase (ADR 0004).
+    func retryInTerminal() async {
+        guard let command = terminalRetry else { return }
+        lastError = nil
         _ = await runInteractive(command)
-        isSyncing = false
         scheduleRefresh()
         await loadBranches()
+        await loadIncomingOutgoing()
+    }
+
+    /// Reads the commits to push and to pull. Empty without an upstream.
+    func loadIncomingOutgoing() async {
+        guard let service, case .tracking(_, let ahead, let behind) = sync, ahead + behind > 0 else {
+            if !outgoing.isEmpty { outgoing = [] }
+            if !incoming.isEmpty { incoming = [] }
+            return
+        }
+        guard let lists = try? await service.outgoingAndIncoming(context: context()) else { return }
+        if lists.outgoing != outgoing { outgoing = lists.outgoing }
+        if lists.incoming != incoming { incoming = lists.incoming }
+    }
+
+    // MARK: History
+
+    /// What the History view reloads on: the checked-out commit, how it
+    /// stands against its upstream, and the filter.
+    struct HistoryKey: Equatable {
+        var commit: String?
+        var head: String?
+        var upstream: String?
+        var ahead: Int?
+        var behind: Int?
+        var filter: GitLog.Filter
+    }
+
+    var historyKey: HistoryKey {
+        let branch = status?.branch
+        return HistoryKey(commit: branch?.commit, head: branch?.head, upstream: branch?.upstream,
+                          ahead: branch?.ahead, behind: branch?.behind, filter: historyFilter)
+    }
+
+    /// Reads the history again. After a commit or a fetch it keeps as many
+    /// commits as were loaded, so the view doesn't jump back to the first
+    /// page; a new filter starts over (after a short pause while typing).
+    func reloadHistory() async {
+        guard let service else { return }
+        let filter = historyFilter
+        let filterChanged = filter != loadedFilter
+        if filterChanged, loadedFilter != nil {
+            try? await Task.sleep(for: .milliseconds(250))
+            guard !Task.isCancelled else { return }
+        }
+        guard !(status?.branch.isUnborn ?? true) else {
+            history = []
+            historyComplete = true
+            return
+        }
+        historyGeneration += 1
+        let generation = historyGeneration
+        let limit = filterChanged ? GitLog.pageSize : min(max(history.count, GitLog.pageSize), 5 * GitLog.pageSize)
+        isLoadingHistory = true
+        defer { if generation == historyGeneration { isLoadingHistory = false } }
+        do {
+            let commits = try await service.log(limit: limit, filter: filter, context: context())
+            guard generation == historyGeneration else { return }
+            loadedFilter = filter
+            if commits != history { history = commits }
+            historyComplete = commits.count < limit
+            historyError = nil
+        } catch {
+            guard generation == historyGeneration else { return }
+            history = []
+            historyError = error
+        }
+        await loadIncomingOutgoing()
+    }
+
+    /// Loads the next page, as the History view scrolls near its end.
+    func loadMoreHistory() async {
+        guard let service, !isLoadingHistory, !historyComplete, let filter = loadedFilter else { return }
+        historyGeneration += 1
+        let generation = historyGeneration
+        isLoadingHistory = true
+        defer { if generation == historyGeneration { isLoadingHistory = false } }
+        guard let page = try? await service.log(skip: history.count, filter: filter, context: context()),
+              generation == historyGeneration else { return }
+        // Commits can arrive between pages; skip any already listed.
+        let known = Set(history.suffix(GitLog.pageSize).map(\.hash))
+        history += page.filter { !known.contains($0.hash) }
+        historyComplete = page.count < GitLog.pageSize
+    }
+
+    /// Show File History: the History view filtered to the file at `url`.
+    func showHistory(of url: URL) {
+        guard let repository else { return }
+        let top = ProjectRef.canonicalPath(repository.topLevel.path)
+        let file = ProjectRef.canonicalPath(url.path)
+        guard file.hasPrefix(top + "/") else { return }
+        historyFilter = GitLog.Filter(.path, String(file.dropFirst(top.count + 1)))
+        showHistory()
+    }
+
+    /// Shows the Git pane's History view.
+    func showHistory() {
+        paneView = .history
+        showPane()
+    }
+
+    /// Shows `commit`'s detail in the editor area.
+    func openCommit(_ commit: GitCommit) {
+        guard let service else { return }
+        if commitDetail?.commit.hash == commit.hash, diff == nil { return }
+        diff = nil
+        let model = CommitDetailModel(commit: commit, service: service, context: context)
+        commitDetail = model
+        Task { await model.load() }
+    }
+
+    /// Opens the parent `hash` of the commit on show (a click in the header).
+    func openCommit(hash: String) {
+        if let known = (history + incoming + outgoing).first(where: { $0.hash.hasPrefix(hash) || hash.hasPrefix($0.hash) }) {
+            openCommit(known)
+        } else {
+            openCommit(GitCommit(hash: hash))
+        }
+    }
+
+    /// Shows the diff of one file the open commit changed; closing it goes
+    /// back to the commit.
+    func openDiff(_ file: GitCommitDetail.ChangedFile, in commit: GitCommit) {
+        guard let service else { return }
+        let title = (file.path as NSString).lastPathComponent
+        let model = GitDiffModel(source: .commit(commit, file), title: title, mode: .head, service: service,
+                                 context: context)
+        diff = model
+        Task { await model.reload() }
+    }
+
+    /// Copies a commit's full hash.
+    func copyHash(_ commit: GitCommit) {
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(commit.hash, forType: .string)
     }
 
     // MARK: Blame
@@ -650,6 +1054,8 @@ struct GitChange: Identifiable, Hashable {
         case change(path: String, untracked: Bool, unborn: Bool)
         /// An editor buffer's text against its file on disk.
         case compare(file: URL, text: String)
+        /// A file a commit changed, against the commit's first parent.
+        case commit(GitCommit, GitCommitDetail.ChangedFile)
     }
 
     let id = UUID()
@@ -681,6 +1087,7 @@ struct GitChange: Identifiable, Hashable {
         switch source {
         case .change(let path, _, _): path
         case .compare(let file, _): file.path
+        case .commit(_, let file): file.path
         }
     }
 
@@ -711,9 +1118,46 @@ struct GitChange: Identifiable, Hashable {
                 try? Data(text.utf8).write(to: temporary)
                 defer { try? FileManager.default.removeItem(at: temporary.deletingLastPathComponent()) }
                 diff = try await service.diffFiles(old: file, new: temporary, context: context)
+            case .commit(let commit, let file):
+                diff = try await service.diff(of: file, in: commit, context: context)
             }
             let file = diff.files.first
             if file != self.file { self.file = file }
+            error = nil
+        } catch {
+            self.error = error
+        }
+        isLoading = false
+    }
+}
+
+// MARK: - Commit detail model
+
+/// What the commit detail shows: the commit as the History view listed it
+/// (enough for the header at once), then its full message and changed
+/// files from `git show`.
+@MainActor @Observable final class CommitDetailModel: Identifiable {
+    let id = UUID()
+    private(set) var commit: GitCommit
+    private(set) var detail: GitCommitDetail?
+    private(set) var error: ExecError?
+    private(set) var isLoading = true
+
+    @ObservationIgnored private let service: GitService
+    @ObservationIgnored private let context: () -> ExecutionContext
+
+    init(commit: GitCommit, service: GitService, context: @escaping () -> ExecutionContext) {
+        self.commit = commit
+        self.service = service
+        self.context = context
+    }
+
+    func load() async {
+        isLoading = true
+        do {
+            let detail = try await service.commitDetail(commit.hash, context: context())
+            self.detail = detail
+            commit = detail.commit
             error = nil
         } catch {
             self.error = error

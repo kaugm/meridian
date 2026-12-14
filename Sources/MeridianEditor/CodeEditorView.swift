@@ -9,6 +9,13 @@ public protocol CodeEditorViewDelegate: AnyObject {
     /// The undo stack for this editor's text. Each buffer has its own, so
     /// undo in one tab never reaches another.
     func editorUndoManager(_ editor: CodeEditorView) -> UndoManager?
+    /// Items the app adds at the end of the text's context menu (Show File
+    /// History), since the editor knows nothing of git.
+    func editorContextMenuItems(_ editor: CodeEditorView) -> [NSMenuItem]
+}
+
+public extension CodeEditorViewDelegate {
+    func editorContextMenuItems(_ editor: CodeEditorView) -> [NSMenuItem] { [] }
 }
 
 /// The whole editor: a `CodeTextView` in a scroll view with the line-number
@@ -399,6 +406,15 @@ public final class CodeEditorView: NSView, NSTextViewDelegate, @MainActor NSText
     private func selectionChanged() {
         gutter.currentLine = lineIndex.line(containing: textView.selectedRange().location)
         delegate?.editorSelectionDidChange(self)
+    }
+
+    /// Appends the delegate's items to AppKit's own text menu.
+    public func textView(_ view: NSTextView, menu: NSMenu, for event: NSEvent, at charIndex: Int) -> NSMenu? {
+        let items = delegate?.editorContextMenuItems(self) ?? []
+        guard !items.isEmpty else { return menu }
+        menu.addItem(.separator())
+        items.forEach(menu.addItem)
+        return menu
     }
 
     public func undoManager(for view: NSTextView) -> UndoManager? {

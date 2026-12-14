@@ -39,12 +39,18 @@ import MeridianGit
         }
         sections.append(StatusMenuSection(items: about))
 
+        let hasCommits = !(git.status?.branch.isUnborn ?? true)
         sections.append(StatusMenuSection(items: [
-            StatusMenuItem(title: "Show Source Control") { git.showPane() },
-            StatusMenuItem(title: "Commit…", isEnabled: git.stagedCount > 0) { git.focusCommitMessage() },
-            StatusMenuItem(title: "New Branch…", isEnabled: !(git.status?.branch.isUnborn ?? true)) {
-                git.isCreatingBranch = true
+            StatusMenuItem(title: "Show Source Control") {
+                git.paneView = .changes
+                git.showPane()
             },
+            StatusMenuItem(title: "Show History", isEnabled: hasCommits) { git.showHistory() },
+            StatusMenuItem(title: "Commit…", isEnabled: git.stagedCount > 0) { git.focusCommitMessage() },
+        ]))
+        sections.append(StatusMenuSection(items: [
+            StatusMenuItem(title: "Switch Branch…", detail: "all branches") { git.showBranches() },
+            StatusMenuItem(title: "New Branch…", isEnabled: hasCommits) { git.isCreatingBranch = true },
         ]))
 
         let local = git.branches.filter { !$0.isRemote }
@@ -52,7 +58,7 @@ import MeridianGit
             // The current branch always shows, even if older than the rest.
             var shown = Array(local.prefix(localBranchLimit))
             if let current = local.first(where: \.isCurrent), !shown.contains(current) { shown[shown.count - 1] = current }
-            sections.append(StatusMenuSection(title: "Switch to Branch", items: shown.map { branch in
+            sections.append(StatusMenuSection(title: "Recent Branches", items: shown.map { branch in
                 StatusMenuItem(title: branch.name, detail: branchDetail(branch), isChecked: branch.isCurrent,
                                key: branch.id) {
                     Task { await git.switchTo(branch) }
@@ -93,9 +99,9 @@ import MeridianGit
     // MARK: Sync
 
     /// The sync item's popup: the upstream and the counts (as of the last
-    /// fetch), then Sync, Pull, Push and Fetch, each run in a terminal tab
-    /// where git can ask for credentials. Choosing one is the go-ahead, so
-    /// nothing asks again.
+    /// fetch), then Sync, Pull, Push and Fetch, which run in the background
+    /// with their progress in the Git pane (ADR 0025). Choosing one is the
+    /// go-ahead, so nothing asks again.
     static func syncSections(_ git: GitStore) -> [StatusMenuSection] {
         guard let sync = git.sync else { return [] }
         let branch = git.head?.displayName ?? "this branch"
@@ -109,14 +115,15 @@ import MeridianGit
                     .info("As of the last fetch"),
                 ]),
                 StatusMenuSection(items: [
-                    StatusMenuItem(title: ahead > 0 ? "Sync (Pull, then Push)" : "Sync (Pull)") {
-                        Task { await git.syncWithRemote() }
+                    StatusMenuItem(title: ahead > 0 ? "Sync (Pull, then Push)" : "Sync (Pull)",
+                                   detail: git.pullRebases() ? "rebase" : "fast-forward") {
+                        git.syncWithRemote()
                     },
-                    StatusMenuItem(title: "Pull", detail: behind > 0 ? "↓\(behind)" : nil) { Task { await git.pull() } },
+                    StatusMenuItem(title: "Pull", detail: behind > 0 ? "↓\(behind)" : nil) { git.pull() },
                     StatusMenuItem(title: "Push", detail: ahead > 0 ? "↑\(ahead)" : nil, isEnabled: ahead > 0) {
-                        Task { await git.push() }
+                        git.push()
                     },
-                    StatusMenuItem(title: "Fetch") { Task { await git.fetch() } },
+                    StatusMenuItem(title: "Fetch") { git.fetch() },
                 ]),
             ]
         case .unpublished, .gone:
@@ -129,8 +136,8 @@ import MeridianGit
             return [
                 StatusMenuSection(items: about),
                 StatusMenuSection(items: [
-                    StatusMenuItem(title: "Publish Branch to \(remote)") { Task { await git.syncWithRemote() } },
-                    StatusMenuItem(title: "Fetch") { Task { await git.fetch() } },
+                    StatusMenuItem(title: "Publish Branch to \(remote)") { git.syncWithRemote() },
+                    StatusMenuItem(title: "Fetch") { git.fetch() },
                 ]),
             ]
         }

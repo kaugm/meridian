@@ -43,6 +43,18 @@ private struct GeneralSettings: View {
                 Text("Plan, push, pull and fetch, when Meridian isn’t the active app.")
                     .settingsFootnote()
             }
+            Section {
+                Picker("Pull", selection: $settings.gitPullRebase) {
+                    Text("Fast-forward only").tag(false)
+                    Text("Rebase local commits").tag(true)
+                }
+            } header: {
+                Text("Git")
+            } footer: {
+                Text("Fast-forward only refuses to pull when your branch and its upstream have both moved on; "
+                     + "rebase replays your local commits on top of the upstream’s.")
+                    .settingsFootnote()
+            }
         }
         .formStyle(.grouped)
     }

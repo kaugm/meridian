@@ -307,8 +307,11 @@ private final class Collected: @unchecked Sendable {
 }
 
 /// Splits chunks into lines for `Exec.stream`, keeping each stream's partial
-/// last line until its newline arrives. Splitting on the `\n` byte is safe
-/// for UTF-8, which never uses that byte inside a multi-byte character.
+/// last line until its terminator arrives. A lone carriage return ends a
+/// line too: progress output (`git fetch --progress`) rewrites one line with
+/// `\r`, and each update should reach the UI as it happens. `\r\n` counts
+/// once. Splitting on these bytes is safe for UTF-8, which never uses them
+/// inside a multi-byte character.
 final class LineSplitter: @unchecked Sendable {
     /// How much stderr is kept for the error a failed stream ends with.
     static let stderrTailLimit = 64 * 1024
@@ -316,6 +319,9 @@ final class LineSplitter: @unchecked Sendable {
     private let lock = NSLock()
     private let emit: @Sendable (OutputLine) -> Void
     private var pending: [RunningProcess.Stream: Data] = [:]
+    /// Streams whose last line ended in `\r`, so a `\n` that follows (maybe
+    /// in the next chunk) belongs to it and doesn't start an empty line.
+    private var endedWithReturn: Set<RunningProcess.Stream> = []
     private var tail = Data()
 
     init(emit: @escaping @Sendable (OutputLine) -> Void) {
@@ -331,10 +337,22 @@ final class LineSplitter: @unchecked Sendable {
             }
             var buffer = pending[stream, default: Data()]
             buffer.append(data)
+            if endedWithReturn.contains(stream), let first = buffer.first {
+                if first == 0x0A { buffer = buffer.dropFirst() }
+                endedWithReturn.remove(stream)
+            }
             var result: [OutputLine] = []
-            while let newline = buffer.firstIndex(of: 0x0A) {
-                result.append(Self.line(buffer[buffer.startIndex..<newline], stream))
-                buffer = buffer[buffer.index(after: newline)...]
+            while let end = buffer.firstIndex(where: { $0 == 0x0A || $0 == 0x0D }) {
+                result.append(Self.line(buffer[buffer.startIndex..<end], stream))
+                var next = buffer.index(after: end)
+                if buffer[end] == 0x0D {
+                    if next == buffer.endIndex {
+                        endedWithReturn.insert(stream)
+                    } else if buffer[next] == 0x0A {
+                        next = buffer.index(after: next)
+                    }
+                }
+                buffer = buffer[next...]
             }
             pending[stream] = Data(buffer)
             return result
@@ -350,6 +368,7 @@ final class LineSplitter: @unchecked Sendable {
                 return Self.line(data, stream)
             }
             pending.removeAll()
+            endedWithReturn.removeAll()
             return rest
         }
         lines.forEach(emit)
@@ -359,8 +378,7 @@ final class LineSplitter: @unchecked Sendable {
     var stderrTail: String { lock.withLock { String(decoding: tail, as: UTF8.self) } }
 
     private static func line(_ bytes: Data, _ stream: RunningProcess.Stream) -> OutputLine {
-        var text = String(decoding: bytes, as: UTF8.self)
-        if text.hasSuffix("\r") { text.removeLast() }
+        let text = String(decoding: bytes, as: UTF8.self)
         return stream == .stdout ? .stdout(text) : .stderr(text)
     }
 }

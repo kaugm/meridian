@@ -70,6 +70,8 @@ final class Buffer: Identifiable {
     /// Called after every change to the text or the dirty state; the store
     /// promotes preview tabs and schedules recovery snapshots.
     @ObservationIgnored var onChange: ((Buffer) -> Void)?
+    /// The app's items for the editor's context menu (Show File History).
+    @ObservationIgnored var contextMenuItems: ((Buffer) -> [NSMenuItem])?
     /// Bumped by every edit, so recovery knows what it already saved.
     @ObservationIgnored private(set) var generation = 0
     @ObservationIgnored private(set) var editorView: CodeEditorView?
@@ -409,5 +411,9 @@ extension Buffer: CodeEditorViewDelegate {
 
     func editorUndoManager(_ editor: CodeEditorView) -> UndoManager? {
         undoManager
+    }
+
+    func editorContextMenuItems(_ editor: CodeEditorView) -> [NSMenuItem] {
+        contextMenuItems?(self) ?? []
     }
 }

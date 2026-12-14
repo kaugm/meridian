@@ -72,8 +72,23 @@ final class ProjectModel {
         git.isPaneVisible = { [weak self] in self?.showsGitTab ?? false }
         git.showPane = { [weak self] in self?.show(.git) }
         git.openFile = { [weak self] path in
-            self?.git.closeDiff()
+            self?.git.closeDetail()
             self?.editor.open(path)
+        }
+        let name = ref.name
+        git.notify = { title, body in
+            Notifier.post(title: title, body: "\(name) · \(body)", enabled: settings.notifyInBackground,
+                          appIsActive: NSApp.isActive)
+        }
+        git.pullRebases = { settings.gitPullRebase }
+        editor.contextMenuItems = { [weak self] url in
+            guard let git = self?.git, git.isRepository else { return [] }
+            let target = MenuTarget { git.showHistory(of: url) }
+            let item = NSMenuItem(title: "Show File History", action: #selector(MenuTarget.invoke), keyEquivalent: "")
+            item.target = target
+            // A menu item holds its target weakly; this keeps it alive.
+            item.representedObject = target
+            return [item]
         }
         git.start(root: ref.url)
         // The work tree's changes reach git through the tree's FSEvents stream.

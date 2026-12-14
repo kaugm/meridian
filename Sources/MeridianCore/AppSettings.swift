@@ -28,6 +28,7 @@ public final class AppSettings {
         public static let terminalShell = "Terminal.Shell"
         public static let terminalFontName = "Terminal.FontName"
         public static let terminalFontSize = "Terminal.FontSize"
+        public static let gitPullRebase = "Git.PullRebase"
         /// Prefix for per-tool path overrides: `Tools.Path.git`.
         public static let toolPathPrefix = "Tools.Path."
     }
@@ -47,6 +48,13 @@ public final class AppSettings {
     /// Post a notification when a long operation finishes while Meridian is
     /// in the background (plan, push, pull, fetch).
     public var notifyInBackground: Bool { didSet { defaults.set(notifyInBackground, forKey: Key.notifyInBackground) } }
+
+    // MARK: Git
+
+    /// Pull rebases local commits onto the upstream instead of refusing
+    /// anything but a fast-forward (the default, which never makes a merge
+    /// commit or rewrites commits behind the user's back).
+    public var gitPullRebase: Bool { didSet { defaults.set(gitPullRebase, forKey: Key.gitPullRebase) } }
 
     // MARK: Editor
 
@@ -104,6 +112,7 @@ public final class AppSettings {
     public init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
         notifyInBackground = defaults.object(forKey: Key.notifyInBackground) as? Bool ?? true
+        gitPullRebase = defaults.object(forKey: Key.gitPullRebase) as? Bool ?? false
         editorFontName = defaults.string(forKey: Key.editorFontName) ?? ""
         editorFontSize = defaults.object(forKey: Key.editorFontSize) as? Double ?? Default.fontSize
         tabWidth = defaults.object(forKey: Key.tabWidth) as? Int ?? Default.tabWidth

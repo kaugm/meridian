@@ -142,6 +142,7 @@ it disagrees with the brief, **this file wins**.
 | Staging | **File-level first.** Hunk staging comes in a later phase. Line-level staging is not planned. |
 | Diff view | **Inline first**, with syntax highlighting and word-level changes. Side-by-side comes later. |
 | Status bar | The branch and sync items open popups with more data and actions: switch and create branches, sync, pull, push, fetch ([ADR 0024](decisions/0024-git-service-and-status-bar-git-popups.md)). |
+| History and branches | Changes, History and Branches views in the Git pane; commit detail in the editor area; fetch, pull and push run in the background with progress and Retry in Terminal for credentials; pull is fast-forward only unless Settings says rebase ([ADR 0025](decisions/0025-git-history-branches-and-streamed-remotes.md)). |
 | Everything else | As in the brief: status, commit, history, branches, fetch/pull/push, incoming/outgoing, confirmed discards. |
 
 ## AWS (carried over)

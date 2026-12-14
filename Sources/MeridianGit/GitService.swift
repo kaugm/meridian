@@ -39,10 +39,12 @@ public struct GitRepository: Equatable, Sendable {
 /// own git in a terminal for `index.lock`. Errors come back as `ExecError`
 /// for `CommandFailureView`.
 ///
-/// Commands that talk to a remote (fetch, pull, push) are not here: they
-/// may ask for credentials, so the app runs them in a terminal tab.
+/// Commands that talk to a remote (fetch, pull, push) stream their output
+/// (`remote(_:context:)`) so the Git pane can show progress and cancel
+/// them. git can't ask for credentials there (`GIT_TERMINAL_PROMPT=0`);
+/// the app offers a terminal tab when that is why one failed.
 public actor GitService {
-    public let repository: GitRepository
+    public nonisolated let repository: GitRepository
     private let exec: Exec
 
     public init(repository: GitRepository, exec: Exec = .shared) {
@@ -217,8 +219,97 @@ public actor GitService {
         }
     }
 
-    /// Creates `name` at `HEAD` and switches to it, keeping local changes.
-    public func createBranch(_ name: String, context: ExecutionContext) async throws(ExecError) {
-        try await run(["switch", "-c", name], context: context)
+    /// Creates `name` at `startPoint` (a commit or branch; `HEAD` when nil)
+    /// and switches to it. From `HEAD`, local changes come along.
+    public func createBranch(_ name: String, at startPoint: String? = nil,
+                             context: ExecutionContext) async throws(ExecError) {
+        try await run(["switch", "-c", name] + (startPoint.map { [$0] } ?? []), context: context)
+    }
+
+    /// Deletes the local branch `name`. Without `force` git refuses a branch
+    /// whose commits aren't merged anywhere; the app asks for the name to be
+    /// typed before it forces.
+    public func deleteBranch(_ name: String, force: Bool, context: ExecutionContext) async throws(ExecError) {
+        try await run(["branch", force ? "-D" : "-d", "--", name], context: context)
+    }
+
+    /// Whether every commit of the local branch `name` is already in `HEAD`
+    /// or in the branch's upstream, so deleting it loses nothing.
+    public func isMerged(_ branch: GitBranch, context: ExecutionContext) async -> Bool {
+        let ref = "refs/heads/" + branch.name
+        for target in ["HEAD", branch.upstream.map { "refs/remotes/" + $0 }].compactMap({ $0 }) {
+            if let result = try? await run(["merge-base", "--is-ancestor", ref, target], context: context,
+                                           background: true, acceptExitCodes: [0, 1]),
+               result.exitCode == 0 { return true }
+        }
+        return false
+    }
+
+    /// Makes `branch` track `upstream` (`origin/main`), or with nil, nothing.
+    public func setUpstream(of branch: String, to upstream: String?, context: ExecutionContext) async throws(ExecError) {
+        if let upstream {
+            try await run(["branch", "--set-upstream-to=" + upstream, "--", branch], context: context)
+        } else {
+            try await run(["branch", "--unset-upstream", "--", branch], context: context)
+        }
+    }
+
+    /// Stashes local changes (tracked files only) before a switch, with a
+    /// message saying why, so `git stash list` explains itself later.
+    public func stash(message: String, context: ExecutionContext) async throws(ExecError) {
+        try await run(["stash", "push", "--message", message], context: context)
+    }
+
+    // MARK: History
+
+    /// One page of history: `limit` commits of `revision` after skipping
+    /// `skip`, narrowed by `filter`. Parsed here, off the main actor.
+    public func log(revision: String = "HEAD", skip: Int = 0, limit: Int = GitLog.pageSize,
+                    filter: GitLog.Filter? = nil, context: ExecutionContext) async throws(ExecError) -> [GitCommit] {
+        let arguments = GitLog.arguments(revision: revision, skip: skip, limit: limit, filter: filter)
+        let result = try await run(arguments, context: context, background: true, timeout: .seconds(60))
+        return GitLog.parse(result.output)
+    }
+
+    /// Commits on the branch that its upstream lacks (to push), and the
+    /// upstream's commits the branch lacks (to pull), as of the last fetch.
+    public func outgoingAndIncoming(limit: Int = 100, context: ExecutionContext)
+        async throws(ExecError) -> (outgoing: [GitCommit], incoming: [GitCommit]) {
+        let outgoing = try await log(revision: "@{upstream}..HEAD", limit: limit, context: context)
+        let incoming = try await log(revision: "HEAD..@{upstream}", limit: limit, context: context)
+        return (outgoing, incoming)
+    }
+
+    /// A commit's header, message and changed files.
+    public func commitDetail(_ hash: String, context: ExecutionContext) async throws(ExecError) -> GitCommitDetail {
+        let header = try await run(GitCommitDetail.headerArguments(hash: hash), context: context, background: true)
+        guard var detail = GitCommitDetail.parseHeader(header.output) else {
+            throw .launchFailed(command: ["git", "show", hash], reason: "git’s output for \(hash) couldn’t be read.")
+        }
+        let files = try await run(GitCommitDetail.filesArguments(commit: detail.commit), context: context,
+                                  background: true)
+        detail.files = GitCommitDetail.parseFiles(files.output)
+        return detail
+    }
+
+    /// The diff of one file a commit changed, against its first parent.
+    public func diff(of file: GitCommitDetail.ChangedFile, in commit: GitCommit,
+                     context: ExecutionContext) async throws(ExecError) -> GitDiff {
+        let result = try await run(GitCommitDetail.diffArguments(commit: commit, file: file), context: context,
+                                   background: true)
+        return GitDiff.parse(result.output)
+    }
+
+    // MARK: Remote
+
+    /// Runs `command` against the remote, yielding git's output (progress
+    /// included, a line per update) as it comes. The stream ends with
+    /// `ExecError.failed` if git fails; cancelling the consuming task stops
+    /// git. No timeout: a large fetch may take as long as it takes, and the
+    /// user can cancel it.
+    public nonisolated func remote(_ command: GitRemoteCommand,
+                                   context: ExecutionContext) -> AsyncThrowingStream<OutputLine, any Error> {
+        exec.stream("git", command.arguments, in: repository.topLevel, context: context,
+                    options: ExecOptions(timeout: nil, purpose: .command))
     }
 }

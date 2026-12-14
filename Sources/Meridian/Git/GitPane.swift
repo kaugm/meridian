@@ -3,8 +3,9 @@ import MeridianCore
 import MeridianGit
 import SwiftUI
 
-/// The side pane's Source Control mode (Phase 06): the branch line, the
-/// commit box and the Changes view, as in VS Code. Before that it checks
+/// The side pane's Source Control mode: the branch line, a running fetch,
+/// pull or push, the last failure, and then Changes (the commit box and the
+/// changed files, as in VS Code), History or Branches (Phase 07, ADR 0025). Before that it checks
 /// that git is installed and that the project is in a repository, offering
 /// to create one if not. The pane's context menu lists every Git action
 /// (ADR 0017: there is no Git menu).
@@ -33,7 +34,7 @@ struct GitPane: View {
             if git.isDetecting {
                 ProgressView().controlSize(.small)
             } else if git.isRepository {
-                GitChangesView(git: git)
+                GitRepositoryView(git: git)
             } else {
                 noRepository
             }
@@ -58,32 +59,128 @@ struct GitPane: View {
     }
 }
 
-// MARK: - Changes
+// MARK: - Repository
 
-/// The branch line, the last failure (if any), the commit box, and the
-/// changed files by section: Merge Conflicts, Staged Changes, Changes and
-/// Untracked.
-private struct GitChangesView: View {
+/// The branch line, a fetch, pull or push in progress, the last failure
+/// (with Retry in Terminal when git needed credentials), the switcher, and
+/// the chosen view: the commit box and changed files, History or Branches.
+private struct GitRepositoryView: View {
     let git: GitStore
 
     var body: some View {
         VStack(spacing: 0) {
             BranchLine(git: git)
+            if let operation = git.remoteOperation {
+                RemoteProgressLine(git: git, operation: operation)
+            }
             if let error = git.lastError {
-                HStack(alignment: .top) {
-                    CommandFailureView(error: error)
-                    Spacer(minLength: 0)
-                    Button { git.lastError = nil } label: { Image(systemName: "xmark") }
-                        .buttonStyle(.borderless)
-                        .help("Dismiss")
+                VStack(alignment: .leading, spacing: 8) {
+                    HStack(alignment: .top) {
+                        CommandFailureView(error: error)
+                        Spacer(minLength: 0)
+                        Button { git.lastError = nil } label: { Image(systemName: "xmark") }
+                            .buttonStyle(.borderless)
+                            .help("Dismiss")
+                    }
+                    if git.terminalRetry != nil {
+                        HStack(spacing: 8) {
+                            Button("Retry in Terminal") { Task { await git.retryInTerminal() } }
+                                .controlSize(.small)
+                            Text("git couldn’t ask for credentials here.")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        }
+                    }
                 }
                 .padding(10)
                 .background(.red.opacity(0.06))
             }
-            CommitBox(git: git)
+            ViewSwitcher(git: git)
             Hairline(color: PaneStyle.divider)
-            ChangesList(git: git)
+            switch git.paneView {
+            case .changes:
+                CommitBox(git: git)
+                Hairline(color: PaneStyle.divider)
+                ChangesList(git: git)
+            case .history:
+                HistoryView(git: git)
+            case .branches:
+                BranchesView(git: git)
+            }
         }
+    }
+}
+
+/// Changes · History · Branches, as small text tabs: the one showing on
+/// the selected-tab wash, like the pane's own title row.
+private struct ViewSwitcher: View {
+    let git: GitStore
+
+    var body: some View {
+        HStack(spacing: 2) {
+            ForEach(GitStore.PaneView.allCases, id: \.self) { view in
+                let selected = git.paneView == view
+                Button {
+                    git.paneView = view
+                } label: {
+                    HStack(spacing: 4) {
+                        Text(view.title)
+                        if view == .changes, git.stagedCount + git.unstagedCount + git.conflictCount > 0 {
+                            Text("\(git.stagedCount + git.unstagedCount + git.conflictCount)")
+                                .foregroundStyle(.tertiary)
+                                .monospacedDigit()
+                        }
+                    }
+                    .foregroundStyle(selected ? AnyShapeStyle(PaneStyle.text) : AnyShapeStyle(.secondary))
+                    .padding(.horizontal, 7)
+                    .frame(height: 20)
+                    .background(RoundedRectangle(cornerRadius: 5, style: .continuous)
+                        .fill(selected ? PaneStyle.selectedTab : .clear))
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityAddTraits(selected ? .isSelected : [])
+            }
+            Spacer(minLength: 0)
+        }
+        .font(PaneStyle.chromeFont(size: 11.5))
+        .padding(.horizontal, 6)
+        .frame(height: 26)
+    }
+}
+
+/// A fetch, pull or push in progress: what git is doing, a bar when it
+/// reports a percentage, and Cancel, which stops git.
+private struct RemoteProgressLine: View {
+    let git: GitStore
+    let operation: GitStore.RemoteOperation
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 3) {
+            HStack(spacing: 8) {
+                Text(operation.command.progressTitle + "…")
+                if let fraction = operation.progress?.fraction {
+                    ProgressView(value: fraction)
+                        .progressViewStyle(.linear)
+                        .controlSize(.small)
+                } else {
+                    Spacer(minLength: 0)
+                    ProgressView().controlSize(.mini)
+                }
+                Button { git.cancelRemote() } label: { Image(systemName: "xmark.circle.fill") }
+                    .buttonStyle(.borderless)
+                    .foregroundStyle(.secondary)
+                    .help("Cancel \(operation.command.title)")
+            }
+            Text(operation.progress?.phase ?? (operation.lastLine.isEmpty ? "Connecting…" : operation.lastLine))
+                .foregroundStyle(.tertiary)
+                .lineLimit(1)
+                .truncationMode(.middle)
+        }
+        .font(PaneStyle.chromeFont(size: 11))
+        .padding(.horizontal, 12)
+        .padding(.vertical, 6)
+        .accessibilityElement(children: .combine)
     }
 }
 
@@ -458,28 +555,35 @@ private struct HoverButton: View {
 // MARK: - Prompts
 
 /// The New Branch dialog, attached to the project window so the branch
-/// popup and the pane's menu can both open it. The name is checked as it
-/// is typed; Create switches to the new branch, keeping local changes.
+/// popup, the pane's menu, the History view and the Branches view can all
+/// open it. The name is checked as it is typed; Create switches to the new
+/// branch, which starts at `HEAD` (keeping local changes) or at the commit
+/// or branch it was opened from.
 struct GitPrompts: ViewModifier {
     let git: GitStore
     @State private var name = ""
 
     func body(content: Content) -> some View {
         let problem = GitBranch.problem(withName: name.trimmingCharacters(in: .whitespaces), existing: git.branches)
-        content.alert("New Branch",
+        let start = git.newBranchStart
+        content.alert(start.map { "New Branch from \($0.label)" } ?? "New Branch",
                       isPresented: Binding(get: { git.isCreatingBranch }, set: { git.isCreatingBranch = $0 })) {
             TextField("Branch name", text: $name)
             Button("Create and Switch") {
                 let branch = name
                 name = ""
-                Task { await git.createBranch(branch) }
+                Task { await git.createBranch(branch, at: start?.ref) }
             }
             .disabled(problem != nil)
             Button("Cancel", role: .cancel) { name = "" }
         } message: {
-            Text(name.isEmpty || problem == nil
-                 ? "Creates a branch at \(git.head?.displayName ?? "HEAD") and switches to it. Local changes come along."
-                 : problem ?? "")
+            if !name.isEmpty, let problem {
+                Text(problem)
+            } else if let start {
+                Text("Creates a branch at \(start.label) and switches to it.")
+            } else {
+                Text("Creates a branch at \(git.head?.displayName ?? "HEAD") and switches to it. Local changes come along.")
+            }
         }
     }
 }

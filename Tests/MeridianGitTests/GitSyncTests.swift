@@ -21,15 +21,6 @@ import Testing
         #expect(GitSync.arguments(branch: "feature/x").last == "refs/heads/feature/x")
     }
 
-    @Test func syncPullsAndPushesOnlyWithCommitsToSend() {
-        #expect(GitSync.tracking(upstream: "origin/main", ahead: 0, behind: 4).syncCommand(remote: "origin")
-                == ["git", "pull", "--ff-only"])
-        #expect(GitSync.tracking(upstream: "origin/main", ahead: 1, behind: 0).syncCommand(remote: "origin")
-                == ["/bin/sh", "-c", "git pull --ff-only && git push"])
-        #expect(GitSync.unpublished.syncCommand(remote: "upstream")
-                == ["git", "push", "--set-upstream", "upstream", "HEAD"])
-    }
-
     @Test func prefersOriginWhenPublishing() {
         #expect(GitSync.publishRemote(fromRemoteList: "backup\norigin\n") == "origin")
         #expect(GitSync.publishRemote(fromRemoteList: "backup\nmirror\n") == "backup")

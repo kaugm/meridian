@@ -137,9 +137,14 @@ final class EditorStore {
         pendingFocus = buffer.id
     }
 
+    /// Extra items for a file's editor context menu, from other features
+    /// (Git's Show File History); set by `ProjectModel`.
+    @ObservationIgnored var contextMenuItems: (URL) -> [NSMenuItem] = { _ in [] }
+
     private func makeBuffer(_ path: String, isPreview: Bool) -> Buffer {
         let buffer = Buffer(path: path, url: url(for: path), isPreview: isPreview, settings: settings)
         buffer.onChange = { [weak self] in self?.bufferChanged($0) }
+        buffer.contextMenuItems = { [weak self] buffer in self?.contextMenuItems(buffer.url) ?? [] }
         return buffer
     }
 

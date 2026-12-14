@@ -125,9 +125,9 @@ struct StatusBar: View {
 
     /// Commits to push and pull, "↑ 2 ↓ 0", VS Code's sync item. A click
     /// opens the sync popup: the upstream and the counts, then Sync, Pull,
-    /// Push and Fetch, which run in a terminal tab (git may want
-    /// credentials there). A branch with no upstream shows a cloud and
-    /// offers to publish instead.
+    /// Push and Fetch, which run in the background with their progress in
+    /// the Git pane (ADR 0025); a spinner shows here meanwhile. A branch
+    /// with no upstream shows a cloud and offers to publish instead.
     @ViewBuilder private var syncStatus: some View {
         if let sync = project.git.sync {
             let git = project.git

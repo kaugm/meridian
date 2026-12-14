@@ -89,7 +89,7 @@ editor at line:col) goes through `ProjectModel.open(_ location:)`.
 - It applies the `ExecutionContext` (ADR 0004). For git it also sets
   `GIT_OPTIONAL_LOCKS=0` on background reads and `GIT_TERMINAL_PROMPT=0`.
 - It supports cancellation (SIGTERM, then SIGKILL after 2 s), timeouts and
-  stderr capture, with an `os_signpost` interval per command. A missing tool
+  stderr capture; `stream` ends a line at `\n` or a lone `\r` (progress), with an `os_signpost` interval per command. A missing tool
   shows a friendly empty state (`ToolMissingView`) with an install hint;
   the app-wide `ToolStatusStore` caches lookups.
 - **Interactive commands** (`aws sso login`, git credential or passphrase
@@ -270,8 +270,11 @@ underlines, and in a **Problems** popover.
   `Exec`) runs it; the same status feeds the Changes view, the Files
   tree's badges and the status bar (ADR 0024).
 - **Status bar popups**: the branch item opens a popup with the branch,
-  last commit, change counts, New Branch… and branches to switch to; the
-  sync item opens Sync / Pull / Push / Fetch (ADR 0024).
+  last commit, change counts, Show History, Switch Branch…, New Branch…
+  and recent branches to switch to; the sync item opens Sync / Pull /
+  Push / Fetch (ADR 0024, ADR 0025).
+- **Pane views**: under the branch line, Changes · History · Branches
+  switch what the Git pane shows (ADR 0025).
 - **Changes view**: Staged and Unstaged sections with checkboxes, plus
   Stage / Unstage / Discard on hover and in context menus. The commit
   message box (with amend) sits at the top, as in VS Code.
@@ -282,11 +285,19 @@ underlines, and in a **Problems** popover.
   additions and removals. Tree-sitter highlights the file's language.
   Gutter columns show old and new line numbers. Inline first; side-by-side
   in Phase 11.
-- **History**: `git log` paged 200 commits at a time, with commit details
-  and per-file diffs.
-- **Branches** (switch, create, delete, with dirty-tree checks) and
-  **Remote** (fetch/pull/push with progress, and incoming/outgoing from
-  `@{u}...HEAD`).
+- **History**: `git log` paged 200 commits at a time in git's default
+  order (`GitLog`, NUL-terminated fields), in an AppKit table, filtered by
+  message, author or path (Show File History). Commit detail
+  (`GitCommitDetail`: `git show -s` and `git diff-tree` against the first
+  parent) shows in the editor area; its files open the inline diff.
+- **Branches** (switch with a stash offer when dirty, create from `HEAD`
+  or any commit, delete with an alert or a typed name when unmerged, set
+  upstream) and **Remote**: fetch/pull/push stream through `Exec.stream`
+  with `--progress` (`GitRemoteCommand`, `GitProgress`), cancellable, with
+  incoming/outgoing from `HEAD..@{u}` and `@{u}..HEAD`. With
+  `GIT_TERMINAL_PROMPT=0` an authentication failure offers Retry in
+  Terminal (`TerminalStore.runInteractive`), and `Notifier` reports
+  results while Meridian is in the background (ADR 0025).
 - **Hunk staging (Phase 11)**: a patch builder that keeps the selected
   hunks, turns everything else into context, and pipes the result to
   `git apply --cached --recount` (reverse for unstage, worktree reverse for

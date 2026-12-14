@@ -175,6 +175,18 @@ import Testing
         splitter.flush()
         #expect(collected.all == [.stdout("abc"), .stdout("d"), .stdout("")])
     }
+
+    /// git's progress rewrites one line with carriage returns; each update
+    /// is its own line, and a `\r\n` split across chunks counts once.
+    @Test func lineSplitterSplitsOnCarriageReturns() {
+        let collected = Lines()
+        let splitter = LineSplitter { collected.add($0) }
+        splitter.append(.stderr, Data("Receiving:  10%\rReceiving:  50%\r".utf8))
+        splitter.append(.stderr, Data("\nReceiving: 100%, done.\r\nnext".utf8))
+        splitter.flush()
+        #expect(collected.all == [.stderr("Receiving:  10%"), .stderr("Receiving:  50%"),
+                                  .stderr("Receiving: 100%, done."), .stderr("next")])
+    }
 }
 
 /// Collects lines from the splitter's `@Sendable` callback.

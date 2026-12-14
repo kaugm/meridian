@@ -13,8 +13,9 @@ work: a fast file tree with filter, favorites and file operations; editor
 tabs with syntax highlighting, saving, crash recovery and outside-change
 detection; and terminal tabs running your own shell. Folding, breadcrumbs
 and the Markdown preview (the rest of Phase 04) are still to come. Git
-has its Source Control pane (changes, staging, commit, inline diff) and
-status bar popups for branches and sync; Tofu and AWS are placeholders until their phases; actions for
+has its Source Control pane (changes, staging, commit, inline diff,
+history, branches, and fetch/pull/push with progress) and status bar
+popups for branches and sync; Tofu and AWS are placeholders until their phases; actions for
 later phases are shown but disabled. Layout is remembered per project, a
 project's `.meridian.toml` is read, and Settings (⌘,) has General, Editor,
 Terminal and Tools tabs.
@@ -90,10 +91,12 @@ The thin status bar along the bottom holds the window's status, laid out
 like VS Code's, and has no mode icons. On the left: the Git branch, with
 `*` when files changed, `+` when changes are staged and `!` for conflicts
 (click it for a popup with the branch's upstream, last commit and change
-counts, Show Source Control, Commit…, New Branch…, and the branches to
-switch to, newest first), how the branch stands against its upstream
+counts, Show Source Control, Show History, Commit…, Switch Branch… (all
+branches), New Branch…, and the recent branches to switch to, newest
+first), how the branch stands against its upstream
 (*↑ 2 ↓ 0*: commits to push and to pull, as of the last fetch; click it
-for Sync, Pull, Push and Fetch, which run in a terminal tab, or, for a
+for Sync, Pull, Push and Fetch, which run in the background with their
+progress in the Git pane, or, for a
 branch with no upstream, the cloud icon offers to publish it), and the project's error and warning counts
 (always zero until YAML, JSON and OpenTofu checks arrive). On the right:
 in projects with `.tf` or `.tofu` files the OpenTofu cube and workspace
@@ -247,7 +250,8 @@ The Source Control pane (⌘2, or *Show Source Control* in the branch
 popup) works like VS Code's:
 
 - **Branch line** at the top: the branch, *↑ ahead ↓ behind* and its
-  upstream. Click it for the branch popup.
+  upstream. Click it for the branch popup. Under it, *Changes*, *History*
+  and *Branches* switch what the pane shows.
 - **Commit box**: a summary (counted to 50 characters, orange past it), an
   optional description with a guide at column 72, *Amend* (loads the last
   commit's message) and *Commit* (⌘↩, or Return in the summary). Commit
@@ -274,8 +278,33 @@ popup) works like VS Code's:
 - **Badges**: the Files tree colours changed files and shows their letter;
   folders with changes inside show a dot.
 
-Fetch, Pull, Push, publishing and Sync run in a terminal tab so git can
-ask for credentials. Right-click the pane for every Git action.
+- **History**: the branch's commits, newest first, 200 at a time as you
+  scroll (a 100k-commit history opens at once). Filter by *Message*,
+  *Author* or *Path*; *Show File History* in the editor's context menu (or
+  the pane's) filters to the open file. After a fetch, *Incoming* (to
+  pull) and *Outgoing* (to push) commits are listed above the log. Click a
+  commit (or use ↑ ↓) for its detail in place of the editor: message,
+  hash (with Copy), author, committer, parents (click to open) and the
+  changed files; click a file for its diff against the first parent, Esc
+  to go back. Right-click a commit to copy its hash, start a branch there
+  or show that author's commits.
+- **Branches**: local branches (the current one checked, with upstream
+  and ↑ ↓) and each remote's. Filter by name; double-click or Return
+  switches (a remote branch is checked out as a local one). With changed
+  files, switching asks: *Stash and Switch*, *Bring Changes*, or Cancel.
+  Right-click for *New Branch from Here…*, *Set Upstream* (a matching
+  remote branch, *Other…* or *Unset*), *Copy Name* and *Delete Branch…*.
+  Deleting asks first; a branch with unmerged commits needs its name typed.
+- **Fetch, Pull, Push**: from the sync popup or the pane's context menu.
+  They run in the background with git's progress under the branch line
+  and a cancel button; the first push of a branch publishes it and sets its
+  upstream. Pull fast-forwards only, unless Settings › General › Git says
+  rebase. When git needs a password, token or key passphrase it can't ask
+  for there, the failure offers *Retry in Terminal*. If Meridian is in the
+  background when one finishes or fails, a notification says so (Settings
+  › General).
+
+Right-click the pane for every Git action.
 
 ## Shortcuts
 

@@ -84,16 +84,17 @@ Sources/
     Files/               FilesStore, Files sidebar, FileTreeTable (NSTableView)
     Editor/              EditorStore (tabs, saving, recovery), Buffer, editor area, status strip
     Terminal/            TerminalStore, TerminalSession (SwiftTerm view), panel, TerminalProfile
-    Git/                 GitStore, Source Control pane, diff view, status bar Git popups
+    Git/                 GitStore, Source Control pane, history, branches, diff view, status bar Git popups
     Debug/               notification smoke test, exec check, file tree, editor and terminal benchmarks
   mrd/                   CLI launcher
   MeridianCore/          Exec, ExecutionContext, SearchPath, AppSettings, ProjectConfig,
                          ProjectState, ProjectRef, LaunchRequest, MrdArguments, RecentProjects,
                          FileTree, DirectoryReader, DirectoryWatcher, FileWatcher, FileVisibility,
-                         FuzzyMatch, FileTypeQuery, FileOperations, FileIndex, TextFile, RecoveryStore, ShellLaunch
+                         FuzzyMatch, FileTypeQuery, FileOperations, FileIndex, TextFile, RecoveryStore, ShellLaunch,
+                         Notifier
   MeridianEditor/        CodeEditorView (TextKit 2 NSTextView + gutter), LineIndex, TextEditing
   MeridianSyntax/ MeridianFormats/
-  MeridianGit/           GitService (via Exec), status/diff/branch parsers, word diff, badges, blame
+  MeridianGit/           GitService (via Exec), status/diff/branch/log parsers, remote commands, word diff, badges, blame
   MeridianAWS/ MeridianTofu/                   stubs until their phases
 Tests/                   one target per library (Swift Testing)
 Resources/               AppIcon.svg (source) and AppIcon.icns (generated)

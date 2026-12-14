@@ -285,20 +285,24 @@ enum MeridianCommands {
         "git.discardAll", "Discard All Changes…",
         isEnabled: { ($0.project?.git.unstagedCount ?? 0) > 0 }
     ) { $0.project?.git.confirmDiscardAll() }
-    // Fetch, Pull and Push run in a terminal tab, where git can ask for
-    // credentials (ADR 0004). Phase 07 moves them onto streamed commands.
+    // Fetch, Pull and Push run in the background with their progress in
+    // the Git pane, and can be cancelled there (ADR 0025).
     static let fetch = MeridianAction(
         "git.fetch", "Fetch",
         isEnabled: { $0.project?.git.isRepository == true && $0.project?.git.isSyncing == false }
-    ) { context in Task { await context.project?.git.fetch() } }
+    ) { $0.project?.git.fetch() }
     static let pull = MeridianAction(
         "git.pull", "Pull", shortcut: .init("x", modifiers: [.command, .option]),
         isEnabled: { if case .tracking = $0.project?.git.sync { $0.project?.git.isSyncing == false } else { false } }
-    ) { context in Task { await context.project?.git.pull() } }
+    ) { $0.project?.git.pull() }
     static let push = MeridianAction(
         "git.push", "Push",
         isEnabled: { $0.project?.git.sync != nil && $0.project?.git.isSyncing == false }
-    ) { context in Task { await context.project?.git.push() } }
+    ) { $0.project?.git.push() }
+    static let cancelRemote = MeridianAction(
+        "git.cancelRemote", "Cancel Fetch, Pull or Push",
+        isEnabled: { $0.project?.git.isSyncing == true }
+    ) { $0.project?.git.cancelRemote() }
     /// Opens the status bar's branch popup, which lists the branches.
     static let switchBranch = MeridianAction(
         "git.switchBranch", "Switch Branch…", systemImage: "arrow.triangle.branch",
@@ -314,7 +318,23 @@ enum MeridianCommands {
         "git.newBranch", "New Branch…",
         isEnabled: { $0.project?.git.status.map { !$0.branch.isUnborn } ?? false }
     ) { $0.project?.git.isCreatingBranch = true }
-    static let showHistory = MeridianAction("git.history", "Show History", phase: 7)
+    static let showHistory = MeridianAction(
+        "git.history", "Show History",
+        isEnabled: { $0.project?.git.status.map { !$0.branch.isUnborn } ?? false }
+    ) { $0.project?.git.showHistory() }
+    /// The History view filtered to the file in the editor; also in the
+    /// editor's own context menu.
+    static let showFileHistory = MeridianAction(
+        "git.fileHistory", "Show File History",
+        isEnabled: { $0.project?.git.isRepository == true && $0.project?.editor.selected != nil }
+    ) { context in
+        guard let project = context.project, let buffer = project.editor.selected else { return }
+        project.git.showHistory(of: buffer.url)
+    }
+    static let showBranches = MeridianAction(
+        "git.branches", "Show Branches",
+        isEnabled: { $0.project?.git.isRepository == true }
+    ) { $0.project?.git.showBranches() }
 
     // MARK: Tofu
 
@@ -341,8 +361,8 @@ enum MeridianCommands {
         case .files:
             []
         case .git:
-            [commit, nil, stageAll, unstageAll, discardAll, nil, fetch, pull, push, nil,
-             switchBranch, newBranch, showHistory]
+            [commit, nil, stageAll, unstageAll, discardAll, nil, fetch, pull, push, cancelRemote, nil,
+             switchBranch, newBranch, showBranches, nil, showHistory, showFileHistory]
         case .tofu:
             [selectWorkspace, refreshState, nil, validate, format, plan]
         }
