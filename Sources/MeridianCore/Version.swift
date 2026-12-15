@@ -3,7 +3,7 @@
 /// place to bump it.
 public enum MeridianVersion {
     /// The marketing version, `MAJOR.MINOR.PATCH`.
-    public static let string = "0.1.0"
+    public static let string = "1.0.0"
     /// The bundle identifier, used by `mrd` to find the app through LaunchServices.
     public static let bundleIdentifier = "dev.meridian.app"
 }
