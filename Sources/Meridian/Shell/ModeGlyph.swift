@@ -18,6 +18,9 @@ enum ModeGlyph {
     /// edge. The bar stops short of the outline, unlike the full divider
     /// (and list lines) of `sidebar.right`.
     case panelRight
+    /// A menu button's icon, `align-left`: two left-aligned lines, the
+    /// lower one shorter. Used for the Files root row's menu.
+    case alignLeft
 
     /// The glyph sized to sit beside SF Symbols in a `Label`.
     var view: some View { icon(size: 16) }
@@ -39,6 +42,9 @@ enum ModeGlyph {
                 }
             case .panelRight:
                 PanelRightGlyphShape()
+                    .stroke(style: StrokeStyle(lineWidth: lineWidth, lineCap: .round, lineJoin: .round))
+            case .alignLeft:
+                AlignLeftGlyphShape()
                     .stroke(style: StrokeStyle(lineWidth: lineWidth, lineCap: .round, lineJoin: .round))
             }
         }
@@ -86,6 +92,24 @@ private struct PanelRightGlyphShape: Shape {
                             cornerSize: CGSize(width: 2.6 * s, height: 2.6 * s), style: .continuous)
         path.move(to: p(11.5, 6.2))
         path.addLine(to: p(11.5, 9.8))
+        return path
+    }
+}
+
+/// The lines of `ModeGlyph.alignLeft`: a 12-point line over an 8-point
+/// one, both starting 2 points in, set 4 points apart about the middle of
+/// the 16-point grid.
+private struct AlignLeftGlyphShape: Shape {
+    func path(in rect: CGRect) -> Path {
+        let s = min(rect.width, rect.height) / 16
+        func p(_ x: Double, _ y: Double) -> CGPoint {
+            CGPoint(x: rect.minX + x * s, y: rect.minY + y * s)
+        }
+        var path = Path()
+        path.move(to: p(2, 6))
+        path.addLine(to: p(14, 6))
+        path.move(to: p(2, 10))
+        path.addLine(to: p(10, 10))
         return path
     }
 }

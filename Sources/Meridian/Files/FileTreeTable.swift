@@ -346,6 +346,7 @@ struct FileTreeTable: NSViewRepresentable {
                 self?.actions?.toggle(item.path)
             }
             FileTreeBenchmark.rowAppeared?(item.path)
+            if !item.path.isEmpty { LaunchTiming.mark("first file row") }
             return cell
         }
 

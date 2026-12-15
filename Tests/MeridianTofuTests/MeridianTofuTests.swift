@@ -268,3 +268,38 @@ func makeFolder(_ files: [String: String]) throws -> URL {
         #expect(TofuResourceSymbol.symbol(for: "terraform_data") == "cube")
     }
 }
+
+@Suite struct TofuChangeRelevanceTests {
+    private func project(_ files: [String]) throws -> URL {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        for file in files {
+            let url = root.appendingPathComponent(file)
+            try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try Data().write(to: url)
+        }
+        return root
+    }
+
+    @Test func unrelatedEditsDoNotCount() throws {
+        let root = try project(["README.md", "docs/guide.md", "envs/prod/main.tf"])
+        defer { try? FileManager.default.removeItem(at: root) }
+        #expect(!TofuDetection.mayAffectRoots("", project: root, knownRoots: ["envs/prod"]))
+        #expect(!TofuDetection.mayAffectRoots("docs", project: root, knownRoots: ["envs/prod"]))
+    }
+
+    @Test func configurationFoldersAndRootsCount() throws {
+        let root = try project(["envs/prod/main.tf", "modules/net/vars.tofu"])
+        defer { try? FileManager.default.removeItem(at: root) }
+        #expect(TofuDetection.mayAffectRoots("envs/prod", project: root, knownRoots: ["envs/prod"]))
+        #expect(TofuDetection.mayAffectRoots("modules/net", project: root, knownRoots: ["envs/prod"]))
+        #expect(TofuDetection.mayAffectRoots("envs/prod/.terraform", project: root, knownRoots: ["envs/prod"]))
+    }
+
+    @Test func aMissingRootCounts() throws {
+        let root = try project(["README.md"])
+        defer { try? FileManager.default.removeItem(at: root) }
+        #expect(TofuDetection.mayAffectRoots("", project: root, knownRoots: ["envs/prod"]))
+        #expect(TofuDetection.mayAffectRoots("envs", project: root, knownRoots: ["envs/prod"]))
+    }
+}

@@ -1,23 +1,26 @@
+import MeridianCore
 import SwiftUI
 
-/// The search control at the right end of the editor's title bar (ADR
-/// 0015): one magnifying glass that expands into one field, which searches
-/// either file names or the text in the files.
+/// The command palette at the right end of the editor's title bar (ADR
+/// 0015, 0032): one caret button (‹) that expands into one field, whose
+/// first character picks what it does (`PaletteMode`).
 ///
-/// Closed, it is the glass alone. Open, it fills the title bar beside the
-/// editor's tabs, which show only their icons meanwhile, and shows the query, a Files | Text
-/// scope switch, and in the Text scope the case and regular-expression
-/// toggles. Files filters the Explorer's tree as before; Text lists
-/// matching lines in the tree's place. In either scope a word like `.tf`
-/// narrows the search to that file type (`FileTypeQuery`, ADR 0023). Either way typing brings the
-/// Explorer up in the side pane, where the results are. Command-F and
-/// Shift-Command-F open it on Text, Command-P on Files, the glass in the
-/// scope it last used,
-/// and Tab in the field flips the scope (the query stays). The x or Escape
-/// clears and closes it; Down moves into the tree's results. Focus leaving
-/// an empty field closes it too.
+/// Closed, it is the caret button alone. Open, it fills the title bar beside the
+/// editor's tabs, which show only their icons meanwhile. With no prefix it
+/// searches the text in the files, with the case and regular-expression
+/// toggles, and lists matching lines in the Explorer; `/` filters the tree
+/// by name (or path); `%` with a resource searches the OpenTofu state. A
+/// word like `.tf` narrows a file or text search to that type
+/// (`FileTypeQuery`, ADR 0023). The other prefixes (`>` commands, `#` git,
+/// `:` line, `$` terminal, `~` settings, `%` with a tofu command) list what
+/// they would run under the field (`CommandPalette`); Up and Down choose,
+/// Return runs, Tab fills in an example. Empty, the list shows the
+/// prefixes. Shift-Command-P opens it on `>`, Command-P on `/`, Command-F
+/// and Shift-Command-F on text, the caret button as it was left. The x or Escape
+/// clears and closes it; so does running a row, and focus leaving an
+/// empty field.
 ///
-/// In the Text scope a chevron at the field's left (or Option-Command-F)
+/// Searching text, a chevron at the field's left (or Option-Command-F)
 /// opens a replace row under it (ADR 0027): the field grows down into a
 /// two-row panel floating over the top of the editor, the query above and
 /// the replacement below.
@@ -27,21 +30,28 @@ struct SearchField: View {
 
     var body: some View {
         if project.files.isSearchOpen {
-            OpenSearchField(project: project, files: project.files)
+            OpenSearchField(project: project, app: app, files: project.files)
                 .transition(.opacity)
         } else {
+            // The caret at 11 points: at the full 18 it stood taller than
+            // the panel button's glyph beside it and looked out of place.
             ActionButton(MeridianCommands.search, ActionContext(app: app, project: project),
-                         iconSize: TitleBar.iconSize)
+                         iconSize: TitleBar.iconSize, iconScale: 0.6)
                 .buttonStyle(.borderless)
                 .foregroundStyle(TitleBar.iconColor)
         }
     }
 }
 
-/// The expanded field, and the replace row hanging under it.
+/// The expanded field, and the replace row or the palette's list hanging
+/// under it.
 private struct OpenSearchField: View {
     let project: ProjectModel
+    let app: AppModel
     @Bindable var files: FilesStore
+    @Environment(\.openSettings) private var openSettings
+    /// The chosen row of the palette's list.
+    @State private var selectedItem = 0
 
     /// The two text fields; focus leaving both while the query is empty
     /// closes the search.
@@ -64,11 +74,21 @@ private struct OpenSearchField: View {
     private static let chevronWidth: CGFloat = 10
     private static let iconWidth: CGFloat = 16
 
+    /// The palette's rows for the current text; none while the replace row
+    /// shows.
+    private var items: [PaletteItem] {
+        guard !files.showsReplace else { return [] }
+        return CommandPalette.items(for: files.palette, project: project, app: app,
+                                    openSettings: { openSettings() })
+    }
+
     var body: some View {
-        queryRow
+        let items = items
+        let hangsBelow = files.showsReplace || !items.isEmpty
+        return queryRow(items)
             .frame(minWidth: Self.minWidth, maxWidth: .infinity)
             .frame(height: Self.rowHeight)
-            .background(Self.fill, in: Self.shape(top: true, bottom: !files.showsReplace))
+            .background(Self.fill, in: Self.shape(top: true, bottom: !hangsBelow))
             // Drawn over the editor below the title bar; the title bar sits
             // above the editor (zIndex) so the row is visible and clickable.
             .overlay(alignment: .top) {
@@ -86,6 +106,18 @@ private struct OpenSearchField: View {
                         }
                         .offset(y: Self.rowHeight)
                         .transition(.opacity)
+                } else if !items.isEmpty {
+                    PaletteList(items: items, selected: min(selectedItem, items.count - 1), activate: activate)
+                        .background {
+                            Self.shape(top: false, bottom: true)
+                                .fill(PaneStyle.background)
+                                .overlay(Self.shape(top: false, bottom: true).fill(Self.fill))
+                                .shadow(color: .black.opacity(0.18), radius: 5, y: 4)
+                        }
+                        .overlay(alignment: .top) {
+                            PaneStyle.divider.frame(height: 1).padding(.horizontal, 8)
+                        }
+                        .offset(y: Self.rowHeight)
                 }
             }
             .animation(.easeOut(duration: 0.12), value: files.showsReplace)
@@ -101,27 +133,18 @@ private struct OpenSearchField: View {
             .onChange(of: focus) { _, field in
                 if field == nil && files.query.isEmpty { files.closeSearch() }
             }
-            .onChange(of: files.query) { showResults() }
-            .onChange(of: files.searchScope) { showResults() }
+            .onChange(of: files.query) {
+                selectedItem = 0
+                showResults()
+            }
     }
 
-    /// The scopes on offer: State only in OpenTofu projects (ADR 0028).
-    private var scopes: [FilesStore.SearchScope] {
-        project.tofu.hasConfiguration ? FilesStore.SearchScope.allCases : [.files, .text]
-    }
-
-    private var placeholder: String {
-        switch files.searchScope {
-        case .files: "Search files or types"
-        case .text: "Search text"
-        case .state: "Search state: address, type or attr=value"
-        }
-    }
-
-    /// The query, the scope switch, the Text options and the close button.
-    private var queryRow: some View {
-        HStack(spacing: 6) {
-            if files.searchScope == .text {
+    /// The query, the text search's options and the close button.
+    private func queryRow(_ items: [PaletteItem]) -> some View {
+        let mode = files.paletteMode
+        let icon = CommandPalette.icon(for: mode)
+        return HStack(spacing: 6) {
+            if mode == .text {
                 Button {
                     files.toggleReplace()
                 } label: {
@@ -137,34 +160,53 @@ private struct OpenSearchField: View {
                 .accessibilityLabel("Replace")
                 .accessibilityAddTraits(files.showsReplace ? .isSelected : [])
             }
-            Image(systemName: "magnifyingglass")
-                .foregroundStyle(TitleBar.iconColor)
-                .frame(width: Self.iconWidth)
-            TextField(placeholder, text: $files.query)
+            Group {
+                if let glyph = icon.glyph {
+                    glyph.icon(size: 13)
+                } else if let symbol = icon.systemImage {
+                    Image(systemName: symbol)
+                }
+            }
+            .foregroundStyle(TitleBar.iconColor)
+            .frame(width: Self.iconWidth)
+            .help(mode.title)
+            TextField(PaletteMode.text.placeholder, text: $files.query)
                 .textFieldStyle(.plain)
                 .font(PaneStyle.chromeFont(size: TitleBar.itemFontSize))
                 .focused($focus, equals: .query)
+                .onSubmit { submit(items) }
                 .onKeyPress(.escape) {
                     files.closeSearch()
                     return .handled
                 }
                 .onKeyPress(.downArrow) {
-                    guard files.searchScope == .files else { return .ignored }
+                    if !items.isEmpty {
+                        selectedItem = min(min(selectedItem, items.count - 1) + 1, items.count - 1)
+                        return .handled
+                    }
+                    guard mode == .files else { return .ignored }
                     files.focusTree()
                     return .handled
                 }
+                .onKeyPress(.upArrow) {
+                    guard !items.isEmpty else { return .ignored }
+                    selectedItem = max(min(selectedItem, items.count - 1) - 1, 0)
+                    return .handled
+                }
                 .onKeyPress(.tab) {
-                    let scopes = scopes
-                    let next = ((scopes.firstIndex(of: files.searchScope) ?? -1) + 1) % scopes.count
-                    files.searchScope = scopes[next]
+                    // Fills in the chosen example or prefix; Tab never
+                    // leaves the field, which would close an empty one.
+                    if let item = items[safe: min(selectedItem, items.count - 1)],
+                       case .complete(let text) = item.effect {
+                        files.query = text
+                    }
                     return .handled
                 }
             if files.isIndexing || files.isSearchingText
-                || (files.searchScope == .state && project.tofu.search?.isLoading == true) {
+                || (CommandPalette.stateQuery(files.palette) != nil && project.tofu.search?.isLoading == true) {
                 ProgressView().controlSize(.mini)
             }
-            ScopeSwitch(scope: $files.searchScope, scopes: scopes)
-            if files.searchScope == .text {
+            if mode == .text {
                 OptionToggle(symbol: "textformat", label: "Match Case", isOn: $files.caseSensitive)
                 OptionToggle(symbol: "chevron.left.forwardslash.chevron.right", label: "Regular Expression",
                              isOn: $files.useRegex)
@@ -226,50 +268,142 @@ private struct OpenSearchField: View {
                                style: .continuous)
     }
 
-    /// The results are in the Explorer, so it comes up once there is a query.
+    /// The searches' results are in the Explorer, so it comes up once
+    /// there is something to find.
     private func showResults() {
-        // The State scope's search belongs to the OpenTofu store; an empty
-        // query (another scope) clears it.
-        project.tofu.searchStates(files.searchScope == .state ? files.query : "")
+        let input = files.palette
+        // The state search belongs to the OpenTofu store; an empty query
+        // (any other text) clears it.
+        project.tofu.searchStates(CommandPalette.stateQuery(input) ?? "")
         let state = project.state
-        if !files.query.isEmpty && (state.sidebarMode != .files || !state.sidebarVisible) {
+        if CommandPalette.showsExplorerResults(input) && (state.sidebarMode != .files || !state.sidebarVisible) {
             project.show(.files)
         }
     }
-}
 
-/// "Files | Text": the selected scope sits on the selected-tab wash, as the
-/// side pane's title row marks what it shows.
-private struct ScopeSwitch: View {
-    @Binding var scope: FilesStore.SearchScope
-    let scopes: [FilesStore.SearchScope]
-
-    private static let shape = RoundedRectangle(cornerRadius: 4, style: .continuous)
-
-    var body: some View {
-        HStack(spacing: 0) {
-            ForEach(scopes, id: \.self) { option in
-                Button {
-                    scope = option
-                } label: {
-                    Text(option.title)
-                        .foregroundStyle(scope == option ? .primary : .secondary)
-                        .padding(.horizontal, 5)
-                        .frame(height: 19)
-                        .background(Self.shape.fill(scope == option ? PaneStyle.selectedTab : .clear))
-                        .contentShape(Self.shape)
-                }
-                .buttonStyle(.plain)
-                .accessibilityAddTraits(scope == option ? .isSelected : [])
-            }
+    /// Return: runs the chosen row, or for a search opens its first result.
+    private func submit(_ items: [PaletteItem]) {
+        if let item = items[safe: min(selectedItem, items.count - 1)] {
+            activate(item)
+        } else if CommandPalette.submitSearch(files.palette, project: project) {
+            files.closeSearch()
         }
-        .help(scopes.contains(.state)
-              ? "Search file names, the text in files, or OpenTofu state resources (⇥ switches)"
-              : "Search file names or the text in files (⇥ switches)")
+    }
+
+    /// Runs a row (closing the palette first, so what it shows or focuses
+    /// isn't covered), or fills in its text.
+    private func activate(_ item: PaletteItem) {
+        switch item.effect {
+        case .run(let perform):
+            files.closeSearch()
+            perform()
+        case .complete(let text):
+            files.query = text
+            focus = .query
+        case .note:
+            NSSound.beep()
+        }
     }
 }
 
-/// A Text scope option: an icon that shows the accent while on.
+/// The palette's rows under the field: icon, title (matched characters
+/// highlighted), detail, and a shortcut or prefix at the right. Up to nine
+/// show; more scroll, keeping the chosen row in view.
+private struct PaletteList: View {
+    let items: [PaletteItem]
+    let selected: Int
+    let activate: (PaletteItem) -> Void
+
+    private static let rowHeight: CGFloat = 26
+    private static let visibleRows = 9
+
+    var body: some View {
+        ScrollViewReader { proxy in
+            ScrollView {
+                LazyVStack(spacing: 0) {
+                    ForEach(Array(items.enumerated()), id: \.element.id) { index, item in
+                        PaletteRow(item: item, isSelected: index == selected)
+                            .frame(height: Self.rowHeight)
+                            .contentShape(Rectangle())
+                            .onTapGesture { activate(item) }
+                            .id(index)
+                    }
+                }
+                .padding(.vertical, 4)
+            }
+            .scrollBounceBehavior(.basedOnSize)
+            .frame(height: CGFloat(min(items.count, Self.visibleRows)) * Self.rowHeight + 8)
+            .onChange(of: selected) { proxy.scrollTo(selected) }
+        }
+    }
+}
+
+/// One palette row.
+private struct PaletteRow: View {
+    let item: PaletteItem
+    let isSelected: Bool
+
+    var body: some View {
+        HStack(spacing: 7) {
+            Group {
+                if let glyph = item.glyph {
+                    glyph.icon(size: 12)
+                } else if let symbol = item.systemImage {
+                    Image(systemName: symbol)
+                }
+            }
+            .foregroundStyle(.secondary)
+            .frame(width: 16)
+            title
+                .foregroundStyle(item.isActionable ? AnyShapeStyle(.primary) : AnyShapeStyle(.secondary))
+                .lineLimit(1)
+                .layoutPriority(1)
+            if item.isChecked {
+                Image(systemName: "checkmark").font(.system(size: 9, weight: .semibold)).foregroundStyle(.secondary)
+            }
+            if let detail = item.detail {
+                Text(detail).foregroundStyle(.tertiary).lineLimit(1).truncationMode(.tail)
+            }
+            Spacer(minLength: 6)
+            if let trailing = item.trailing {
+                Text(trailing).foregroundStyle(.secondary)
+            }
+        }
+        .font(PaneStyle.chromeFont(size: TitleBar.itemFontSize - 0.5))
+        .padding(.horizontal, 8)
+        .frame(maxHeight: .infinity)
+        .background {
+            if isSelected {
+                RoundedRectangle(cornerRadius: 4, style: .continuous).fill(PaneStyle.selectedTab)
+            }
+        }
+        .padding(.horizontal, 4)
+        .accessibilityElement(children: .combine)
+        .accessibilityAddTraits(isSelected ? .isSelected : [])
+    }
+
+    /// The title with the matched characters in the accent colour.
+    private var title: Text {
+        guard !item.highlights.isEmpty else { return Text(item.title) }
+        var text = AttributedString()
+        let marked = Set(item.highlights)
+        for (offset, character) in item.title.enumerated() {
+            var piece = AttributedString(String(character))
+            if marked.contains(offset) { piece.foregroundColor = PaneStyle.accent }
+            text += piece
+        }
+        return Text(text)
+    }
+}
+
+extension Array {
+    /// The element at `index`, or nil when it is out of range.
+    subscript(safe index: Int) -> Element? {
+        indices.contains(index) ? self[index] : nil
+    }
+}
+
+/// A text search option: an icon that shows the accent while on.
 private struct OptionToggle: View {
     let symbol: String
     let label: String

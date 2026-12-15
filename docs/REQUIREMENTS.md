@@ -24,8 +24,10 @@ it disagrees with the brief, **this file wins**.
 - It **includes an embedded terminal panel**, which the brief listed as a
   non-goal. Pane multiplexing stays a non-goal: vtx does that.
 - Discoverability comes from **native menus, toolbars and context menus**,
-  with shortcuts shown in the menus. There is **no command palette and no
-  Quick Open**.
+  with shortcuts shown in the menus. The title bar's search field doubles
+  as a **command palette** for the keyboard: a prefix picks commands,
+  git, files, a line, the terminal, settings or OpenTofu
+  ([ADR 0032](decisions/0032-command-palette.md)).
 - The three-column ranger-style file browser is replaced by a **sidebar file
   tree with preview**.
 
@@ -59,8 +61,8 @@ it disagrees with the brief, **this file wins**.
   Theme file type icons in the tree and tabs
   ([ADR 0008](decisions/0008-theme-and-file-icons.md),
   [ADR 0009](decisions/0009-ayu-theme-and-folder-icons.md)).
-- **Title bar**: the editor's tabs over the editor, then the search
-  glass at its right end, and the side pane's switcher over the pane,
+- **Title bar**: the editor's tabs over the editor, then the ‹
+  command palette button at its right end, and the side pane's switcher over the pane,
   aligned left. Each tab is the file's type icon and name;
   the selected one sits on a light wash of the accent, the others have
   none. The title bar matches Claude Code's: 44 points high, with the
@@ -111,21 +113,23 @@ it disagrees with the brief, **this file wins**.
 
 - A lazy **sidebar tree** with git status badges, each file's size at the
   right of its row ([ADR 0020](decisions/0020-file-sizes-in-the-tree.md)),
-  and a **Favorites** (bookmarks) section. **Search** is one magnifying glass at the right
-  end of the title bar that expands into a field with a Files | Text
-  scope: Files (Command-P) filters the tree by name, Text
-  (Shift-Command-F) lists matching lines in the tree's place
-  ([ADR 0015](decisions/0015-pane-switcher-search-and-tofu-item.md));
-  in OpenTofu projects a third scope, State, lists resources from every
-  root's state ([ADR 0028](decisions/0028-opentofu-workspaces-and-state.md)). In
-  either scope a word like `.tf` or `*.tfvars` narrows to that file type
+  and a **Favorites** (bookmarks) section. **Search** is one ‹ button at the right
+  end of the title bar that expands into the command palette
+  ([ADR 0032](decisions/0032-command-palette.md)): with no prefix
+  (Shift-Command-F) it lists matching lines in the tree's place, `/`
+  (Command-P) filters the tree by name or path
+  ([ADR 0015](decisions/0015-pane-switcher-search-and-tofu-item.md)),
+  and in OpenTofu projects `%` with a resource lists resources from every
+  root's state ([ADR 0028](decisions/0028-opentofu-workspaces-and-state.md)); `>`, `#`, `:`, `$`, `~`
+  and `%` with a tofu command run things. In
+  a file or text search a word like `.tf` or `*.tfvars` narrows to that file type
   ([ADR 0023](decisions/0023-file-type-search.md)). Command-F opens the
   field; in Text a replace row (Option-Command-F) drops down under it,
   over the editor, and replaces the matches across the project
   ([ADR 0027](decisions/0027-search-and-replace.md)). Dotfiles
   always show. File operations are keyboard shortcuts (⌘N, ⇧⌘N, ⌘R,
-  ⌘⌫) and context-menu items. The only button is an ellipsis at the
-  right of the project root row, always shown, whose menu holds New
+  ⌘⌫) and context-menu items. The only button is a menu icon (two
+  left-aligned lines, the lower shorter) at the right of the project root row, always shown, whose menu holds New
   File, New Folder, Refresh, Collapse All and Reveal in Finder.
 - Single-click previews a file (a preview tab, replaced on the next
   single-click). Double-click opens it as a permanent tab.

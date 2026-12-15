@@ -60,6 +60,10 @@ something to find problems beyond syntax.
   file opens or is saved, and only when the buffer is clean. A newer
   edit cancels a run still going; a result for text that has changed
   since is dropped.
+- **Size limits** (Phase 13). Files over 1 MB aren't linted: yamllint
+  took 31 s and 280 MB on a 5 MB file, past the 30 s timeout, so the run
+  cost everything and returned nothing. From 256 KB, stdin linters run
+  when the file opens and is saved, not after every pause in typing.
 - **Only open files.** Linting the whole project would start a process
   per file; the background YAML/JSON scan stays the project-wide check.
   A closed tab's linter problems go with it.

@@ -10,6 +10,27 @@ import Foundation
 /// `entryLimit` entries, so opening a huge folder that isn't an
 /// infrastructure repo costs a moment at most.
 public enum TofuDetection {
+    /// Whether a change in `folder` (relative to `project`) can change
+    /// which roots there are, or a root's workspace or init state: the
+    /// folder holds OpenTofu files or `.terraform`, is a known root, lies
+    /// in `.terraform`, or a known root under it is gone. The window uses
+    /// it to skip walking the project for unrelated edits (Phase 13).
+    public static func mayAffectRoots(_ folder: String, project: URL, knownRoots: [String]) -> Bool {
+        if folder.split(separator: "/").contains(".terraform") { return true }
+        if knownRoots.contains(folder) { return true }
+        // A root under the folder was moved or deleted.
+        let manager = FileManager.default
+        if knownRoots.contains(where: { root in
+            (folder.isEmpty || root.hasPrefix(folder + "/"))
+                && !manager.fileExists(atPath: project.appending(path: root).path)
+        }) { return true }
+        let names = (try? manager.contentsOfDirectory(atPath: project.appending(path: folder).path)) ?? []
+        return names.contains { name in
+            name.hasSuffix(".tf") || name.hasSuffix(".tofu") || name.hasSuffix(".tf.json") || name == ".terraform"
+                || name == ".terraform.lock.hcl"
+        }
+    }
+
     /// How deep below the project folder it looks.
     public static let maxDepth = 4
     /// Entries examined at most before it answers "no".

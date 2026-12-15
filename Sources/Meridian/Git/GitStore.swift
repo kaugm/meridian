@@ -233,6 +233,12 @@ struct GitChange: Identifiable, Hashable {
     @ObservationIgnored private var isRefreshing = false
     @ObservationIgnored private var refreshPending = false
     @ObservationIgnored private var remoteTask: Task<Void, Never>?
+    /// What the remote list and tip commit were last read for: the tip's
+    /// hash and the git config's modification date. Most refreshes follow
+    /// a work tree edit, which changes neither, so they run `git status`
+    /// alone (Phase 13).
+    @ObservationIgnored private var readCommit: String??
+    @ObservationIgnored private var readConfigDate: Date??
     /// The filter the loaded history was read with, so a reload knows
     /// whether to keep the pages already loaded or start over.
     @ObservationIgnored private var loadedFilter: GitLog.Filter?
@@ -266,6 +272,8 @@ struct GitChange: Identifiable, Hashable {
             return
         }
         service = GitService(repository: repository)
+        readCommit = nil
+        readConfigDate = nil
         readHead()
         watcher = DirectoryWatcher(root: ProjectRef.canonicalPath(repository.gitDirectory.path)) { [weak self] _ in
             Task { @MainActor in
@@ -282,12 +290,6 @@ struct GitChange: Identifiable, Hashable {
         watcher?.stop()
         watcher = nil
         remoteTask?.cancel()
-    }
-
-    /// Reads `HEAD` again (the app became active, or the git folder changed).
-    func refresh() {
-        readHead()
-        scheduleRefresh()
     }
 
     /// Something in the work tree changed (from the Files tree's FSEvents).
@@ -327,25 +329,47 @@ struct GitChange: Identifiable, Hashable {
         do {
             let status = try await service.status(context: context)
             let needsRemote = status.branch.sync == .unpublished || status.branch.upstream != nil
-            let remote = needsRemote ? GitSync.publishRemote(fromRemoteList:
-                (try? await service.remotes(context: context))?.joined(separator: "\n") ?? "") : nil
-            let commit = status.branch.isUnborn ? nil : await service.lastCommit(context: context)
-            apply(status, prefix: repository.prefix, remote: remote, commit: commit)
+            let configDate = Self.configDate(of: repository)
+            var remote = publishRemote
+            if needsRemote, readConfigDate != configDate || (publishRemote == nil && readConfigDate == nil) {
+                remote = GitSync.publishRemote(fromRemoteList:
+                    (try? await service.remotes(context: context))?.joined(separator: "\n") ?? "")
+                readConfigDate = configDate
+            } else if !needsRemote {
+                remote = nil
+            }
+            var commit = lastCommit
+            if readCommit != .some(status.branch.commit) {
+                commit = status.branch.isUnborn ? nil : await service.lastCommit(context: context)
+                readCommit = .some(status.branch.commit)
+            }
+            await apply(status, prefix: repository.prefix, remote: remote, commit: commit)
         } catch {
             // A failed background read keeps the last status; it is logged, not shown.
             Self.log.error("git status failed: \(error.summary, privacy: .public)")
         }
     }
 
-    private func apply(_ status: GitStatus, prefix: String, remote: String?,
-                       commit: (hash: String, subject: String, date: Date)?) {
-        if remote != publishRemote { publishRemote = remote }
-        if commit?.hash != lastCommit?.hash || commit?.subject != lastCommit?.subject { lastCommit = commit }
-        guard status != self.status else { return }
-        self.status = status
-        statusRevision += 1
-        let badges = GitBadges(status: status, prefix: prefix)
-        if badges != self.badges { self.badges = badges }
+    /// When the repository's config (where remotes live) last changed. A
+    /// linked worktree's git folder names the shared one in `commondir`.
+    nonisolated private static func configDate(of repository: GitRepository) -> Date? {
+        var folder = repository.gitDirectory
+        if let common = try? String(contentsOf: folder.appending(path: "commondir"), encoding: .utf8) {
+            let path = common.trimmingCharacters(in: .whitespacesAndNewlines)
+            folder = path.hasPrefix("/") ? URL(fileURLWithPath: path) : folder.appending(path: path).standardizedFileURL
+        }
+        return try? folder.appending(path: "config").resourceValues(forKeys: [.contentModificationDateKey])
+            .contentModificationDate
+    }
+
+    /// The badges and Changes rows built from a status, off the main actor:
+    /// a repository with thousands of changes must not stall typing.
+    private struct Derived: Sendable {
+        var badges: GitBadges
+        var changes: [GitChange.Section: [GitChange]]
+    }
+
+    nonisolated private static func derive(_ status: GitStatus, prefix: String) -> Derived {
         var changes: [GitChange.Section: [GitChange]] = [:]
         changes[.conflicts] = status.conflicts.map { GitChange(section: .conflicts, entry: $0, status: .conflicted) }
         changes[.staged] = status.staged.compactMap { entry in
@@ -355,8 +379,23 @@ struct GitChange: Identifiable, Hashable {
             entry.unstaged.map { GitChange(section: .unstaged, entry: entry, status: $0) }
         }
         changes[.untracked] = status.untracked.map { GitChange(section: .untracked, entry: $0, status: .untracked) }
-        self.changes = changes
-        let ids = Set(changes.values.joined().map(\.id))
+        return Derived(badges: GitBadges(status: status, prefix: prefix), changes: changes)
+    }
+
+    private func apply(_ status: GitStatus, prefix: String, remote: String?,
+                       commit: (hash: String, subject: String, date: Date)?) async {
+        if remote != publishRemote { publishRemote = remote }
+        if commit?.hash != lastCommit?.hash || commit?.subject != lastCommit?.subject { lastCommit = commit }
+        let previous = self.status
+        let derived = await Task.detached(priority: .userInitiated) { () -> Derived? in
+            status == previous ? nil : Self.derive(status, prefix: prefix)
+        }.value
+        guard let derived, status != self.status else { return }
+        self.status = status
+        statusRevision += 1
+        if derived.badges != self.badges { self.badges = derived.badges }
+        self.changes = derived.changes
+        let ids = Set(derived.changes.values.joined().map(\.id))
         if !selection.isSubset(of: ids) { selection.formIntersection(ids) }
         if let diff { Task { await diff.reload() } }
     }

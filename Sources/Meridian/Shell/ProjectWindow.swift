@@ -27,7 +27,10 @@ struct ProjectWindow: View {
         // Named for the Window menu and Mission Control; the title bar
         // itself shows only the editor's tabs (ADR 0007).
         .navigationTitle(ref?.name ?? "Meridian")
-        .onAppear { if let ref { app.projectWindowAppeared(ref) } }
+        .onAppear {
+            LaunchTiming.mark("window")
+            if let ref { app.projectWindowAppeared(ref) }
+        }
         .onDisappear { if let ref { app.projectWindowDisappeared(ref) } }
     }
 }
@@ -86,11 +89,12 @@ private struct ProjectWorkspace: View {
             project.window?.isDocumentEdited = dirty
         }
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
-            // The user may have edited .meridian.toml in another app.
-            project.reloadConfig()
-            project.git.refresh()
-            project.tofu.detect(root: project.ref.url)
-            project.scheduleProblemScan()
+            // Changes made in other apps reach the window through its
+            // FSEvents streams (work tree and git folder) as they happen,
+            // so becoming active re-reads nothing: Command-Tab stays free
+            // however many windows are open (Phase 13). The config gets a
+            // one-stat check, for volumes where FSEvents is unreliable.
+            project.reloadConfigIfChanged()
         }
     }
 

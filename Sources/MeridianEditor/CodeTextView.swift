@@ -93,6 +93,13 @@ public final class CodeTextView: NSTextView {
         isAutomaticTextCompletionEnabled = false
         isContinuousSpellCheckingEnabled = false
         isGrammarCheckingEnabled = false
+        // The switches above leave AppKit's text checker scheduled after
+        // every edit (language detection and the like), reading the text
+        // around the caret on the main thread; inline predictions and
+        // Writing Tools do the same. Code needs none of it (Phase 13).
+        enabledTextCheckingTypes = 0
+        inlinePredictionType = .no
+        writingToolsBehavior = .none
         displaysLinkToolTips = false
         textContainerInset = NSSize(width: 4, height: 6)
         drawsBackground = true

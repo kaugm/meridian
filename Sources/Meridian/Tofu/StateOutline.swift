@@ -6,7 +6,7 @@ import SwiftUI
 /// a module is first expanded, so a 5k-resource state costs only the rows
 /// shown (ADR 0005: long lists are AppKit).
 @MainActor
-private final class StateItem: NSObject {
+final class StateItem: NSObject {
     enum Kind {
         case module(Int)
         /// A resource; `ranges` highlight a filter's matches in `title`.

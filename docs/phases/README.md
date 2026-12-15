@@ -22,6 +22,7 @@ try. Phases are ordered by dependency. Run them in order unless a phase's
 | 12 | [Git: hunk staging, side-by-side](12-git-advanced.md) | 07 | Stage/unstage/discard hunks, side-by-side diff |
 | 13 | [Hardening and performance](13-hardening.md) | all | Budgets met, edge cases handled, polish |
 | 14 | [More languages and linters](14-languages-and-linters.md) | 04, 08 | Python/JavaScript/Swift highlighting, ruff/ESLint/yamllint/SwiftLint/TFLint problems in open files |
+| 15 | [Command palette](15-command-palette.md) | 06, 10, 11 | Prefixes in the search field: `>` commands, `#` git, `/` files, `:` line, `$` terminal, `~` settings, `%` OpenTofu |
 
 05 only needs 01, so it can run any time after it. 08 can run before 06–07.
 

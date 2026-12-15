@@ -191,6 +191,8 @@ import os
     @ObservationIgnored private var filterTask: Task<Void, Never>?
     @ObservationIgnored private var searchTask: Task<Void, Never>?
     @ObservationIgnored private var detectTask: Task<Void, Never>?
+    @ObservationIgnored private var changeTask: Task<Void, Never>?
+    @ObservationIgnored private var pendingChanges: Set<String>??
 
     /// Restores the saved selections before the first detection.
     func restore(viewed: [String: String], root: String?) {
@@ -209,14 +211,45 @@ import os
         filterTask?.cancel()
         searchTask?.cancel()
         detectTask?.cancel()
+        changeTask?.cancel()
     }
 
     // MARK: Detection
 
+    /// The work tree changed in `folders` (nil: anywhere). Looks for roots
+    /// again, a second after the last change, only when a change can
+    /// matter: a folder holding OpenTofu files, a known root, a folder a
+    /// root went missing from, or anything under `.terraform` (workspace and init state).
+    /// Edits elsewhere (a README, a YAML file) walk nothing (Phase 13).
+    func filesChanged(in folders: Set<String>?) {
+        guard let project else { return }
+        // Folders from every batch since the last check; nil once any
+        // batch said "anywhere".
+        if let pending = pendingChanges {
+            pendingChanges = .some(pending.flatMap { old in folders.map { old.union($0) } })
+        } else {
+            pendingChanges = .some(folders)
+        }
+        changeTask?.cancel()
+        changeTask = Task {
+            try? await Task.sleep(for: .seconds(1))
+            guard !Task.isCancelled, let pending = pendingChanges else { return }
+            pendingChanges = nil
+            if let folders = pending {
+                let known = roots.map(\.path)
+                let relevant = await Task.detached(priority: .utility) {
+                    folders.contains { TofuDetection.mayAffectRoots($0, project: project, knownRoots: known) }
+                }.value
+                guard relevant else { return }
+            }
+            detect(root: project)
+        }
+    }
+
     /// Finds roots and reads each one's selected workspace and whether it
     /// needs `tofu init`, all from files (no tofu runs). Called when the
-    /// window opens and becomes active, since roots and `.terraform` change
-    /// outside Meridian.
+    /// window opens, and from `filesChanged` when roots or `.terraform`
+    /// change, in Meridian or outside it.
     func detect(root project: URL) {
         self.project = project
         let overrides = configuredRoots()
@@ -663,6 +696,17 @@ import os
     func openInTerminal(_ address: String, in root: TofuRoot) {
         let context = context(for: root)
         Task { _ = await runInteractive(["tofu", "state", "show", address], context, root.url.path) }
+    }
+
+    /// The command palette's `%` (ADR 0032): `tofu` with `arguments` in a
+    /// new terminal tab, in the shown root's folder (the project's when
+    /// there is no root) with that root's context. `runInteractive`
+    /// refuses the changing commands (ADR 0029).
+    func runInTerminal(_ arguments: [String]) {
+        let root = selectedRoot
+        let rootContext = root.map { self.context(for: $0) } ?? baseContext()
+        let folder = root?.url.path ?? project?.path ?? ""
+        Task { _ = await runInteractive(["tofu"] + arguments, rootContext, folder) }
     }
 
     func copy(_ text: String) {

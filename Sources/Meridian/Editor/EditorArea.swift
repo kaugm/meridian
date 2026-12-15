@@ -266,6 +266,13 @@ private struct EditorHost: NSViewRepresentable {
         NSView()
     }
 
+    /// The editor area left (no tab, or a non-text tab): the header leaves
+    /// the last editor too, so neither keeps the other's buffer alive.
+    static func dismantleNSView(_ container: NSView, coordinator: Coordinator) {
+        coordinator.editor?.headerView = nil
+        coordinator.editor = nil
+    }
+
     func updateNSView(_ container: NSView, context: Context) {
         guard let editor = buffer.editorView else { return }
         editor.update(configuration)

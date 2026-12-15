@@ -354,3 +354,24 @@ import Testing
         watcher?.stop()
     }
 }
+
+@Suite struct GitIgnoredFolderTests {
+    private let visibility = FileVisibility(
+        showHidden: true, showIgnored: true,
+        ignored: IgnoredPaths(gitOutput: "node_modules/\0infra/.terraform/\0logs/debug.log\0"),
+        excludes: FileVisibility.builtInExcludes)
+
+    @Test func ignoredFoldersAndTheirSubfolders() {
+        #expect(visibility.gitIgnoresFolder("node_modules"))
+        #expect(visibility.gitIgnoresFolder("node_modules/pkg/lib"))
+        #expect(visibility.gitIgnoresFolder("infra/.terraform/providers"))
+    }
+
+    @Test func trackedAndMerelyExcludedFoldersAreNot() {
+        #expect(!visibility.gitIgnoresFolder(""))
+        #expect(!visibility.gitIgnoresFolder("infra"))
+        #expect(!visibility.gitIgnoresFolder("src/.terraform"), "excluded by name, but git may track it")
+        // A folder holding an ignored file is not itself ignored.
+        #expect(!visibility.gitIgnoresFolder("logs"))
+    }
+}

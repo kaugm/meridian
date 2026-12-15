@@ -20,6 +20,14 @@ final class LintStore {
     /// How long typing pauses before stdin linters run. Longer than the
     /// YAML/JSON check's 300 ms: each run starts a process.
     static let typingDelay: Duration = .milliseconds(600)
+    /// Files longer than this (UTF-16 units, about bytes) aren't linted:
+    /// yamllint took 31 s and 280 MB on a 5 MB file, past the 30 s timeout,
+    /// so the run was all cost and no result (Phase 13). The project scan
+    /// stops at 2 MB for the same reason.
+    static let maximumLength = 1_048_576
+    /// Above this, linting waits for open and save rather than following
+    /// every pause in typing: a few seconds of linter per pause adds up.
+    static let typingLength = 256 * 1024
 
     private let service = LintService()
     private let root: URL
@@ -32,6 +40,16 @@ final class LintStore {
     /// A file's linter problems changed (all linters merged, in order; an
     /// empty list clears them).
     var publish: (_ path: String, _ diagnostics: [Diagnostic]) -> Void = { _, _ in }
+
+    /// Whether a buffer's tab is the one showing; set by `ProjectModel`.
+    var isShowing: (Buffer) -> Bool = { _ in true }
+    /// How long background tabs wait before their first check, and the
+    /// gap between them.
+    static let backgroundDelay: Duration = .seconds(3)
+    static let backgroundSpacing: Duration = .milliseconds(400)
+    /// Loaded tabs not yet checked because they weren't showing.
+    private var waiting: [Buffer.ID: Buffer] = [:]
+    private var waitingTask: Task<Void, Never>?
 
     /// Running or waiting runs, one per buffer and linter.
     private var tasks: [String: Task<Void, Never>] = [:]
@@ -53,12 +71,44 @@ final class LintStore {
     // MARK: Events
 
     /// The file opened, was reloaded from disk, or moved: every linter.
+    /// A tab that isn't showing (restored at launch, or reloaded while
+    /// another tab is selected) waits: it is checked when it is selected,
+    /// or a few seconds later, one tab at a time, so reopening a window
+    /// with many tabs starts one linter, not one per tab (Phase 13).
     func loaded(_ buffer: Buffer) {
+        guard isShowing(buffer) else {
+            waiting[buffer.id] = buffer
+            scheduleWaiting()
+            return
+        }
+        waiting[buffer.id] = nil
         lint(buffer, after: .zero, inputs: [.stdin, .savedFile])
+    }
+
+    /// A tab was selected: a waiting one is checked now.
+    func selected(_ buffer: Buffer?) {
+        guard let buffer, let waiting = waiting.removeValue(forKey: buffer.id) else { return }
+        lint(waiting, after: .zero, inputs: [.stdin, .savedFile])
+    }
+
+    /// Checks the waiting tabs after a pause, spaced out so their linter
+    /// processes don't all start at once.
+    private func scheduleWaiting() {
+        guard waitingTask == nil else { return }
+        waitingTask = Task { [weak self] in
+            try? await Task.sleep(for: Self.backgroundDelay)
+            while !Task.isCancelled, let self, let id = self.waiting.keys.first,
+                  let buffer = self.waiting.removeValue(forKey: id) {
+                self.lint(buffer, after: .zero, inputs: [.stdin, .savedFile])
+                try? await Task.sleep(for: Self.backgroundSpacing)
+            }
+            self?.waitingTask = nil
+        }
     }
 
     /// The user typed: the linters that read the live text, once typing pauses.
     func edited(_ buffer: Buffer) {
+        guard buffer.textLength <= Self.typingLength else { return }
         lint(buffer, after: Self.typingDelay, inputs: [.stdin])
     }
 
@@ -70,10 +120,20 @@ final class LintStore {
     /// The tab closed: its runs stop and its problems go, as the YAML and
     /// JSON check's do.
     func closed(_ buffer: Buffer) {
+        waiting[buffer.id] = nil
         for key in tasks.keys where key.hasPrefix(buffer.id.uuidString) {
             tasks.removeValue(forKey: key)?.cancel()
         }
         if let path = paths.removeValue(forKey: buffer.id) { clear(path) }
+    }
+
+    /// Stops every run and waiting check; the window is closing.
+    func stop() {
+        waitingTask?.cancel()
+        waitingTask = nil
+        waiting.removeAll()
+        tasks.values.forEach { $0.cancel() }
+        tasks.removeAll()
     }
 
     // MARK: Running
@@ -82,7 +142,8 @@ final class LintStore {
     /// whose input is in `inputs`.
     private func lint(_ buffer: Buffer, after delay: Duration, inputs: Set<Linter.Input>) {
         if let old = paths[buffer.id], old != buffer.path { clear(old) }
-        guard buffer.content == .text, let language = buffer.syntaxLanguage.flatMap(Self.lintLanguage) else {
+        guard buffer.content == .text, buffer.textLength <= Self.maximumLength,
+              let language = buffer.syntaxLanguage.flatMap(Self.lintLanguage) else {
             // Renamed to plain text, or now too large: nothing to lint.
             closed(buffer)
             return

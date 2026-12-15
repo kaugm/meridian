@@ -10,8 +10,23 @@ app for daily use.
 - [ ] Profile with Instruments against ARCHITECTURE §5 on a real monorepo
       and a large state; fix regressions; record the numbers in
       `docs/PERFORMANCE.md`.
-- [ ] Idle audit: no timers or polling with a window idle (Activity
+      *Measured without Instruments (no Xcode) using the benchmarks,
+      `top` and the logs; numbers and fixes in `docs/PERFORMANCE.md` and
+      ADR 0033 (`--benchmark-budgets` added for the 5k state and 10k git
+      status). Every budget is met except launch (warm ~350–490 ms to
+      the first tree row, budget 150 ms): needs Instruments, see
+      PERFORMANCE.md › Not met.*
+- [x] Idle audit: no timers or polling with a window idle (Activity
       Monitor energy impact ≈ 0); FSEvents stops for closed windows.
+      *Terminal foreground poll replaced by key/prompt events; AutoFill
+      heuristics off; activation re-reads nothing; closing a window now
+      also stops the linters (ADR 0033). Idle 0.01% CPU, 0 wakeups/s,
+      with or without a terminal tab. Builds in git-ignored folders start no
+      git commands; closed tabs free their memory; recovery snapshots
+      keep text out of JSON and write large files at most once a minute;
+      YAML/JSON checks run one at a time, paced by their cost; linters
+      skip files over 1 MB (ADR 0031) (PERFORMANCE.md, before and
+      after).*
 - [ ] Failure audit: git, tofu and aws missing or old versions;
       unreadable folders; detached HEAD; submodules; worktrees; LFS
       pointers; bare repos; symlink loops; files that disappear mid-load.

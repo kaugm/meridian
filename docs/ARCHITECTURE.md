@@ -33,8 +33,10 @@ Read with [REQUIREMENTS.md](REQUIREMENTS.md) and the ADRs in
   tree needs to know whether it is in a repository. AWS identity is checked after a
   profile is chosen or restored, never on a timer.
 - **Idle cost ≈ 0**: no polling. Updates come from FSEvents, process exit
-  and user actions. The only timer is the SSO-expiry countdown, which ticks
-  once a minute only while a profile is active.
+  and user actions; switching back to the app re-reads nothing
+  ([ADR 0033](decisions/0033-event-driven-refresh.md)). The only timer is
+  the SSO-expiry countdown, which ticks once a minute only while a profile
+  is active.
 
 ## 2. Package layout
 
@@ -50,7 +52,7 @@ meridian/
 │   │   ├── Shell/                ProjectModel, window, side pane, separators, TitleBar, StatusBar, CommandFailure
 │   │   ├── Files/  Editor/  Git/  Tofu/  AWS/  Terminal/   feature UI (SwiftUI + representables)
 │   │   ├── Lint/                 LintStore: runs the linters on open files (ADR 0031)
-│   │   ├── Debug/                smoke test, exec check, file tree benchmark
+│   │   ├── Debug/                smoke test, exec check, benchmarks
 │   ├── mrd/                      CLI launcher (tiny, Foundation only)
 │   ├── MeridianCore/             Exec, ExecutionContext, SearchPath, AppSettings, ProjectConfig (.meridian.toml),
 │   │                             FileTree, DirectoryReader, FileVisibility, FuzzyMatch, FileTypeQuery, FileOperations, FileIndex,
@@ -85,8 +87,10 @@ editor at line:col) goes through `ProjectModel.open(_ location:)`.
   `CommandFailureView`.
 - It resolves the tool's path once. GUI apps don't inherit the shell
   `PATH`, so Meridian captures the **login-shell PATH** at launch
-  (`$SHELL -l -c 'printf %s "$PATH"'`, as vtx's `CommandMenu` does) and
-  merges in the PATH passed by `mrd` (`SearchPath.merge`: login shell, then
+  (`$SHELL -l -c 'printf %s "$PATH"'`, as vtx's `CommandMenu` does). The
+  last capture is kept in `login-path.txt` and used until the new one is
+  in, so commands at launch don't wait for the user's profile (ADR 0033).
+  It merges in the PATH passed by `mrd` (`SearchPath.merge`: login shell, then
   `mrd`'s caller, then Homebrew and system fallbacks). Settings › Tools can
   set an explicit path per tool, which wins over the search.
 - It applies the `ExecutionContext` (ADR 0004). For git it also sets
@@ -104,7 +108,7 @@ editor at line:col) goes through `ProjectModel.open(_ location:)`.
 
 ### Menus, shortcuts, discoverability
 
-There is no palette. General actions live in the **menu bar**, with
+General actions live in the **menu bar**, with
 their shortcuts, in `File/Edit/View/Go/Window` menus. Git, OpenTofu and
 AWS have no menus (ADR 0017): each feature pane's context menu lists its
 actions (`MeridianCommands.actions(for:)`). Actions are also reachable
@@ -113,7 +117,13 @@ bar carries the editor's tabs and the search field, the side pane's title
 row switches what the pane shows (Explorer, Source Control while it
 shows, OpenTofu, the terminal), and the status bar reports (ADR 0007,
 ADR 0015, ADR 0016). Icon-only buttons pass `iconSize` to
-`ActionButton`, which fits SF Symbols and drawn `ModeGlyph`s to one square. One `MeridianCommands` type
+`ActionButton`, which fits SF Symbols and drawn `ModeGlyph`s to one square.
+The search field is also a **command palette** (ADR 0032): its prefix
+(`MeridianCore.PaletteInput`) picks a mode, and `CommandPalette` (app
+target) builds the rows under the field from the same definitions
+(`MeridianCommands.paletteActions`) and from the git and tofu command
+lines that `MeridianGit.GitCommandLine` and `MeridianTofu.TofuCommandLine`
+read. One `MeridianCommands` type
 defines each action once (a `MeridianAction`: title, shortcut, enablement,
 optional checkmark, and the phase it arrives in), and `ActionMenuItem` and
 `ActionButton` render it in menus, context menus and buttons, so labels and
@@ -132,7 +142,11 @@ the `project` focused value. Help › Search finds any menu item for free.
 One **FSEvents** stream per project (`DirectoryWatcher`), with a 150 ms
 latency as its debounce, reports changed *directories* (not files; `.git`
 is skipped) and drives the file tree (each changed folder that is listed is
-read again, keeping expansion and selection), git status refresh and reloads of unmodified open buffers. A single
+read again, keeping expansion and selection), git status refresh, the
+YAML/JSON problem scan of the changed folders, OpenTofu root detection
+when the change can affect roots, and reloads of unmodified open buffers.
+A second stream on the git folder catches commits, checkouts and fetches
+made outside Meridian. Becoming active re-reads nothing (ADR 0033). A single
 `FileWatcher` (from vtx) watches each open file, to detect on-disk changes
 to dirty buffers.
 
@@ -176,16 +190,17 @@ to dirty buffers.
   the row under the pointer gets a lighter full-width wash, tracked by one
   tracking area on `FileTableView` (ADR 0019). A SwiftUI row for the
   opened folder sits above the table.
-- One search field, behind a magnifying glass at the right end of the
-  editor's title bar (`SearchField`, ADR 0015), with two scopes over the
-  same index (built on first use from `git ls-files -co
-  --exclude-standard`, or a walk outside a repo). Files (Command-P)
-  fuzzy-matches names across the whole project and shows matches with
-  their folders in the tree. Text (Shift-Command-F) runs
+- One search field, behind a caret button (‹) at the right end of the
+  editor's title bar (`SearchField`, ADR 0015), which is also the command
+  palette (ADR 0032); its two searches use the same index (built on first
+  use from `git ls-files -co --exclude-standard`, or a walk outside a
+  repo). Files (`/`, Command-P) fuzzy-matches names, or whole paths when
+  the query has a `/`, across the whole project and shows matches with
+  their folders in the tree. Text (no prefix, Shift-Command-F) runs
   `MeridianCore.TextSearch` off the main actor (files over 2 MB and binary
   files skipped, 1,000 matches at most) and lists matching lines in the
   tree's place. `MeridianCore.FileTypeQuery` splits type words (`.tf`)
-  out of either scope's query and narrows the files to those types
+  out of either search's query and narrows the files to those types
   (ADR 0023). In Text, a replace row under the field (ADR 0027) runs
   `TextSearch.replace` over every file the search read: open tabs as one
   undoable edit in the editor, other files through `TextFile` off the
@@ -215,8 +230,13 @@ Tabs show a dirty dot (cleared again when undo returns to the saved
 text). A `FileWatcher` per buffer follows the file: a clean buffer reloads,
 a dirty one shows *Keep mine / Reload / Compare* (Compare opens the diff
 view from Phase 06). Dirty buffers are snapshotted to `RecoveryStore` 2 s
-after typing stops and at least every 30 s; a project opening with
-snapshots left over offers to restore them. Closing a tab, a window
+after typing stops and at least every 30 s; a large file (8 MB and up) at
+most once a minute, since each snapshot rewrites the whole text, and any
+text not yet written is written when the window closes. A snapshot is the
+raw text beside a small JSON record, not JSON-escaped text. A project
+opening with snapshots left over offers to restore them. To notice undo back to
+the saved text, a buffer keeps a `TextDigest` (length and SHA-256) of
+what was saved, not a copy of it. Closing a tab, a window
 (`WindowCloseGuard`) or the app with unsaved changes asks first. Editing
 commands (Toggle Comment, Shift Right/Left) are responder-chain actions on
 `CodeTextView`. Find is the title bar's search field (ADR 0027); Find
@@ -241,8 +261,9 @@ JavaScript and Swift (ADR 0031).
 JSON/YAML tools (ADR 0026) are in the **Format menu** and the editor's
 context menu: Validate, Format Document, Minify, Re-indent and Inspect
 JSON; Go › Go to Key… opens a popup of key paths with values. Buffers are
-checked off the main actor on load and 300 ms after typing
-(`MeridianFormats`: `JSONParser`, `YAMLValidator`); the `Diagnostic`s
+checked off the main actor on load and 300 ms after typing, or three
+times the last check's duration if that is longer, one check at a time
+per buffer (`MeridianFormats`: `JSONParser`, `YAMLValidator`); the `Diagnostic`s
 show as coloured gutter numbers, squiggles, and in `ProblemsStore`, whose
 status bar counts open the Problems popup. JSON files from 8 MB open in
 the JSON inspector (an outline over the lazy `JSONDocument`); multi-document
@@ -277,8 +298,10 @@ Tools turns each one on or off.
   The viewed tofu workspace is *not* passed to shells, and git may prompt
   (`ExecutionContext.Purpose.interactive`).
 - Tab titles: the directory from OSC 7, or the foreground program (the
-  pty's process group, polled every second), which also drives the
-  "something is running" questions on closing a tab, window or the app.
+  pty's process group), checked when the user presses Return, Control-C
+  or Control-Z or pastes, at each prompt (OSC 7), and before the
+  "something is running" questions on closing a tab, window or the app;
+  never on a timer (ADR 0033).
 - `runInteractive(_:context:)` runs one command (`shell -l -c`, arguments
   quoted) in a new tab and returns its exit status; the tab stays open.
 - A shell tab closes when its shell exits after reaching a prompt (or
@@ -408,7 +431,11 @@ Tools turns each one on or off.
 | Git status on a 10k-file repo | never blocks the UI; stale badges are acceptable briefly |
 
 Measure with `os_signpost` intervals (exec, parse, highlight, status) and
-Instruments.
+Instruments, and with the benchmarks (`--benchmark-file-tree`,
+`--benchmark-editor`, `--benchmark-terminal`, `--benchmark-budgets`). Launch
+milestones are logged by `LaunchTiming` (category `launch`). The latest
+numbers, and the budgets not yet met, are in
+[`PERFORMANCE.md`](PERFORMANCE.md).
 
 ## 6. Dependencies
 

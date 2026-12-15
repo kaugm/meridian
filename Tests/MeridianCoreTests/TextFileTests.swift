@@ -159,6 +159,39 @@ private struct Scratch: ~Copyable {
         #expect(store.snapshots(project: "/p").isEmpty)
         #expect(store.snapshots(project: "/q").count == 1)
     }
+
+    /// The text is a plain file beside a JSON record without it, so a big
+    /// buffer isn't escaped into JSON; the record alone stays tiny.
+    @Test func keepsTheTextOutOfTheRecord() throws {
+        let scratch = Scratch()
+        let store = RecoveryStore(directory: scratch.url)
+        let text = String(repeating: "line \"quoted\"\n", count: 1_000)
+        try store.save(.init(path: "/p/big.log", text: text, base: nil), project: "/p")
+        let files = try FileManager.default.subpathsOfDirectory(atPath: scratch.url.path)
+            .map { scratch.url.appendingPathComponent($0) }
+        let record = try #require(files.first { $0.pathExtension == "json" })
+        let textFile = try #require(files.first { $0.pathExtension == "txt" })
+        #expect(try Data(contentsOf: textFile) == Data(text.utf8))
+        #expect(try Data(contentsOf: record).count < 200)
+        #expect(store.snapshots(project: "/p").first?.text == text)
+        store.remove(file: "/p/big.log", project: "/p")
+        #expect(!FileManager.default.fileExists(atPath: textFile.path))
+    }
+
+    /// Snapshots written before the text had its own file still restore.
+    @Test func readsSnapshotsWithTheTextInside() throws {
+        let scratch = Scratch()
+        let store = RecoveryStore(directory: scratch.url)
+        try store.save(.init(path: "/p/a.yaml", text: "placeholder", base: nil), project: "/p")
+        let folder = try #require(FileManager.default.contentsOfDirectory(at: scratch.url, includingPropertiesForKeys: nil).first)
+        let record = try #require(FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)
+            .first { $0.pathExtension == "json" })
+        try FileManager.default.removeItem(at: record.deletingPathExtension().appendingPathExtension("txt"))
+        try Data(#"{"path":"/p/a.yaml","text":"old style","date":0,"baseSize":3,"baseHash":7}"#.utf8).write(to: record)
+        let snapshot = try #require(store.snapshots(project: "/p").first)
+        #expect(snapshot.text == "old style")
+        #expect(snapshot.base == TextFile.Fingerprint(size: 3, hash: 7))
+    }
 }
 
 @Suite struct LanguageTests {

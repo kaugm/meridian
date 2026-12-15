@@ -33,6 +33,7 @@ open build/Meridian.app      # run the bundled app
 build/Meridian.app/Contents/MacOS/Meridian --benchmark-file-tree out.json   # ADR 0005 numbers
 build/Meridian.app/Contents/MacOS/Meridian --benchmark-editor out.json      # ADR 0002 numbers
 build/Meridian.app/Contents/MacOS/Meridian --benchmark-terminal out.json    # Phase 05 checks
+build/Meridian.app/Contents/MacOS/Meridian --benchmark-budgets out.json     # Phase 13: 5k state, 10k git status
 ./make-icon.sh               # regenerate Resources/AppIcon.icns (needs: brew install librsvg)
 ```
 
@@ -80,8 +81,8 @@ Sources/
   Meridian/              @main App, scenes, AppDelegate, AppModel
     Commands/            MeridianAction, MeridianCommands (every action + the menu bar)
     Settings/            Settings window (General, Editor, Terminal, Tools)
-    Shell/               ProjectModel, project window, feature stores, CommandFailure, welcome
-    Files/               FilesStore, Files sidebar, FileTreeTable (NSTableView), search field and replace
+    Shell/               ProjectModel, project window, feature stores, CommandPalette, CommandFailure, welcome
+    Files/               FilesStore, Files sidebar, FileTreeTable (NSTableView), search field (the palette) and replace
     Editor/              EditorStore (tabs, saving, recovery), Buffer, editor area, format commands,
                          Go to Key (KeyFinder), JSON inspector
     Terminal/            TerminalStore, TerminalSession (SwiftTerm view), panel, TerminalProfile
@@ -90,9 +91,9 @@ Sources/
     Lint/                LintStore (runs the installed linters on open files, ADR 0031)
     Tofu/                TofuStore, OpenTofu pane, state outline, resource inspector, State search results,
                          validate/fmt (TofuStore+Checks, fmt preview), plan sheet, session and plan view
-    Debug/               notification smoke test, exec check, file tree, editor and terminal benchmarks
+    Debug/               notification smoke test, exec check, file tree, editor, terminal and budget benchmarks
   mrd/                   CLI launcher
-  MeridianCore/          Exec, CommandGuard (no tofu apply), ANSIText, ExecutionContext, SearchPath, AppSettings, ProjectConfig,
+  MeridianCore/          Exec, CommandGuard (no tofu apply), CommandPalette (prefixes, ShellWords), ANSIText, ExecutionContext, SearchPath, AppSettings, ProjectConfig,
                          ProjectState, ProjectRef, LaunchRequest, MrdArguments, RecentProjects, Diagnostic,
                          FileTree, DirectoryReader, DirectoryWatcher, FileWatcher, FileVisibility,
                          FuzzyMatch, FileTypeQuery, FileOperations, FileIndex, TextFile, RecoveryStore, ShellLaunch,
@@ -101,8 +102,8 @@ Sources/
   MeridianSyntax/
   MeridianFormats/       JSONParser, JSONDocument (lazy DOM), JSONFormatter, YAMLValidator (Yams),
                          YAMLReindent, outlines and Go to Key search
-  MeridianGit/           GitService (via Exec), status/diff/branch/log parsers, remote commands, word diff, badges, blame
-  MeridianTofu/          root detection, init check, workspaces, TofuState index + search, SensitiveMask,
+  MeridianGit/           GitService (via Exec), GitCommandLine, status/diff/branch/log parsers, remote commands, word diff, badges, blame
+  MeridianTofu/          TofuCommandLine, root detection, init check, workspaces, TofuState index + search, SensitiveMask,
                          source locator, validate/fmt parsers, plan model + attribute diff, plan request,
                          TofuService (via Exec)
   MeridianAWS/           AWSProfiles (profile names from ~/.aws; the rest of Phase 09 was skipped)

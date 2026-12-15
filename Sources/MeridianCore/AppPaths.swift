@@ -17,6 +17,10 @@ public enum AppPaths {
     /// Per-project state files (`ProjectStateStore`), one `<hash>.json` each.
     public static var projectsDirectory: URL { support.appendingPathComponent("projects", isDirectory: true) }
 
+    /// The login shell's `PATH` from the last capture (`Exec`), so a launch
+    /// can run tools before the shell answers again.
+    public static var loginPATHFile: URL { support.appendingPathComponent("login-path.txt") }
+
     /// Unsaved editor text (`RecoveryStore`), a folder per project.
     public static var recoveryDirectory: URL { support.appendingPathComponent("recovery", isDirectory: true) }
 }

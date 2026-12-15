@@ -143,7 +143,7 @@ enum TerminalBenchmark {
     }
 
     private static func type(_ session: TerminalSession, _ text: String) {
-        session.view.send(txt: text)
+        session.send(text)
     }
 
     private static func waitFor(seconds: Double, _ check: @MainActor () -> Bool) async -> Bool {

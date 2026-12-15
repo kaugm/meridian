@@ -75,8 +75,8 @@ whichever you chose last, at its full height. Its width and what it shows
 are remembered per project.
 
 The title bar holds the editor's tabs over the editor, each the file's
-type icon and name with the selected one on a light wash, and the search
-glass at its right end (see Search). Over the side pane it holds the
+type icon and name with the selected one on a light wash, and the ‹
+command palette button at its right end (see Search). Over the side pane it holds the
 pane's switcher: the Explorer (the file tree), Source Control while the
 Git pane shows, an OpenTofu tab in projects with `.tf` or `.tofu` files (showing the viewed
 workspace in orange, e.g. *OpenTofu · staging*, while the window views
@@ -142,36 +142,65 @@ an icon for its type and, at the right of its row, its size on disk.
   remembered per project.
 - **New File / New Folder**: the + at the right of the Explorer title, or
   ⌘N and ⇧⌘N; they go in the selected folder.
-- **Search** (the magnifying glass at the right end of the title bar):
-  one field with a *Files | Text* switch (*Files | Text | State* in
-  OpenTofu projects); Tab cycles it and keeps what you
-  typed. Esc or the x clears and closes it, bringing the tree back.
-  - *Files* (⌘P): type part of a name; letters only need to appear in
-    order (`vlyml` finds `values.yaml`). It searches the whole project, not
-    just the open folders, and shows matches with their folders in the
-    Files pane. ↓ moves into the results. Add any file extension to narrow
-    it: `.tf` alone shows every `.tf` file, `vpc .tf .tfvars` only those
-    types. Searches also find git-ignored files such as
-    `terraform.tfvars` (dimmed), but not ones inside ignored folders.
-  - *Text* (⇧⌘F): lists the lines that contain the text, grouped by file,
+- **Search and the command palette** (the ‹ button at the right
+  end of the title bar, or ⇧⌘P): one field whose first character picks
+  what it does. Empty, it lists the prefixes. Esc or the x clears and
+  closes it, bringing the tree back.
+
+  | Prefix | Does | Example |
+  |---|---|---|
+  | (none) | Search text in files (⌘F, ⇧⌘F) | `aws_vpc .tf` |
+  | `>` | Run a command (⇧⌘P) | `> new folder` |
+  | `#` | Git | `# add .`, `# commit -m fix the vpc`, `# push origin main` |
+  | `/` | Find files by name or path (⌘P) | `/vpc`, `/envs/prod/main` |
+  | `:` | Go to a line in the open file | `:42`, `:42:7` |
+  | `$` | Run a command in the terminal | `$ make lint` |
+  | `~` | Settings | `~ wrap` |
+  | `%` | OpenTofu: a command, or a resource to find in state | `% plan`, `% state list`, `% aws_vpc.main` |
+
+  For `>`, `#`, `:`, `$`, `~` and `%` commands, a list under the field
+  shows what Return will do: ↑ and ↓ choose, Return runs, Tab fills in an
+  example. Start with a space to search text that begins with a prefix
+  character (` #include`).
+  - *Text* (no prefix): lists the lines that contain the text, grouped by file,
     in the tree's place, with Match Case and Regular Expression toggles.
     Click a line to open the file there. `aws_vpc .tf` searches only `.tf`
     files (a file type alone is searched as text). Files over 2 MB and binary files
-    are skipped; the list stops at 1,000 matches.
-  - *Replace* (⌥⌘F, or the chevron at the field's left in Text): a second
+    are skipped; the list stops at 1,000 matches. A plain-text search also
+    becomes the find string, so ⌘G / ⇧⌘G step through it in the open file.
+  - *Replace* (⌥⌘F, or the chevron at the field's left when searching text): a second
     row drops down under the field, over the editor. Each result shows its
     match struck through and the replacement after it. Return or *Replace
     All* replaces every match (after asking); hover a line or a file in the
     results to replace just there. With Regular Expression on, `$1` inserts
     a capture group. Files open in tabs change in the editor, unsaved and
     undoable; other files are written straight away.
-  - *State* (View › Search OpenTofu State): resources in the state of
-    every root module, each in its current workspace, grouped by root;
-    states not yet loaded are read with `tofu show -json`. Words match
-    the address or type (`aws_subnet private`); `attr=value` matches an
-    attribute (`tags.env=prod`). Click one to inspect it.
-  - ⌘F opens the field on Text, like ⇧⌘F. A plain-text search also
-    becomes the find string, so ⌘G / ⇧⌘G step through it in the open file.
+  - *Files* (`/`, ⌘P): type part of a name; letters only need to appear in
+    order (`vlyml` finds `values.yaml`). With a `/` in it, the whole path
+    is matched (`/envs/prod/main`). It searches the whole project, not
+    just the open folders, and shows matches with their folders in the
+    Files pane. Return opens the first match; ↓ moves into the results. Add any file extension to narrow
+    it: `/.tf` alone shows every `.tf` file, `/vpc .tf .tfvars` only those
+    types. Searches also find git-ignored files such as
+    `terraform.tfvars` (dimmed), but not ones inside ignored folders.
+  - *Commands* (`>`): every menu action that can run now, matched by
+    words in any order. Toggles show a checkmark.
+  - *Git* (`#`): `add .` stages everything, `commit -m message` commits
+    what is staged (quotes optional), and `fetch`, `pull`, `push` run with
+    their progress in Source Control. Anything else runs as typed in a new
+    terminal tab.
+  - *Terminal* (`$`): types the command into the terminal tab at its
+    prompt (or a new one) and shows the terminal.
+  - *OpenTofu* (`%`, View › Search OpenTofu State): `plan`, `validate`,
+    `fmt` and `init` open the OpenTofu pane's own views; other tofu
+    commands run in a terminal tab in the root's folder. Anything that
+    isn't a tofu command searches the resources in the state of every
+    root module, each in its current workspace; words match the address
+    or type (`aws_subnet private`), `attr=value` an attribute
+    (`tags.env=prod`). Click one to inspect it, or press Return for the
+    first.
+  - Meridian never runs or types `tofu apply` or `destroy`, from `%` or
+    from `$`.
 - **Favorites**: right-click › Add to Favorites. Favorites sit above the
   tree; drag to reorder, click to reveal in the tree.
 - **Context menu**: Open, Open in Preview, Reveal in Finder, Copy Path, Copy
@@ -260,7 +289,9 @@ off.
   Their problems get the same squiggles, line-number colors and Problems
   list as YAML and JSON errors, with the rule in brackets. All but TFLint
   check your unsaved text a moment after you stop typing; TFLint reads
-  the saved module, so it runs when a file opens or is saved. Each uses
+  the saved module, so it runs when a file opens or is saved. Files over
+  256 KB are linted only when opened and saved, and files over 1 MB not
+  at all (yamllint needs half a minute for 5 MB). Each uses
   the project's own configuration (`pyproject.toml`, `eslint.config.js`,
   `.yamllint`, `.swiftlint.yml`, `.tflint.hcl`), and a copy installed in
   the project (`node_modules/.bin`, `.venv/bin`) is used before one on
@@ -460,6 +491,7 @@ is a command you copy and run yourself.
 | ⌘K | Clear the terminal |
 | ⌘F | Find: search text in files |
 | ⌥⌘F | Search and replace text in files |
+| ⇧⌘P | Command palette |
 | ⌘P | Search files by name |
 | ⇧⌘F | Search text in files |
 | ⌘N ⇧⌘N | New file, new folder (in the selected folder) |
@@ -533,6 +565,8 @@ build/Meridian.app/Contents/MacOS/Meridian --benchmark-editor /tmp/editor.json
                 # editor checks (Phase 03): 5 MB typing, 50 MB file, disk changes, recovery
 build/Meridian.app/Contents/MacOS/Meridian --benchmark-terminal /tmp/terminal.json
                 # terminal checks (Phase 05): each shell, cd/title, vim, mouse, runInteractive
+build/Meridian.app/Contents/MacOS/Meridian --benchmark-budgets /tmp/budgets.json
+                # Phase 13: 5k-resource state, git status with 10k changes (docs/PERFORMANCE.md)
 ```
 
 See `CLAUDE.md` for conventions and `docs/` for requirements, architecture

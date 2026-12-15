@@ -193,30 +193,41 @@ enum MeridianCommands {
         title: { $0.project?.state.showIgnored == true ? "Hide Ignored Files" : "Show Ignored Files" },
         isEnabled: { $0.project != nil }
     ) { $0.project?.state.showIgnored.toggle() }
-    /// The title bar's search field in its Files scope: Command-P, as Quick
-    /// Open in VS Code (Meridian has no Print). The magnifying glass at the
-    /// right of the title bar opens the field in the scope it last used.
+    /// The command palette (ADR 0032) on Commands (`>`): Shift-Command-P,
+    /// as in VS Code. Free in macOS without a Page Setup, and the terminal
+    /// leaves Command combinations to the app.
+    static let commandPalette = MeridianAction(
+        "view.commandPalette", "Command Palette",
+        systemImage: "chevron.left",
+        shortcut: .init("p", modifiers: [.command, .shift]),
+        isEnabled: { $0.project != nil }
+    ) { $0.project?.files.openSearch(.commands) }
+    /// The palette on Files (`/`): Command-P, as Quick Open in VS Code
+    /// (Meridian has no Print).
     static let searchFiles = MeridianAction(
         "view.searchFiles", "Search Files",
         systemImage: "magnifyingglass",
         shortcut: .init("p"),
         isEnabled: { $0.project != nil }
     ) { $0.project?.files.openSearch(.files) }
-    /// The same field in its Text scope: Shift-Command-F, as in VS Code.
+    /// The palette searching text (no prefix): Shift-Command-F, as in VS Code.
     static let searchText = MeridianAction(
         "view.searchText", "Search Text in Files",
         systemImage: "text.magnifyingglass",
         shortcut: .init("f", modifiers: [.command, .shift]),
         isEnabled: { $0.project != nil }
     ) { $0.project?.files.openSearch(.text) }
-    /// The magnifying glass: opens the field in its last scope.
+    /// The caret button at the right of the title bar: opens the palette
+    /// as it was left (empty after a close, so it lists the prefixes). A
+    /// plain left caret (`chevron.left`) in place of the magnifying glass,
+    /// since the field now runs commands as well as searching (ADR 0032).
     static let search = MeridianAction(
-        "view.search", "Search",
-        systemImage: "magnifyingglass",
+        "view.search", "Command Palette",
+        systemImage: "chevron.left",
         isEnabled: { $0.project != nil }
     ) { $0.project?.files.openSearch(nil) }
-    /// Edit › Find › Find (Command-F): the field on Text, whatever scope it
-    /// last used, as Find is for text (ADR 0027).
+    /// Edit › Find › Find (Command-F): the palette searching text, whatever
+    /// mode it was in, as Find is for text (ADR 0027).
     static let findText = MeridianAction(
         "edit.find", "Find",
         systemImage: "text.magnifyingglass",
@@ -439,13 +450,13 @@ enum MeridianCommands {
         guard let tofu = context.project?.tofu, let root = tofu.selectedRoot else { return }
         tofu.confirmInit(root)
     }
-    /// The title bar's search field in its State scope (ADR 0028), in
-    /// OpenTofu projects.
+    /// The palette on OpenTofu (`%`), where text that isn't a tofu command
+    /// searches the state (ADR 0028, 0032), in OpenTofu projects.
     static let searchState = MeridianAction(
         "view.searchState", "Search OpenTofu State",
         systemImage: "cube",
         isEnabled: { $0.project?.tofu.hasConfiguration == true }
-    ) { $0.project?.files.openSearch(.state) }
+    ) { $0.project?.files.openSearch(.tofu) }
     /// `tofu validate` of the shown root; its problems open in the
     /// Problems popup and mark the editor (Phase 11). Format › Validate
     /// does the same for the file in the editor.
@@ -526,6 +537,32 @@ enum MeridianCommands {
     static let welcome = MeridianAction("window.welcome", "Welcome to Meridian",
                                         shortcut: .init("1", modifiers: [.command, .shift])) { $0.app.showWelcome() }
     static let help = MeridianAction("help.help", "Meridian Help", phase: 13)
+
+    // MARK: Palette
+
+    /// What the command palette's `>` mode lists (ADR 0032): every action
+    /// that acts on the window or app by itself. Left out are the ones that
+    /// open the palette, and Edit's editor commands, which act on the first
+    /// responder (the palette's own field while it is open).
+    static var paletteActions: [MeridianAction] {
+        [newFile, newFolder, renameFile, trashFile, openFolder, save, saveAs, saveAll, revert, closeTab,
+         reopenClosedTab, revealInFinder, copyPath, reloadConfig]
+            + sidebarModes
+            + [togglePane, toggleTerminalPane, toggleTerminal, newTerminal, openInTerminalHere,
+               showIgnoredFiles, wrapLines, showLineNumbers, searchAndReplace,
+               goToLine, goToKey, nextProblem, previousProblem, nextChange, previousChange,
+               validateFile, formatDocument, minifyJSON, reindentYAML, inspectJSON,
+               commit, stageAll, unstageAll, discardAll, fetch, pull, push, cancelRemote,
+               switchBranch, newBranch, showHistory, showFileHistory, showBranches,
+               refreshState, newWorkspace, runInit, validate, format, plan, cancelPlan, showPlan,
+               previousTab, nextTab, welcome]
+    }
+
+    /// What `~` lists: the settings that have an action (ADR 0032).
+    /// Settings has no searchable model yet; Open Settings covers the rest.
+    static var paletteSettings: [MeridianAction] {
+        [wrapLines, showLineNumbers, showIgnoredFiles]
+    }
 
     // MARK: Debug
 
@@ -623,6 +660,7 @@ private struct StandardMenus: Commands {
             ActionMenuItem(MeridianCommands.newTerminal, context)
             ActionMenuItem(MeridianCommands.clearTerminal, context)
             Divider()
+            ActionMenuItem(MeridianCommands.commandPalette, context)
             ActionMenuItem(MeridianCommands.searchFiles, context)
             ActionMenuItem(MeridianCommands.searchText, context)
             ActionMenuItem(MeridianCommands.searchState, context)

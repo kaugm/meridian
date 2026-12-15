@@ -37,11 +37,13 @@ public enum ShellLaunch {
         AppPaths.support.appendingPathComponent("shell-integration", isDirectory: true)
     }
 
-    /// Writes the integration scripts. Called before each new tab; cheap,
-    /// and keeps the files in step with the app version.
+    /// Writes the integration scripts. Called before each new tab, which
+    /// keeps the files in step with the app version; a script already on
+    /// disk as it should be is only read, not written again (Phase 13).
     public static func install(in directory: URL = directory) throws {
         for (path, contents) in scripts {
             let url = directory.appendingPathComponent(path)
+            if (try? Data(contentsOf: url)) == Data(contents.utf8) { continue }
             try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
             try contents.write(to: url, atomically: true, encoding: .utf8)
         }

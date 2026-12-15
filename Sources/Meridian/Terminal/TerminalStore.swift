@@ -14,9 +14,6 @@ import os
 @Observable
 final class TerminalStore {
     private static let log = Logger(subsystem: "dev.meridian.app", category: "terminal")
-    /// How often the foreground program is checked, for tab titles and the
-    /// "something is running" question on close.
-    private static let pollInterval: Duration = .seconds(1)
 
     private(set) var sessions: [TerminalSession] = []
     var selectedID: TerminalSession.ID?
@@ -34,7 +31,7 @@ final class TerminalStore {
     @ObservationIgnored var context: () -> ExecutionContext = { ExecutionContext() }
     @ObservationIgnored private let root: String
     @ObservationIgnored private let settings: AppSettings
-    @ObservationIgnored private var poll: Task<Void, Never>?
+    @ObservationIgnored private var keyMonitor: Any?
 
     init(root: String, settings: AppSettings) {
         self.root = root
@@ -46,8 +43,11 @@ final class TerminalStore {
     }
 
     /// Tabs whose foreground program isn't the shell (vim, tofu apply).
+    /// Checks each tab's foreground first: it is asked before closing or
+    /// quitting, and must not be stale (the checks are event-driven).
     var busySessions: [TerminalSession] {
-        sessions.filter { $0.isRunning && ($0.runningCommand != nil || $0.kind != .shell) }
+        sessions.forEach { $0.updateForeground() }
+        return sessions.filter { $0.isRunning && ($0.runningCommand != nil || $0.kind != .shell) }
     }
 
     // MARK: Opening
@@ -95,16 +95,79 @@ final class TerminalStore {
         return await session.waitForExit()
     }
 
+    /// The shell tab `type` would use: the selected tab when it is a shell
+    /// at its prompt, else the last such tab; nil when a new tab is needed.
+    var idleShell: TerminalSession? {
+        func isIdle(_ session: TerminalSession) -> Bool {
+            session.kind == .shell && session.isRunning && session.runningCommand == nil
+        }
+        if let selected, isIdle(selected) { return selected }
+        return sessions.last(where: isIdle)
+    }
+
+    /// The command palette's `$` (ADR 0032): types `line` and Return into
+    /// a shell, as if the user had, so it runs with their shell's aliases,
+    /// history and environment. The selected tab takes it when it is a
+    /// shell at its prompt, else another idle shell tab, else a new one,
+    /// which first waits (up to five seconds) for its prompt. Returns
+    /// CommandGuard's reason when the line would apply or destroy
+    /// infrastructure, and types nothing then (ADR 0029).
+    func type(_ line: String) -> String? {
+        if let reason = CommandGuard.refusal(shellLine: line) {
+            Self.log.error("refused typed command: \(reason, privacy: .public)")
+            return reason
+        }
+        sessions.forEach { $0.updateForeground() }
+        let session = idleShell ?? newShell()
+        select(session)
+        showPanel()
+        Task {
+            var waited = 0
+            while !session.hasIntegration && session.isRunning && waited < 50 {
+                try? await Task.sleep(for: .milliseconds(100))
+                waited += 1
+            }
+            guard session.isRunning else { return }
+            session.send(line + "\r")
+        }
+        return nil
+    }
+
+    // MARK: Foreground checks
+
+    /// Watches key presses while there are tabs, so a tab checks its
+    /// foreground program when one may have started or stopped, instead
+    /// of on a timer (Phase 13). SwiftTerm hands keys straight to the
+    /// process, so an app-local monitor is the place to see them; it only
+    /// looks at keys going to one of this window's terminals.
+    private func watchKeys() {
+        guard keyMonitor == nil else { return }
+        keyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
+            guard let self, let view = event.window?.firstResponder as? TerminalSessionView,
+                  let session = sessions.first(where: { $0.view === view }) else { return event }
+            let keys = event.charactersIgnoringModifiers ?? ""
+            let isReturn = event.keyCode == 36 || event.keyCode == 76
+            let isControl = event.modifierFlags.contains(.control) && (keys == "c" || keys == "z")
+            if isReturn || isControl { session.commandKeySent() }
+            return event
+        }
+    }
+
+    private func stopWatchingKeys() {
+        if let keyMonitor { NSEvent.removeMonitor(keyMonitor) }
+        keyMonitor = nil
+    }
+
     private func add(_ session: TerminalSession) {
         session.view.applyAppearance(font: settings.terminalFont)
         if session.kind == .shell {
             session.onExit = { [weak self] in self?.shellExited($0) }
         }
         sessions.append(session)
+        watchKeys()
         selectedID = session.id
         pendingFocus = session.id
         showPanel()
-        startPolling()
     }
 
     /// Makes `session` the visible tab, with focus.
@@ -168,8 +231,7 @@ final class TerminalStore {
             selectedID = sessions.isEmpty ? nil : sessions[min(index, sessions.count - 1)].id
         }
         if sessions.isEmpty {
-            poll?.cancel()
-            poll = nil
+            stopWatchingKeys()
             hidePanel()
         }
     }
@@ -186,7 +248,7 @@ final class TerminalStore {
     /// Ends every process; the window is closing. Tabs stay in place (and
     /// the pane's visibility is kept for next time).
     func shutdown() {
-        poll?.cancel()
+        stopWatchingKeys()
         sessions.forEach {
             $0.onExit = nil
             $0.terminate()
@@ -210,18 +272,6 @@ final class TerminalStore {
     func applyFont(_ font: NSFont) {
         for session in sessions where session.view.font != font {
             session.view.applyAppearance(font: font)
-        }
-    }
-
-    // MARK: Polling
-
-    private func startPolling() {
-        guard poll == nil else { return }
-        poll = Task { [weak self] in
-            while !Task.isCancelled {
-                try? await Task.sleep(for: TerminalStore.pollInterval)
-                self?.sessions.forEach { $0.updateForeground() }
-            }
         }
     }
 

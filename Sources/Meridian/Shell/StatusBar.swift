@@ -190,8 +190,10 @@ private struct ProblemCounts: View {
 
 /// The rows of the Problems popup, built when it opens.
 @MainActor enum ProblemsPopup {
-    /// The most rows it lists; the popup is a menu, not a report.
-    static let limit = 40
+    /// The most rows it lists. The popup scrolls when they don't fit the
+    /// window, so this only bounds the work of building a huge list; Go ›
+    /// Next Problem still reaches the rest.
+    static let limit = 500
 
     static func sections(_ project: ProjectModel) -> [StatusMenuSection] {
         let files = project.problems.files

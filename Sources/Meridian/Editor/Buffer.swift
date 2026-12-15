@@ -93,6 +93,10 @@ final class Buffer: Identifiable {
     @ObservationIgnored var onTextLoaded: ((Buffer) -> Void)?
     @ObservationIgnored var onEdit: ((Buffer) -> Void)?
     @ObservationIgnored private var analysisTask: Task<Void, Never>?
+    /// The check running off the main actor, if one is.
+    @ObservationIgnored private var analysisRun: Task<FormatAnalysis, Never>?
+    /// How long the last check took.
+    @ObservationIgnored private var lastAnalysisDuration: Duration = .zero
     /// Opens the file as text even when it would get the inspector.
     @ObservationIgnored private var forcesText = false
     /// Bumped by every edit, so recovery knows what it already saved.
@@ -105,7 +109,12 @@ final class Buffer: Identifiable {
     @ObservationIgnored private(set) var baseline: TextFile.Fingerprint?
     /// The text and format as last loaded or saved, to notice when undo
     /// returns to them. Not kept in large-file mode.
-    @ObservationIgnored private var savedText: String?
+    /// A digest of the saved text, for noticing that undo got back to it;
+    /// nil for large files and when what was saved is unknown. Not the
+    /// text itself, which was another copy of every open file (Phase 13).
+    @ObservationIgnored private var savedDigest: TextDigest?
+    /// Works out `savedDigest` off the main actor after a load or save.
+    @ObservationIgnored private var savedDigestTask: Task<Void, Never>?
     @ObservationIgnored private var savedFormat: TextFormat = .default
     @ObservationIgnored private var watcher: FileWatcher?
     @ObservationIgnored private var cleanCheck: Task<Void, Never>?
@@ -233,7 +242,7 @@ final class Buffer: Identifiable {
         savedFormat = contents.format
         hadMixedLineEndings = contents.hadMixedLineEndings
         baseline = contents.fingerprint
-        savedText = isLargeFile ? nil : contents.text
+        recordSaved(contents.text)
         isDirty = false
         diskState = .inSync
     }
@@ -285,7 +294,7 @@ final class Buffer: Identifiable {
         onChange?(self)
         scheduleCleanCheck()
         if !isLargeFile {
-            scheduleAnalysis(after: .milliseconds(300))
+            scheduleAnalysis(after: analysisDelay)
             onEdit?(self)
         }
     }
@@ -296,6 +305,11 @@ final class Buffer: Identifiable {
     /// Typing restarts the wait; a result for text that has changed since
     /// is dropped, since its positions no longer fit. Large files are
     /// checked only when asked (Format › Validate), as ADR 0002 says.
+    ///
+    /// One check runs at a time. The check itself can't be stopped once it
+    /// has started, so a newer one waits for it instead of running beside
+    /// it: in a 5 MB YAML file each takes about a second and 90 MB, and
+    /// pauses in typing used to stack them up (Phase 13).
     func scheduleAnalysis(after delay: Duration, force: Bool = false) {
         analysisTask?.cancel()
         guard let format = dataFormat, content == .text, force || !isLargeFile else {
@@ -304,12 +318,25 @@ final class Buffer: Identifiable {
         }
         analysisTask = Task { [weak self] in
             if delay > .zero { try? await Task.sleep(for: delay) }
+            if let running = self?.analysisRun { _ = await running.value }
             guard !Task.isCancelled, let self, let text = self.text else { return }
             let generation = self.generation
-            let result = await Task.detached(priority: .userInitiated) { format.analyze(text) }.value
+            let start = ContinuousClock.now
+            let run = Task.detached(priority: .userInitiated) { format.analyze(text) }
+            self.analysisRun = run
+            let result = await run.value
+            if self.analysisRun == run { self.analysisRun = nil }
+            self.lastAnalysisDuration = ContinuousClock.now - start
             guard !Task.isCancelled, generation == self.generation else { return }
             self.setAnalysis(result)
         }
+    }
+
+    /// How long to wait after an edit before checking: 300 ms, or three
+    /// times what the last check took, so a file that is slow to check is
+    /// checked when typing pauses for longer, not at every short pause.
+    private var analysisDelay: Duration {
+        max(.milliseconds(300), lastAnalysisDuration * 3)
     }
 
     /// Checks now and waits for the result (Format › Validate).
@@ -354,17 +381,36 @@ final class Buffer: Identifiable {
     /// rules out almost every edit for free.
     private func scheduleCleanCheck() {
         cleanCheck?.cancel()
-        guard savedText != nil else { return }
+        guard savedDigest != nil || savedDigestTask != nil else { return }
         cleanCheck = Task { [weak self] in
             try? await Task.sleep(for: .milliseconds(250))
-            guard !Task.isCancelled, let self, let saved = self.savedText,
+            await self?.savedDigestTask?.value
+            guard !Task.isCancelled, let self, let saved = self.savedDigest,
                   let storage = self.editorView?.textView.textStorage else { return }
-            let clean = self.format == self.savedFormat && storage.length == saved.utf16.count
-                && (storage.string as NSString).isEqual(to: saved)
+            // The length rules out almost every edit; the digest is only
+            // worked out when it matches.
+            let clean = self.format == self.savedFormat && storage.length == saved.length
+                && TextDigest(storage.string as NSString) == saved
             if clean != !self.isDirty {
                 self.isDirty = !clean
                 self.onChange?(self)
             }
+        }
+    }
+
+    /// Notes `text` as what is saved, digesting it off the main actor.
+    private func recordSaved(_ text: String) {
+        savedDigestTask?.cancel()
+        savedDigest = nil
+        guard !isLargeFile else {
+            savedDigestTask = nil
+            return
+        }
+        savedDigestTask = Task { [weak self] in
+            let digest = await Task.detached(priority: .utility) { TextDigest(text) }.value
+            guard !Task.isCancelled, let self else { return }
+            self.savedDigest = digest
+            self.savedDigestTask = nil
         }
     }
 
@@ -373,6 +419,12 @@ final class Buffer: Identifiable {
         guard format != self.format else { return }
         self.format = format
         markEdited()
+    }
+
+    /// The text's length in UTF-16 units, without copying it; 0 unless a
+    /// text file is loaded.
+    var textLength: Int {
+        content == .text ? editorView?.textView.textStorage?.length ?? 0 : 0
     }
 
     /// The current text; nil unless a text file is loaded.
@@ -386,7 +438,7 @@ final class Buffer: Identifiable {
     func save() throws {
         guard let text else { return }
         baseline = try TextFile.write(text, format: format, to: url)
-        savedText = isLargeFile ? nil : text
+        recordSaved(text)
         savedFormat = format
         hadMixedLineEndings = false
         isDirty = false
@@ -449,7 +501,9 @@ final class Buffer: Identifiable {
         baseline = TextFile.fingerprint(of: url)
         diskState = baseline == nil ? .deleted : .inSync
         // Whatever was saved is no longer what is on disk.
-        savedText = nil
+        savedDigestTask?.cancel()
+        savedDigestTask = nil
+        savedDigest = nil
         isDirty = true
         onChange?(self)
     }
@@ -510,9 +564,21 @@ final class Buffer: Identifiable {
     func close() {
         watcher?.stop()
         watcher = nil
+        // The shared path-and-blame header may still sit in this editor,
+        // and the header holds the buffer it shows: detach it and let the
+        // view go, or the closed tab's text stays in memory (Phase 13).
+        editorView?.headerView = nil
+        editorView?.removeFromSuperview()
+        editorView = nil
+        // SwiftUI can keep a closed tab's Buffer a while (its title bar
+        // tab's hover handler holds it until the next update), so the
+        // buffer lets go of anything large itself: the text went with the
+        // editor, and the JSON inspector's document goes here.
+        inspector = nil
         cleanCheck?.cancel()
         diskCheck?.cancel()
         analysisTask?.cancel()
+        savedDigestTask?.cancel()
         // Its problems leave the Problems popup with the tab.
         if analysis != nil {
             analysis = nil

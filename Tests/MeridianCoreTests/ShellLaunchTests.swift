@@ -118,4 +118,28 @@ import Testing
         #expect(output.contains("profile=1"))
         #expect(output.contains("/dir%20with%20space\u{07}"))
     }
+
+    /// A new tab doesn't rewrite scripts that are already right, but does
+    /// replace one that differs (an older app version's).
+    @Test func installWritesOnlyWhatChanged() throws {
+        let home = try scratchHome()
+        defer { try? FileManager.default.removeItem(at: home) }
+        let integration = home.appendingPathComponent("integration")
+        try ShellLaunch.install(in: integration)
+        let files = try FileManager.default.subpathsOfDirectory(atPath: integration.path)
+            .map { integration.appendingPathComponent($0) }
+            .filter { !$0.hasDirectoryPath && (try? $0.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile) == true }
+        #expect(!files.isEmpty)
+        let old = Date(timeIntervalSince1970: 1_000_000)
+        for file in files { try FileManager.default.setAttributes([.modificationDate: old], ofItemAtPath: file.path) }
+        try "stale\n".write(to: files[0], atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes([.modificationDate: old], ofItemAtPath: files[0].path)
+
+        try ShellLaunch.install(in: integration)
+        // Fresh attributes, not URL resource values, which the URL caches.
+        let dates = files.map { try? FileManager.default.attributesOfItem(atPath: $0.path)[.modificationDate] as? Date }
+        #expect(dates[0] != old, "the stale script is replaced")
+        #expect(dates.dropFirst().allSatisfy { $0 == old }, "the others are left alone")
+        #expect(try String(contentsOf: files[0], encoding: .utf8) != "stale\n")
+    }
 }

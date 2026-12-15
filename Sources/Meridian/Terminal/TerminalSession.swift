@@ -44,6 +44,8 @@ final class TerminalSession: Identifiable {
     @ObservationIgnored let view: TerminalSessionView
     @ObservationIgnored private var delegateProxy: DelegateProxy?
     @ObservationIgnored private var exitWaiters: [CheckedContinuation<Int32, Never>] = []
+    /// The pending foreground checks after the user's last Return.
+    @ObservationIgnored private var foregroundCheck: Task<Void, Never>?
     /// Called once when the process ends; `TerminalStore` uses it to close
     /// shell tabs the user exited.
     @ObservationIgnored var onExit: ((TerminalSession) -> Void)?
@@ -56,6 +58,7 @@ final class TerminalSession: Identifiable {
         let proxy = DelegateProxy(session: self)
         delegateProxy = proxy
         view.processDelegate = proxy
+        view.onCommandKey = { [weak self] in self?.commandKeySent() }
         view.optionAsMetaKey = true
         view.changeScrollback(10_000)
     }
@@ -97,12 +100,40 @@ final class TerminalSession: Identifiable {
 
     /// Ends the process (the tab or window is closing).
     func terminate() {
+        foregroundCheck?.cancel()
         guard isRunning else { return }
         view.terminate()
     }
 
+    /// Types `text` into the terminal as if the user had (the command
+    /// palette's `$`), then checks the foreground as a Return key would.
+    func send(_ text: String) {
+        view.send(txt: text)
+        commandKeySent()
+    }
+
+    // MARK: Foreground program
+
+    /// The user pressed Return, Control-C or Control-Z, or pasted: a program may be
+    /// starting or stopping. Checks the foreground a moment later, and
+    /// again once slow starts (a shell alias, `exec`) have settled. This
+    /// replaces a once-a-second poll, so an idle terminal never wakes
+    /// the app (Phase 13); the prompt's OSC 7 report covers the program
+    /// ending, and closing or quitting checks again before it asks.
+    func commandKeySent() {
+        foregroundCheck?.cancel()
+        foregroundCheck = Task { [weak self] in
+            for delay in [Duration.milliseconds(120), .seconds(1)] {
+                try? await Task.sleep(for: delay)
+                guard !Task.isCancelled else { return }
+                self?.updateForeground()
+            }
+        }
+    }
+
     /// Checks which program is in the foreground of the terminal: the
-    /// process group that owns the pty, when it isn't the shell's.
+    /// process group that owns the pty, when it isn't the shell's. Two
+    /// cheap system calls; run on events, never on a timer.
     func updateForeground() {
         guard isRunning else {
             if runningCommand != nil { runningCommand = nil }
@@ -124,6 +155,8 @@ final class TerminalSession: Identifiable {
 
     fileprivate func directoryReported(_ report: String) {
         if !hasIntegration { hasIntegration = true }
+        // Reported at every prompt: whatever ran has finished.
+        updateForeground()
         guard let path = ShellLaunch.directory(fromReport: report, localHost: Self.localHost) else { return }
         if path != directory { directory = path }
     }
@@ -132,6 +165,7 @@ final class TerminalSession: Identifiable {
         guard exitStatus == nil else { return }
         exitStatus = code ?? 128 + SIGHUP
         runningCommand = nil
+        foregroundCheck?.cancel()
         let waiters = exitWaiters
         exitWaiters = []
         waiters.forEach { $0.resume(returning: exitStatus ?? 0) }
@@ -177,6 +211,19 @@ final class TerminalSession: Identifiable {
 /// the Mac touches from vtx: a small context menu, Control-click, Command-K
 /// to clear, and colors that follow light and dark mode.
 final class TerminalSessionView: LocalProcessTerminalView {
+    /// Called when the user presses a key that can start or stop a
+    /// program (Return, Control-C, Control-Z; `TerminalStore` watches the
+    /// keys) or pastes.
+    var onCommandKey: (() -> Void)?
+
+    // MARK: Input
+
+    /// A paste can hold whole command lines.
+    override func paste(_ sender: Any) {
+        super.paste(sender)
+        onCommandKey?()
+    }
+
     // MARK: Appearance
 
     /// Applies Terminal.app's colors, resolved for the current appearance,

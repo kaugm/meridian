@@ -190,3 +190,24 @@ import Testing
         #expect(ANSIText.strip("x\u{1B}[3") == "x")
     }
 }
+
+// MARK: - Shell lines
+
+@Suite struct CommandGuardShellLineTests {
+    /// The command palette's `$` types lines into a shell (ADR 0032): an
+    /// apply anywhere in the line is refused, however it is wrapped.
+    @Test func refusesApplyInsideAShellLine() {
+        for line in ["tofu apply", "cd envs/prod && tofu apply -auto-approve", "tofu plan; terraform destroy",
+                     "TF_LOG=debug tofu apply", "env AWS_PROFILE=prod tofu -chdir=x apply",
+                     "time tofu apply | tee out", "ls\ntofu apply"] {
+            #expect(CommandGuard.refusal(shellLine: line) != nil, "\(line)")
+        }
+    }
+
+    @Test func allowsEverythingElse() {
+        for line in ["tofu plan", "ls -la", "git apply patch.diff", "echo apply", "tofu show -json apply",
+                     "", "AWS_PROFILE=dev aws sts get-caller-identity"] {
+            #expect(CommandGuard.refusal(shellLine: line) == nil, "\(line)")
+        }
+    }
+}

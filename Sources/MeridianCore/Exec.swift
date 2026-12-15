@@ -14,16 +14,56 @@ import os
 /// belong here: they run in an embedded terminal tab (Phase 05) so the user
 /// can answer them.
 public actor Exec {
-    /// The app's instance. Tests make their own.
-    public static let shared = Exec()
+    /// The app's instance, which remembers the login shell's `PATH`
+    /// between launches. Tests make their own.
+    public static let shared = Exec(rememberedPATH: .file)
+
+    /// Where the last captured login-shell `PATH` is kept between launches.
+    /// Capturing it runs the user's shell profile, which can take a few
+    /// hundred milliseconds; every command at launch used to wait for that
+    /// (the file tree's first rows wait on git). With a remembered value,
+    /// tools run at once and the fresh capture replaces it in the
+    /// background (Phase 13).
+    public struct RememberedPATH: Sendable {
+        public var load: @Sendable () -> String?
+        public var save: @Sendable (String) -> Void
+
+        public init(load: @escaping @Sendable () -> String?, save: @escaping @Sendable (String) -> Void) {
+            self.load = load
+            self.save = save
+        }
+
+        /// `login-path.txt` in the app's support folder.
+        public static let file = RememberedPATH(
+            load: {
+                (try? String(contentsOf: AppPaths.loginPATHFile, encoding: .utf8))
+                    .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+                    .flatMap { $0.isEmpty ? nil : $0 }
+            },
+            save: { path in
+                // Unchanged since last launch (the usual case): no write.
+                if (try? Data(contentsOf: AppPaths.loginPATHFile)) == Data(path.utf8) { return }
+                try? FileManager.default.createDirectory(at: AppPaths.support, withIntermediateDirectories: true)
+                try? Data(path.utf8).write(to: AppPaths.loginPATHFile, options: .atomic)
+            }
+        )
+    }
 
     private static let log = Logger(subsystem: "dev.meridian.app", category: "exec")
     private static let signposter = OSSignposter(subsystem: "dev.meridian.app", category: "exec")
 
     private let baseEnvironment: [String: String]
     private let loginShellPATH: @Sendable () async -> String?
+    private let rememberedPATH: RememberedPATH?
 
     private var loginPATHTask: Task<String?, Never>?
+    /// The best login-shell `PATH` known: remembered from the last launch
+    /// until the fresh capture is in.
+    private var loginPATH: String?
+    /// The current capture has finished (or there is nothing to wait for).
+    private var hasFreshLoginPATH = false
+    /// Bumped by each capture, so a late, superseded one is ignored.
+    private var captureGeneration = 0
     private var callerPATH: String?
     private var overrides: [String: String] = [:]
     private var cachedSearchPath: [String]?
@@ -33,27 +73,60 @@ public actor Exec {
     ///   - baseEnvironment: the environment children start from (the app's own).
     ///   - loginShellPATH: how to ask the login shell for its `PATH`; tests
     ///     pass a fixed value instead of running a shell.
+    ///   - rememberedPATH: where to keep the captured `PATH` between
+    ///     launches; nil (tests) always waits for the capture.
     public init(
         baseEnvironment: [String: String] = ProcessInfo.processInfo.environment,
-        loginShellPATH: @escaping @Sendable () async -> String? = { await SearchPath.captureLoginShellPATH() }
+        loginShellPATH: @escaping @Sendable () async -> String? = { await SearchPath.captureLoginShellPATH() },
+        rememberedPATH: RememberedPATH? = nil
     ) {
         self.baseEnvironment = baseEnvironment
         self.loginShellPATH = loginShellPATH
+        self.rememberedPATH = rememberedPATH
     }
 
     // MARK: Configuration
 
     /// Starts the login-shell `PATH` capture now rather than on the first
     /// command, so it is usually ready before anything needs it. The app
-    /// calls this at launch.
+    /// calls this at launch. A remembered `PATH` is used until it is in.
     public func warmUp() {
-        if loginPATHTask == nil { loginPATHTask = Task { await loginShellPATH() } }
+        guard loginPATHTask == nil else { return }
+        loginPATH = rememberedPATH?.load()
+        startCapture()
     }
 
     /// Asks the login shell for its `PATH` again, after the user changed
-    /// their shell profile (Settings › Tools › Reload).
+    /// their shell profile (Settings › Tools › Reload). Commands wait for
+    /// this capture: the user asked for the new value.
     public func reloadSearchPath() {
-        loginPATHTask = Task { await loginShellPATH() }
+        loginPATH = nil
+        cachedSearchPath = nil
+        resolved.removeAll()
+        startCapture()
+    }
+
+    private func startCapture() {
+        captureGeneration += 1
+        let generation = captureGeneration
+        hasFreshLoginPATH = false
+        let capture = loginShellPATH
+        loginPATHTask = Task {
+            let fresh = await capture()
+            self.captured(fresh, generation: generation)
+            return fresh
+        }
+    }
+
+    /// A capture finished: it replaces the remembered value (and is kept
+    /// for next launch). When it differs, cached lookups start over.
+    private func captured(_ fresh: String?, generation: Int) {
+        guard generation == captureGeneration else { return }
+        hasFreshLoginPATH = true
+        guard let fresh else { return }
+        rememberedPATH?.save(fresh)
+        guard fresh != loginPATH else { return }
+        loginPATH = fresh
         cachedSearchPath = nil
         resolved.removeAll()
     }
@@ -77,17 +150,18 @@ public actor Exec {
 
     // MARK: Resolution
 
-    /// The directories searched for tools, highest priority first.
+    /// The directories searched for tools, highest priority first. Waits
+    /// for the login shell only when there is no remembered `PATH`.
     public func searchPath() async -> [String] {
         if let cachedSearchPath { return cachedSearchPath }
         warmUp()
-        let task = loginPATHTask
-        let login = await task?.value
-        // While this call waited, another may have filled the cache, or a
-        // reload may have started a newer capture.
+        while loginPATH == nil, !hasFreshLoginPATH, let task = loginPATHTask {
+            _ = await task.value
+            // A reload may have started a newer capture meanwhile.
+            if task == loginPATHTask { break }
+        }
         if let cachedSearchPath { return cachedSearchPath }
-        if task != loginPATHTask { return await searchPath() }
-        let merged = SearchPath.merge([login, callerPATH])
+        let merged = SearchPath.merge([loginPATH, callerPATH])
         cachedSearchPath = merged
         return merged
     }

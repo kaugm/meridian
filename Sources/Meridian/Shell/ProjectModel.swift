@@ -97,9 +97,10 @@ final class ProjectModel {
         editor.analysisChanged = { [weak self] buffer in self?.updateProblems(of: buffer) }
         git.start(root: ref.url)
         // The work tree's changes reach git through the tree's FSEvents stream.
-        files.onChange = { [weak self] in
-            self?.git.workTreeChanged()
-            self?.scheduleProblemScan()
+        files.onChange = { [weak self] batch, touchesWorkTree in
+            guard let self else { return }
+            if touchesWorkTree { git.workTreeChanged() }
+            filesChanged(batch)
         }
         // The text search reads unsaved tabs as they are, so a replace
         // finds what the editor shows (ADR 0027).
@@ -267,6 +268,8 @@ final class ProjectModel {
         editor.textLoaded = { [weak self] buffer in self?.lint.loaded(buffer) }
         editor.textEdited = { [weak self] buffer in self?.lint.edited(buffer) }
         editor.didClose = { [weak self] buffer in self?.lint.closed(buffer) }
+        lint.isShowing = { [weak self] buffer in self?.editor.selectedID == buffer.id }
+        editor.selectionChanged = { [weak self] buffer in self?.lint.selected(buffer) }
     }
 
     // MARK: Problems
@@ -286,7 +289,7 @@ final class ProjectModel {
             problems.set([], for: buffer.path, from: .scan)
         } else if editor.buffer(for: buffer.path) == nil {
             // The tab closed: the file on disk is what counts again.
-            scheduleProblemScan()
+            scheduleProblemScan(.folders([FileEntry.parent(of: buffer.path)]))
         }
     }
 
@@ -298,45 +301,138 @@ final class ProjectModel {
     nonisolated static let scanSizeLimit = 2 * 1_048_576
 
     @ObservationIgnored private var scanTask: Task<Void, Never>?
+    /// What the scan is waiting to check, merged across calls.
+    @ObservationIgnored private var pendingScan: ScanScope?
+    /// What the scan found in each file, by its size and date, so a scan
+    /// reads only files that changed since the last one (Phase 13).
+    @ObservationIgnored private var scanCache = FileScanCache<[Diagnostic]>()
 
-    /// Checks every YAML and JSON file in the project (from the search
-    /// index, so ignored files are left out) off the main actor, and files
-    /// what it finds as `.scan` problems, so the status bar counts the
-    /// whole project, not only open tabs. Called when the window opens or
-    /// becomes active and when files change; repeated calls within half a
-    /// second collapse into one. State files are skipped: they are
-    /// written by tofu, not by hand, and can be large.
-    func scheduleProblemScan() {
-        scanTask?.cancel()
+    /// What a scan checks: the whole project (opening, the root row's
+    /// Refresh, events FSEvents coalesced), or the files directly inside
+    /// some folders (an ordinary batch of changes).
+    enum ScanScope: Equatable {
+        case project
+        case folders(Set<String>)
+
+        func merged(with other: ScanScope) -> ScanScope {
+            switch (self, other) {
+            case (.folders(let a), .folders(let b)): .folders(a.union(b))
+            default: .project
+            }
+        }
+    }
+
+    /// The work tree changed: re-checks the YAML and JSON files in the
+    /// folders that changed, the config when the project folder did, and
+    /// OpenTofu's roots when the change can touch them.
+    private func filesChanged(_ batch: DirectoryWatcher.Batch?) {
+        guard let batch, batch.subtrees.isEmpty else {
+            reloadConfigIfChanged()
+            scheduleProblemScan(.project)
+            tofu.filesChanged(in: nil)
+            return
+        }
+        if batch.directories.contains("") { reloadConfigIfChanged() }
+        scheduleProblemScan(.folders(batch.directories))
+        tofu.filesChanged(in: batch.directories)
+    }
+
+    /// Checks YAML and JSON files (those the search index lists, so ignored
+    /// files are left out) off the main actor, and files what it finds as
+    /// `.scan` problems, so the status bar counts the whole project, not
+    /// only open tabs. Called when the window opens and when files change;
+    /// calls while a scan waits or runs merge into one more scan after it.
+    /// Files whose size and date haven't changed aren't read again. State
+    /// files are skipped: they are written by tofu, not by hand, and can
+    /// be large.
+    func scheduleProblemScan(_ scope: ScanScope = .project) {
+        pendingScan = pendingScan.map { $0.merged(with: scope) } ?? scope
+        guard scanTask == nil else { return }
         scanTask = Task { [weak self] in
             try? await Task.sleep(for: .milliseconds(500))
-            guard let self, !Task.isCancelled else { return }
-            let root = ref.url
+            while !Task.isCancelled, let self, let scope = self.pendingScan {
+                self.pendingScan = nil
+                await self.runScan(scope)
+            }
+            self?.scanTask = nil
+        }
+    }
+
+    /// Whether the scan checks a file with this name.
+    nonisolated private static func isScanned(_ path: String) -> Bool {
+        let lower = path.lowercased()
+        return !lower.hasSuffix(".tfstate") && !lower.hasSuffix(".tfstate.backup")
+            && DataFormat.detect(fileName: (path as NSString).lastPathComponent) != nil
+    }
+
+    /// Checks one file, or reuses what the cache holds for it. Nil when
+    /// the file is gone or not a regular file.
+    nonisolated private static func check(_ path: String, root: URL,
+                                          cache: inout FileScanCache<[Diagnostic]>) -> [Diagnostic]? {
+        let url = root.appending(path: path)
+        guard let signature = FileSignature.of(url) else {
+            cache.remove(path)
+            return nil
+        }
+        if let known = cache.value(for: path, signature: signature) { return known }
+        var diagnostics: [Diagnostic] = []
+        if signature.size <= scanSizeLimit, let format = DataFormat.detect(fileName: url.lastPathComponent),
+           let contents = try? TextFile.read(url) {
+            diagnostics = format.analyze(contents.text).diagnostics
+        }
+        cache.store(diagnostics, for: path, signature: signature)
+        return diagnostics
+    }
+
+    private func runScan(_ scope: ScanScope) async {
+        let root = ref.url
+        var cache = scanCache
+        let open = Set(editor.tabs.compactMap { $0.analysis != nil ? $0.path : nil })
+        switch scope {
+        case .project:
             let files = await self.files.indexedFiles()
             guard !Task.isCancelled else { return }
-            let candidates = files.lazy.filter { path in
-                let lower = path.lowercased()
-                return !lower.hasSuffix(".tfstate") && !lower.hasSuffix(".tfstate.backup")
-                    && DataFormat.detect(fileName: (path as NSString).lastPathComponent) != nil
-            }.prefix(Self.scanFileLimit)
-            let paths = Array(candidates)
-            let found = await Task.detached(priority: .utility) { () -> [String: [Diagnostic]] in
+            let paths = Array(files.lazy.filter(Self.isScanned).prefix(Self.scanFileLimit))
+            let (found, updated) = await Task.detached(priority: .utility) { () -> ([String: [Diagnostic]], FileScanCache<[Diagnostic]>) in
                 var found: [String: [Diagnostic]] = [:]
                 for path in paths {
                     if Task.isCancelled { break }
-                    let url = root.appending(path: path)
-                    guard let format = DataFormat.detect(fileName: url.lastPathComponent),
-                          let size = try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize,
-                          size <= Self.scanSizeLimit,
-                          let contents = try? TextFile.read(url) else { continue }
-                    let diagnostics = format.analyze(contents.text).diagnostics
-                    if !diagnostics.isEmpty { found[path] = diagnostics }
+                    if let diagnostics = Self.check(path, root: root, cache: &cache), !diagnostics.isEmpty {
+                        found[path] = diagnostics
+                    }
                 }
-                return found
+                cache.keep(only: Set(paths))
+                return (found, cache)
             }.value
             guard !Task.isCancelled else { return }
-            let open = Set(editor.tabs.compactMap { $0.analysis != nil ? $0.path : nil })
+            scanCache = updated
             problems.replaceScan(found, skipping: open)
+        case .folders(let folders):
+            let visibility = files.scanVisibility
+            let (found, updated) = await Task.detached(priority: .utility) { () -> ([String: [Diagnostic]], FileScanCache<[Diagnostic]>) in
+                var found: [String: [Diagnostic]] = [:]
+                let manager = FileManager.default
+                for folder in folders where folder.isEmpty || visibility.shows(folder) {
+                    if Task.isCancelled { break }
+                    let names = (try? manager.contentsOfDirectory(atPath: root.appending(path: folder).path)) ?? []
+                    var paths = Set(cache.paths(in: folder))
+                    for name in names {
+                        let path = FileEntry.join(folder, name)
+                        if Self.isScanned(path), visibility.shows(path), !visibility.ignored.contains(path) {
+                            paths.insert(path)
+                        }
+                    }
+                    for path in paths {
+                        found[path] = Self.check(path, root: root, cache: &cache) ?? []
+                    }
+                }
+                return (found, cache)
+            }.value
+            guard !Task.isCancelled else { return }
+            scanCache = updated
+            for (path, diagnostics) in found {
+                problems.set(open.contains(path) ? [] : diagnostics, for: path, from: .scan)
+            }
         }
     }
 
@@ -386,9 +482,11 @@ final class ProjectModel {
     /// Stops background work (file watchers, recovery) when the window closes.
     func close() {
         scanTask?.cancel()
+        pendingScan = nil
         files.stop()
         git.stop()
         tofu.stop()
+        lint.stop()
         terminal.shutdown()
         editor.shutdown()
         saveNow()
@@ -645,6 +743,7 @@ final class ProjectModel {
     /// becomes active (the user may have just edited the file) and from
     /// File › Reload Project Configuration.
     func reloadConfig() {
+        configDate = Self.configDate(of: ref.url)
         let loaded = ProjectConfig.load(projectRoot: ref.url)
         if loaded.problems != configProblems { configBannerDismissed = false }
         config = loaded.config
@@ -653,6 +752,22 @@ final class ProjectModel {
         for problem in loaded.problems {
             Self.log.notice(".meridian.toml: \(problem.description, privacy: .public)")
         }
+    }
+
+    /// When `.meridian.toml` last changed, as of the last load.
+    @ObservationIgnored private var configDate: Date??
+
+    nonisolated private static func configDate(of root: URL) -> Date? {
+        try? root.appending(path: ProjectConfig.fileName)
+            .resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate
+    }
+
+    /// Loads `.meridian.toml` again only if it changed (or appeared or went
+    /// away) since the last load: one `stat`, so it is cheap to call when
+    /// the app becomes active or the project folder changes.
+    func reloadConfigIfChanged() {
+        guard configDate != .some(Self.configDate(of: ref.url)) else { return }
+        reloadConfig()
     }
 
     // MARK: Persistence

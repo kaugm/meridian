@@ -165,15 +165,21 @@ struct ActionMenuItems: View {
 /// With `iconSize`, the button is only its icon, drawn to fit a square of
 /// that many points whether it is an SF Symbol or a drawn `ModeGlyph`, so a
 /// row of such buttons (the status bar's) has icons of one size.
+/// `iconScale` draws a symbol smaller inside that square, for one that
+/// fills it more than its neighbours do (the palette's caret, a thin
+/// shape that would otherwise stand the square's full height), while the
+/// button keeps the square as its click target.
 struct ActionButton: View {
     let action: MeridianAction
     let context: ActionContext
     let iconSize: CGFloat?
+    let iconScale: CGFloat
 
-    init(_ action: MeridianAction, _ context: ActionContext, iconSize: CGFloat? = nil) {
+    init(_ action: MeridianAction, _ context: ActionContext, iconSize: CGFloat? = nil, iconScale: CGFloat = 1) {
         self.action = action
         self.context = context
         self.iconSize = iconSize
+        self.iconScale = iconScale
     }
 
     var body: some View {
@@ -193,15 +199,17 @@ struct ActionButton: View {
         .disabled(!action.enabled(in: context))
     }
 
-    /// The icon scaled to fit a `size`-point square.
+    /// The icon scaled to fit a `size`-point square (times `iconScale`),
+    /// centred in the full square.
     @ViewBuilder private func icon(size: CGFloat) -> some View {
         Group {
             if let glyph = action.glyph {
-                glyph.icon(size: size)
+                glyph.icon(size: size * iconScale)
             } else if let image = action.systemImage {
                 Image(systemName: image)
                     .resizable()
                     .scaledToFit()
+                    .frame(width: size * iconScale, height: size * iconScale)
             }
         }
         .frame(width: size, height: size)

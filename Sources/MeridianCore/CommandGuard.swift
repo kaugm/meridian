@@ -35,4 +35,33 @@ public enum CommandGuard {
         guard let tool = command.first else { return nil }
         return refusal(tool: tool, arguments: Array(command.dropFirst()))
     }
+
+    /// Wrappers that run the rest of their line as a command, skipped to
+    /// find the tool (`env TF_LOG=debug tofu …`, `time tofu …`).
+    static let commandWrappers: Set<String> = ["env", "command", "exec", "time", "nohup", "sudo", "nice"]
+
+    /// `refusal` for a line of shell text that Meridian types into a
+    /// terminal for the user (the command palette's `$`, ADR 0032). Each
+    /// command of a list or pipeline is checked (`cd envs/prod && tofu …`),
+    /// after leading variable assignments and wrappers like `env`. The
+    /// split on `;`, `&`, `|` and newlines ignores quoting, so a quoted
+    /// operator can only cause a refusal, never hide one.
+    public static func refusal(shellLine line: String) -> String? {
+        let segments = line.split { ";&|\n".contains($0) }
+        for segment in segments {
+            var words = ShellWords.split(String(segment))[...]
+            while let first = words.first,
+                  commandWrappers.contains(first) || first.hasPrefix("-") || isAssignment(first) {
+                words = words.dropFirst()
+            }
+            if let reason = refusal(command: Array(words)) { return reason }
+        }
+        return nil
+    }
+
+    /// `NAME=value`, a variable assignment before a command.
+    private static func isAssignment(_ word: String) -> Bool {
+        guard let equals = word.firstIndex(of: "="), equals != word.startIndex else { return false }
+        return word[..<equals].allSatisfy { $0 == "_" || $0.isLetter || $0.isNumber }
+    }
 }

@@ -20,6 +20,17 @@ struct MeridianApp: App {
 
     private var model: AppModel { appDelegate.model }
 
+    /// Turns off AppKit's AutoFill heuristics before any window exists.
+    /// AppKit re-runs them about once a second while a text input view has
+    /// focus (the terminal's caret blinks), which kept an idle window with
+    /// a terminal tab from ever sleeping (Phase 13). Meridian has no forms
+    /// to fill, and already drops AutoFill from its context menus. A
+    /// registered default, so `defaults write` can still override it.
+    init() {
+        LaunchTiming.mark("app init")
+        UserDefaults.standard.register(defaults: ["NSAutoFillHeuristicControllerEnabled": false])
+    }
+
     var body: some Scene {
         Window("Welcome to Meridian", id: WindowID.welcome) {
             WelcomeView(model: model)

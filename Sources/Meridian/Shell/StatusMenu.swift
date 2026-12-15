@@ -222,11 +222,15 @@ final class StatusMenuPopup {
         self.parent = window
         self.onClose = onClose
         panel = Self.makePanel(for: window)
-        let host = NSHostingView(rootView: StatusMenuView(model: model) { [weak self] item in
-            self?.choose(item)
+        // Rows laid out at their natural size give the size the popup wants;
+        // when the window above the status bar is smaller, the rows scroll.
+        let natural = NSHostingView(rootView: StatusMenuView(model: model, measuring: true) { _ in }).fittingSize
+        let frame = Self.frame(for: natural, placement: placement, in: window)
+        let host = NSHostingView(rootView: StatusMenuView(model: model, scrolls: frame.height < natural.height - 0.5) {
+            [weak self] item in self?.choose(item)
         })
-        panel.contentView = host
-        show(size: host.fittingSize, placement: placement, in: window)
+        panel.contentView = Self.fixed(host)
+        show(frame: frame, in: window)
     }
 
     /// A popup of custom content, which can take the keyboard.
@@ -238,8 +242,8 @@ final class StatusMenuPopup {
         self.onClose = onClose
         panel = Self.makePanel(for: window)
         panel.acceptsKey = true
-        panel.contentView = NSHostingView(rootView: PopupChrome { content })
-        show(size: size, placement: placement, in: window)
+        panel.contentView = Self.fixed(NSHostingView(rootView: PopupChrome { content }))
+        show(frame: Self.frame(for: size, placement: placement, in: window), in: window)
         panel.makeKey()
     }
 
@@ -254,8 +258,17 @@ final class StatusMenuPopup {
         return panel
     }
 
-    private func show(size: NSSize, placement: Placement, in window: NSWindow) {
-        panel.setFrame(Self.frame(for: size, placement: placement, in: window), display: true)
+    /// Stops `host` from sizing the panel to its content. By default an
+    /// `NSHostingView` sets its window's size and min/max size from the
+    /// SwiftUI content, which undid the clamping in `frame(for:…)`: a long
+    /// menu grew past the window's edges and down over the status bar.
+    private static func fixed<V: View>(_ host: NSHostingView<V>) -> NSHostingView<V> {
+        host.sizingOptions = []
+        return host
+    }
+
+    private func show(frame: NSRect, in window: NSWindow) {
+        panel.setFrame(frame, display: true)
         window.addChildWindow(panel, ordered: .above)
         panel.orderFront(nil)
         panel.invalidateShadow()
@@ -467,6 +480,9 @@ struct PopupButtonStyle: ButtonStyle {
 final class StatusMenuModel {
     let sections: [StatusMenuSection]
     var highlighted: String?
+    /// The row the arrow keys last moved to, which a scrolling menu brings
+    /// into view (the pointer only highlights rows already in view).
+    var scrollTarget: String?
 
     init(sections: [StatusMenuSection]) {
         self.sections = sections
@@ -486,16 +502,52 @@ final class StatusMenuModel {
         let index = items.firstIndex { $0.id == highlighted }
         let next = index.map { ($0 + step + items.count) % items.count } ?? (step > 0 ? 0 : items.count - 1)
         highlighted = items[next].id
+        scrollTarget = highlighted
     }
 }
 
 /// The menu's rows, in the status bar's font on the pane background, with
-/// a hairline border and small corners.
+/// a hairline border and small corners. The popup measures it once with
+/// `measuring` (rows at their natural size), then shows it filling the
+/// panel; when the panel is shorter than the rows, they scroll.
 private struct StatusMenuView: View {
     let model: StatusMenuModel
+    /// Lays the rows out at their natural size, to measure the popup.
+    var measuring = false
+    /// The rows are taller than the window above the status bar allows.
+    var scrolls = false
     let choose: (StatusMenuItem) -> Void
 
     var body: some View {
+        content
+            .font(PaneStyle.chromeFont(size: StatusBar.fontSize))
+            .background(PaneStyle.background)
+            .clipShape(RoundedRectangle(cornerRadius: StatusMenuPopup.cornerRadius))
+            .overlay {
+                RoundedRectangle(cornerRadius: StatusMenuPopup.cornerRadius)
+                    .strokeBorder(PaneStyle.separator, lineWidth: 1)
+            }
+    }
+
+    @ViewBuilder private var content: some View {
+        if measuring {
+            rows.frame(minWidth: 150, alignment: .leading).fixedSize()
+        } else if scrolls {
+            ScrollViewReader { proxy in
+                ScrollView(.vertical) {
+                    rows
+                }
+                .onChange(of: model.scrollTarget) { _, target in
+                    if let target { proxy.scrollTo(target) }
+                }
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        } else {
+            rows.frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        }
+    }
+
+    private var rows: some View {
         VStack(alignment: .leading, spacing: 0) {
             ForEach(Array(model.sections.enumerated()), id: \.element.id) { index, section in
                 if index > 0 {
@@ -503,25 +555,18 @@ private struct StatusMenuView: View {
                 }
                 if let title = section.title {
                     Text(title)
+                        .lineLimit(1)
+                        .truncationMode(.middle)
                         .foregroundStyle(.secondary)
                         .padding(.horizontal, 8)
                         .frame(height: 20, alignment: .leading)
                 }
                 ForEach(section.items) { item in
-                    row(item)
+                    row(item).id(item.id)
                 }
             }
         }
-        .font(PaneStyle.chromeFont(size: StatusBar.fontSize))
         .padding(4)
-        .frame(minWidth: 150, alignment: .leading)
-        .fixedSize()
-        .background(PaneStyle.background)
-        .clipShape(RoundedRectangle(cornerRadius: StatusMenuPopup.cornerRadius))
-        .overlay {
-            RoundedRectangle(cornerRadius: StatusMenuPopup.cornerRadius)
-                .strokeBorder(PaneStyle.separator, lineWidth: 1)
-        }
     }
 
     @ViewBuilder private func row(_ item: StatusMenuItem) -> some View {

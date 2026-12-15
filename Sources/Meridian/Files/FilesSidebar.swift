@@ -7,7 +7,7 @@ import SwiftUI
 /// filters the tree by name, or, in its Text scope, replaces the tree with
 /// the matching lines (`TextSearchResults`). Every file operation is a
 /// keyboard shortcut or a context-menu item; the only button is the
-/// root row's ellipsis menu (ADR 0006, ADR 0007).
+/// root row's menu button (ADR 0006, ADR 0007).
 ///
 /// The tree is an `NSTableView` of flat `FileRow`s (`FileTreeTable`, ADR
 /// 0005). Selection is by path, so it survives reloads; selecting previews,
@@ -113,7 +113,7 @@ struct FilesSidebar: View {
     @ViewBuilder private var list: some View {
         if files.showsTextSearch {
             TextSearchResults(project: project, files: files)
-        } else if files.searchScope == .state && !files.query.trimmingCharacters(in: .whitespaces).isEmpty {
+        } else if CommandPalette.stateQuery(files.palette) != nil {
             StateSearchResults(tofu: project.tofu)
         } else {
             tree
@@ -272,7 +272,7 @@ struct FilesSidebar: View {
         return items
     }
 
-    /// The root row's ellipsis menu: New File and New Folder (the File
+    /// The root row's menu: New File and New Folder (the File
     /// menu's actions, so they go in the selected folder, or the root when
     /// nothing is selected), then whole-tree actions that have no place on
     /// a single row.
@@ -375,7 +375,7 @@ struct FilesSidebar: View {
 /// the tree scrolls under it. Its context menu is the one for the empty
 /// space below the rows, which acts on the project root.
 ///
-/// At its right end an ellipsis opens a menu of New File, New Folder,
+/// At its right end a menu button (`ModeGlyph.alignLeft`) opens a menu of New File, New Folder,
 /// Refresh, Collapse All and Reveal in Finder, as in VS Code's explorer
 /// header. It always shows, in the name's colour, so the menu is easy to
 /// find.
@@ -385,10 +385,14 @@ private struct RootFolderRow: View {
     let path: String
     let menu: [FileMenuItem]
     let context: ActionContext
-    /// Built when the ellipsis menu opens, so its rows are current.
+    /// Built when the menu opens, so its rows are current.
     let moreMenu: @MainActor () -> [StatusMenuSection]
 
-    private static let ellipsisSize: CGFloat = 16
+    private static let menuIconSize: CGFloat = 16
+    /// Space after the menu button, so it sits centred under the panel
+    /// button at the pane's top right (`PaneHeader`), which is a larger
+    /// square set `TitleBar.controlsPadding` in from the edge.
+    private static let menuTrailingPadding = TitleBar.controlsPadding + (TitleBar.iconSize - menuIconSize) / 2
 
     @State private var hovering = false
 
@@ -408,7 +412,7 @@ private struct RootFolderRow: View {
         // Where a depth-zero row's chevron starts, so the icon sits over
         // the top-level rows' chevrons.
         .padding(.leading, FileCellView.inset)
-        .padding(.trailing, 8)
+        .padding(.trailing, Self.menuTrailingPadding)
         .frame(height: 24)
         .frame(maxWidth: .infinity)
         .background(hovering ? PaneStyle.hover : .clear)
@@ -434,13 +438,10 @@ private struct RootFolderRow: View {
         .accessibilityAddTraits(.isHeader)
     }
 
-    /// The ellipsis that opens `moreMenu` under it.
+    /// The menu button that opens `moreMenu` under it.
     private var moreButton: some View {
         StatusMenuButton(sections: moreMenu, dropsDown: true) {
-            Image(systemName: "ellipsis")
-                .resizable()
-                .scaledToFit()
-                .frame(width: Self.ellipsisSize, height: Self.ellipsisSize)
+            ModeGlyph.alignLeft.icon(size: Self.menuIconSize)
                 .contentShape(Rectangle())
                 .accessibilityLabel("More Actions")
         }

@@ -15,6 +15,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
     // MARK: Lifecycle
 
     func applicationDidFinishLaunching(_ notification: Notification) {
+        LaunchTiming.mark("did finish launching")
         UNUserNotificationCenter.current().delegate = self
         ContextMenus.install()
         let arguments = CommandLine.arguments
@@ -24,6 +25,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
             EditorBenchmark.run(output: URL(fileURLWithPath: arguments[index + 1]), app: model)
         } else if let index = arguments.firstIndex(of: TerminalBenchmark.argument), arguments.indices.contains(index + 1) {
             TerminalBenchmark.run(output: URL(fileURLWithPath: arguments[index + 1]), app: model)
+        } else if let index = arguments.firstIndex(of: BudgetBenchmark.argument), arguments.indices.contains(index + 1) {
+            BudgetBenchmark.run(output: URL(fileURLWithPath: arguments[index + 1]), app: model)
         } else if let request = LaunchRequest(arguments: arguments) {
             model.open(request)
         } else {

@@ -43,7 +43,7 @@ struct TitleBar: View {
     /// match in size. Two points over Claude Code's 16 (ADR 0019): at 16
     /// they read faint and small beside the tabs' names.
     static let iconSize: CGFloat = 18
-    /// The colour of the icon-only buttons (the search glass and the panel
+    /// The colour of the icon-only buttons (the palette's caret button and the panel
     /// button): darker than `.secondary`, which left them faint against
     /// the tabs' text.
     static let iconColor = Color.primary.opacity(0.75)

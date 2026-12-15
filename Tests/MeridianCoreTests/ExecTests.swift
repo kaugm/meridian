@@ -204,3 +204,75 @@ private final class Lines: @unchecked Sendable {
     func add(_ line: OutputLine) { lock.withLock { lines.append(line) } }
     var all: [OutputLine] { lock.withLock { lines } }
 }
+
+/// The login-shell `PATH` remembered between launches (Phase 13): tools
+/// run at once with it, and the fresh capture replaces it.
+@Suite struct RememberedPATHTests {
+    /// A capture that answers only when the test says so.
+    private final class Gate: @unchecked Sendable {
+        private let lock = NSLock()
+        private var continuation: CheckedContinuation<String?, Never>?
+        private var answer: String??
+
+        func wait() async -> String? {
+            await withCheckedContinuation { continuation in
+                lock.lock()
+                if let answer { lock.unlock(); continuation.resume(returning: answer); return }
+                self.continuation = continuation
+                lock.unlock()
+            }
+        }
+
+        func open(_ value: String?) {
+            lock.lock()
+            answer = .some(value)
+            let waiting = continuation
+            continuation = nil
+            lock.unlock()
+            waiting?.resume(returning: value)
+        }
+    }
+
+    private final class Saved: @unchecked Sendable {
+        private let lock = NSLock()
+        private var values: [String] = []
+        func append(_ value: String) { lock.lock(); values.append(value); lock.unlock() }
+        var all: [String] { lock.lock(); defer { lock.unlock() }; return values }
+    }
+
+    @Test func usesTheRememberedPATHBeforeTheShellAnswers() async {
+        let gate = Gate()
+        let saved = Saved()
+        let exec = Exec(baseEnvironment: [:], loginShellPATH: { await gate.wait() },
+                        rememberedPATH: .init(load: { "/remembered/bin" }, save: { saved.append($0) }))
+        #expect(await exec.searchPath().first == "/remembered/bin")
+
+        gate.open("/fresh/bin")
+        // The capture finishes on the actor; ask until it has.
+        var path: [String] = []
+        for _ in 0..<100 {
+            path = await exec.searchPath()
+            if path.first == "/fresh/bin" { break }
+            try? await Task.sleep(for: .milliseconds(10))
+        }
+        #expect(path.first == "/fresh/bin")
+        #expect(!path.contains("/remembered/bin"))
+        #expect(saved.all == ["/fresh/bin"])
+    }
+
+    @Test func withoutARememberedPATHItWaitsForTheShell() async {
+        let gate = Gate()
+        let exec = Exec(baseEnvironment: [:], loginShellPATH: { await gate.wait() },
+                        rememberedPATH: .init(load: { nil }, save: { _ in }))
+        Task { try? await Task.sleep(for: .milliseconds(50)); gate.open("/fresh/bin") }
+        #expect(await exec.searchPath().first == "/fresh/bin")
+    }
+
+    @Test func aFailedCaptureKeepsTheRememberedPATH() async {
+        let exec = Exec(baseEnvironment: [:], loginShellPATH: { nil },
+                        rememberedPATH: .init(load: { "/remembered/bin" }, save: { _ in Issue.record("nothing to save") }))
+        await exec.warmUp()
+        try? await Task.sleep(for: .milliseconds(50))
+        #expect(await exec.searchPath().first == "/remembered/bin")
+    }
+}

@@ -124,6 +124,21 @@ public struct FileVisibility: Equatable, Sendable {
         return true
     }
 
+    /// Whether git ignores the folder at `path` (relative), or a folder
+    /// above it; the excludes and Show Ignored Files don't count. Changes
+    /// in such a folder can't change git's status or ignore rules, so the
+    /// window doesn't ask git again for them (Phase 13).
+    public func gitIgnoresFolder(_ path: String) -> Bool {
+        guard !path.isEmpty else { return false }
+        var rules = self
+        rules.excludes = []
+        rules.showIgnored = false
+        rules.showHidden = true
+        // A child of the folder is hidden exactly when the folder, or one
+        // above it, is ignored.
+        return !rules.shows(path + "/-")
+    }
+
     private func isExcluded(_ entry: FileEntry) -> Bool {
         for pattern in excludes {
             if pattern.contains("/") {

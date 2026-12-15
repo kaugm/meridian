@@ -23,11 +23,17 @@ final class EditorStore {
     private static let snapshotIdle: Duration = .seconds(2)
     /// …but never longer than this while typing goes on.
     private static let snapshotInterval: Duration = .seconds(30)
+    /// A large file (ADR 0002's size) is written at most this often: each
+    /// snapshot rewrites the whole text, and every 2-second pause in a
+    /// 50 MB log would put gigabytes an hour on the SSD (Phase 13).
+    private static let largeSnapshotInterval: Duration = .seconds(60)
 
     /// The project folder.
     let root: URL
     private(set) var tabs: [Buffer] = []
-    var selectedID: Buffer.ID?
+    var selectedID: Buffer.ID? {
+        didSet { if selectedID != oldValue { selectionChanged(selected) } }
+    }
     /// Unsaved text left behind by a crash, waiting for Restore or Discard.
     private(set) var recoverable: [RecoveryStore.Snapshot] = []
     /// Set by Go › Go to Line; the editor area shows the prompt.
@@ -46,6 +52,8 @@ final class EditorStore {
     @ObservationIgnored private var lastSnapshot = ContinuousClock.now
     /// The buffer generation each snapshot was taken at.
     @ObservationIgnored private var snapshotGenerations: [Buffer.ID: Int] = [:]
+    /// When each large buffer's last snapshot was written.
+    @ObservationIgnored private var largeSnapshotTimes: [Buffer.ID: ContinuousClock.Instant] = [:]
 
     init(root: URL, settings: AppSettings, recovery: RecoveryStore = RecoveryStore()) {
         self.root = root
@@ -151,6 +159,9 @@ final class EditorStore {
     @ObservationIgnored var textLoaded: (Buffer) -> Void = { _ in }
     @ObservationIgnored var textEdited: (Buffer) -> Void = { _ in }
     @ObservationIgnored var didClose: (Buffer) -> Void = { _ in }
+    /// Another tab was selected (the linters check a background tab once
+    /// it is shown, Phase 13).
+    @ObservationIgnored var selectionChanged: (Buffer?) -> Void = { _ in }
     /// A buffer was written to disk (validate on save, Phase 11).
     @ObservationIgnored var didSave: (Buffer) -> Void = { _ in }
     /// Rewrites a buffer's text before Save writes it (`tofu fmt` on save,
@@ -236,9 +247,21 @@ final class EditorStore {
     var canReopenClosed: Bool { !closedPaths.isEmpty }
 
     /// Stops every buffer's watcher and the snapshot timer; the window is
-    /// closing. Snapshots stay unless `discardChanges` ran first.
+    /// closing. Snapshots stay unless `discardChanges` ran first, and text
+    /// the timer hadn't written yet (a large file waits up to a minute) is
+    /// written now, on the spot, so recovery has the latest edits.
     func shutdown() {
         snapshotTask?.cancel()
+        if !discarded {
+            for buffer in dirtyBuffers where snapshotGenerations[buffer.id] != buffer.generation {
+                guard let text = buffer.text else { continue }
+                do {
+                    try recovery.save(.init(path: buffer.url.path, text: text, base: buffer.baseline), project: root.path)
+                } catch {
+                    Self.log.error("recovery snapshot failed: \(error.localizedDescription, privacy: .public)")
+                }
+            }
+        }
         tabs.forEach { $0.close() }
     }
 
@@ -247,7 +270,11 @@ final class EditorStore {
     func discardChanges() {
         for buffer in dirtyBuffers { removeSnapshot(buffer) }
         snapshotTask?.cancel()
+        discarded = true
     }
+
+    /// Don't Save ran: closing writes no snapshot.
+    @ObservationIgnored private var discarded = false
 
     // MARK: Saving
 
@@ -426,6 +453,8 @@ final class EditorStore {
     }
 
     private func scheduleSnapshot() {
+        // An edit after Don't Save (the close was then cancelled) is kept.
+        discarded = false
         let now = ContinuousClock.now
         // Typing restarts the idle wait, unless the last snapshot is old.
         if snapshotTask != nil, now - lastSnapshot < Self.snapshotInterval - Self.snapshotIdle {
@@ -447,10 +476,27 @@ final class EditorStore {
         lastSnapshot = .now
         let project = root.path
         var pending: [RecoveryStore.Snapshot] = []
+        var deferred: Duration?
         for buffer in dirtyBuffers where snapshotGenerations[buffer.id] != buffer.generation {
+            if buffer.isLargeFile {
+                let since = lastSnapshot - (largeSnapshotTimes[buffer.id] ?? .now - Self.largeSnapshotInterval)
+                if since < Self.largeSnapshotInterval {
+                    let wait = Self.largeSnapshotInterval - since
+                    deferred = min(deferred ?? wait, wait)
+                    continue
+                }
+                largeSnapshotTimes[buffer.id] = lastSnapshot
+            }
             guard let text = buffer.text else { continue }
             snapshotGenerations[buffer.id] = buffer.generation
             pending.append(RecoveryStore.Snapshot(path: buffer.url.path, text: text, base: buffer.baseline))
+        }
+        if let deferred {
+            snapshotTask = Task { [weak self] in
+                try? await Task.sleep(for: deferred)
+                guard !Task.isCancelled else { return }
+                self?.writeSnapshots()
+            }
         }
         guard !pending.isEmpty else { return }
         let store = recovery
@@ -467,6 +513,7 @@ final class EditorStore {
 
     private func removeSnapshot(_ buffer: Buffer) {
         snapshotGenerations[buffer.id] = nil
+        largeSnapshotTimes[buffer.id] = nil
         recovery.remove(file: buffer.url.path, project: root.path)
     }
 
