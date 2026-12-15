@@ -5,12 +5,13 @@ import Observation
 /// The errors and warnings found in the project's files, counted in the
 /// status bar as VS Code does, and listed in its Problems popup.
 ///
-/// Problems come from three places, kept apart so none overwrites the
+/// Problems come from four places, kept apart so none overwrites the
 /// others: each open YAML or JSON buffer's live check (`.editor`, dropped
 /// when its tab closes), a background check of every YAML and JSON file
-/// on disk (`.scan`, which an open buffer's live check replaces), and the
+/// on disk (`.scan`, which an open buffer's live check replaces), the
 /// last `tofu validate` of each root (`.tofu`, Phase 11, kept until the
-/// next one, open or not). Counts are
+/// next one, open or not), and the linters' reports on open files
+/// (`.lint`, ADR 0031, dropped when the tab closes). Counts are
 /// kept up to date on every change so the status bar reads them for free.
 @MainActor @Observable final class ProblemsStore {
     /// Where a file's problems came from.
@@ -18,6 +19,7 @@ import Observation
         case editor
         case scan
         case tofu
+        case lint
     }
 
     /// The problems of one file, in `Diagnostic.ordered` order.

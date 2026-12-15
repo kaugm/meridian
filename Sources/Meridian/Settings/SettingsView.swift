@@ -123,8 +123,9 @@ private struct TerminalSettings: View {
 
 // MARK: - Tools
 
-/// Where git, tofu and aws are: an optional explicit path per tool, what
-/// `Exec` actually resolved, a version check, and the search path.
+/// Where git, tofu, aws and the linters are: an optional explicit path per
+/// tool, what `Exec` actually resolved, a version check, and the search
+/// path. Each linter also has its on/off switch here (ADR 0031).
 private struct ToolsSettings: View {
     let app: AppModel
 
@@ -169,6 +170,12 @@ private struct ToolRow: View {
 
     var body: some View {
         Section(tool.displayName) {
+            if Tool.linters.contains(tool) {
+                Toggle("Lint open files", isOn: Binding(
+                    get: { app.settings.lints(with: tool) },
+                    set: { app.settings.setLints($0, with: tool) }
+                ))
+            }
             TextField("Path", text: Binding(
                 get: { app.settings.toolPath(tool) },
                 set: { app.settings.setToolPath($0, for: tool) }

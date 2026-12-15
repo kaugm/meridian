@@ -302,9 +302,11 @@ public struct Language: Equatable, Sendable {
         case "tf", "tofu", "tfvars", "hcl": return Language(name: "HCL", lineComment: "#")
         case "toml": return Language(name: "TOML", lineComment: "#")
         case "sh", "bash", "zsh": return Language(name: "Shell", lineComment: "#")
-        case "py": return Language(name: "Python", lineComment: "#")
+        case "py", "pyi", "pyw": return Language(name: "Python", lineComment: "#")
+        case "swift": return Language(name: "Swift", lineComment: "//")
+        case "js", "mjs", "cjs", "jsx": return Language(name: "JavaScript", lineComment: "//")
         case "md", "markdown": return Language(name: "Markdown", lineComment: nil)
-        case "swift", "go", "js", "ts", "tsx", "jsx", "java", "kt", "c", "h", "cpp", "rs":
+        case "go", "ts", "tsx", "java", "kt", "c", "h", "cpp", "rs":
             return Language(name: (lower as NSString).pathExtension.uppercased(), lineComment: "//")
         case "sql": return Language(name: "SQL", lineComment: "--")
         case "ini", "cfg", "conf": return Language(name: "Config", lineComment: "#")

@@ -35,6 +35,45 @@ public struct Tool: Hashable, Identifiable, Sendable {
         versionArguments: ["--version"]
     )
 
+    // MARK: Linters
+
+    // Optional (ADR 0031): a file is linted by whichever of these is
+    // installed, and a missing one is skipped without a word.
+
+    public static let ruff = Tool(
+        name: "ruff",
+        displayName: "Ruff (Python)",
+        installHint: "Run brew install ruff.",
+        versionArguments: ["--version"]
+    )
+    public static let eslint = Tool(
+        name: "eslint",
+        displayName: "ESLint (JavaScript)",
+        installHint: "Run npm install --save-dev eslint in the project, or npm install -g eslint.",
+        versionArguments: ["--version"]
+    )
+    public static let yamllint = Tool(
+        name: "yamllint",
+        displayName: "yamllint (YAML)",
+        installHint: "Run brew install yamllint.",
+        versionArguments: ["--version"]
+    )
+    public static let swiftlint = Tool(
+        name: "swiftlint",
+        displayName: "SwiftLint (Swift)",
+        installHint: "Run brew install swiftlint.",
+        versionArguments: ["version"]
+    )
+    public static let tflint = Tool(
+        name: "tflint",
+        displayName: "TFLint (OpenTofu)",
+        installHint: "Run brew install tflint.",
+        versionArguments: ["--version"]
+    )
+
+    /// The linters, in the order Settings › Tools lists them.
+    public static let linters: [Tool] = [.ruff, .eslint, .yamllint, .swiftlint, .tflint]
+
     /// Every tool, in the order Settings › Tools lists them.
-    public static let all: [Tool] = [.git, .tofu, .aws]
+    public static let all: [Tool] = [.git, .tofu, .aws] + linters
 }

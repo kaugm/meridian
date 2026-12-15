@@ -1,7 +1,8 @@
 # Meridian
 
 A native macOS workspace for infrastructure repositories: a file tree, an
-editor for YAML, JSON and HCL, an embedded terminal, Git, OpenTofu and AWS
+editor for YAML, JSON and HCL (and the Python, JavaScript and Swift beside
+them), an embedded terminal, Git, OpenTofu and AWS
 profiles, in one window per project. Built with SwiftUI and AppKit; no
 Electron.
 
@@ -106,7 +107,8 @@ for Sync, Pull, Push and Fetch, which run in the background with their
 progress in the Git pane, or, for a
 branch with no upstream, the cloud icon offers to publish it), and the
 error and warning counts of every YAML and JSON file in the project
-(checked in the background, open tabs as you type) and the last
+(checked in the background, open tabs as you type), the linters' findings
+in open files, and the last
 `tofu validate` (click them for the Problems list; each row jumps to its
 place). On the right: in a YAML file with several documents, the document the caret is in
 (*Deployment/api*; click it to jump to another), the caret position (click it,
@@ -206,7 +208,9 @@ off.
 
 - **Syntax highlighting** for YAML, JSON (and `.tfstate`), HCL (`.tf`,
   `.tfvars`, `.hcl`), shell scripts (by extension or `#!` line, and `.env`
-  files), Markdown, Dockerfiles and TOML, in GitHub's light theme colors
+  files), Markdown, Dockerfiles, TOML, Python (`.py`, or a `#!` line
+  naming python), JavaScript (`.js`, `.mjs`, `.cjs`, `.jsx`, or a `#!`
+  line naming node) and Swift, in GitHub's light theme colors
   (its dark theme in dark mode). Files over 256 KB are colored a moment
   after they open; files over 8 MB stay plain.
 - **Tabs**: a dot marks unsaved changes. Drag tabs to reorder them; ⇧⌘[ and
@@ -247,6 +251,23 @@ off.
   JSON*. Formatting only changes whitespace: JSON keeps its key order and
   number spelling, YAML its comments, anchors, quoting and block scalars,
   and it is one undo step. Text that doesn't parse isn't formatted.
+- **Linters**: if they are installed, open files are checked by
+  [ruff](https://docs.astral.sh/ruff/) (Python),
+  [ESLint](https://eslint.org) (JavaScript),
+  [yamllint](https://yamllint.readthedocs.io) (YAML),
+  [SwiftLint](https://github.com/realm/SwiftLint) (Swift) and
+  [TFLint](https://github.com/terraform-linters/tflint) (`.tf`, `.tofu`).
+  Their problems get the same squiggles, line-number colors and Problems
+  list as YAML and JSON errors, with the rule in brackets. All but TFLint
+  check your unsaved text a moment after you stop typing; TFLint reads
+  the saved module, so it runs when a file opens or is saved. Each uses
+  the project's own configuration (`pyproject.toml`, `eslint.config.js`,
+  `.yamllint`, `.swiftlint.yml`, `.tflint.hcl`), and a copy installed in
+  the project (`node_modules/.bin`, `.venv/bin`) is used before one on
+  your `PATH`. A linter that isn't installed is skipped; one that can't
+  run (no ESLint config, say) shows nothing. SwiftLint works without
+  Xcode: Meridian points it at the Command Line Tools. Turn each one off
+  in Settings › Tools.
 - **Go to Key** (⇧⌘O): a popup listing every key path
   (`spec.template.spec.containers[0].image`) with its value; type to
   narrow it fuzzily, or start with `key:` to match key names only or
@@ -492,11 +513,13 @@ file's default and is remembered per project, along with the layout, in
 
 ## Tools
 
-Meridian runs `git`, `tofu` and `aws` as subprocesses. It finds them on your
+Meridian runs `git`, `tofu` and `aws` as subprocesses, and the linters
+(`ruff`, `eslint`, `yamllint`, `swiftlint`, `tflint`) when they are
+installed. It finds them on your
 login shell's `PATH` (and on the `PATH` of the shell that ran `mrd`), so it
 works the same when opened from Finder or the Dock. Settings › Tools shows
 what was found, checks versions, and lets you set an explicit path per
-tool. AWS profiles and tofu workspaces chosen in Meridian apply only to
+tool and turn each linter on or off. AWS profiles and tofu workspaces chosen in Meridian apply only to
 the commands Meridian runs, never to your other shells.
 
 ## Development

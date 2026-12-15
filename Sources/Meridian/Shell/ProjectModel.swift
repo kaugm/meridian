@@ -51,6 +51,7 @@ final class ProjectModel {
     let tofu = TofuStore()
     let aws = AWSStore()
     let terminal: TerminalStore
+    let lint: LintStore
 
     @ObservationIgnored private let stateStore: ProjectStateStore
     @ObservationIgnored private var saveTask: Task<Void, Never>?
@@ -67,6 +68,7 @@ final class ProjectModel {
         editor = EditorStore(root: ref.url, settings: settings)
         editor.restoreTabs(state.openFiles, selected: state.selectedFile)
         terminal = TerminalStore(root: ref.path, settings: settings)
+        lint = LintStore(root: ref.url, settings: settings)
         reloadConfig()
         git.context = { [weak self] in self?.executionContext ?? ExecutionContext() }
         git.runInteractive = { [weak self] command in await self?.terminal.runInteractive(command) ?? 1 }
@@ -107,6 +109,7 @@ final class ProjectModel {
                               uniquingKeysWith: { first, _ in first })
         }
         wireTofu(settings: settings)
+        wireLint()
         terminal.context = { [weak self] in self?.executionContext ?? ExecutionContext() }
         terminal.showPanel = { [weak self] in self?.showTerminal() }
         // Closing the last tab goes back to the file tree rather than
@@ -188,10 +191,12 @@ final class ProjectModel {
                           appIsActive: NSApp.isActive)
         }
         editor.externalDiagnostics = { [weak self] path in
-            self?.problems.diagnostics(for: path, from: .tofu) ?? []
+            self?.externalDiagnostics(for: path) ?? []
         }
         editor.didSave = { [weak self] buffer in
-            guard let self, settings.tofuValidateOnSave, Self.isTofuFile(buffer.url) else { return }
+            guard let self else { return }
+            lint.saved(buffer)
+            guard settings.tofuValidateOnSave, Self.isTofuFile(buffer.url) else { return }
             tofu.validate(file: buffer.url, showsResult: false)
         }
         editor.toolFormatter = { [weak self] buffer in
@@ -237,8 +242,31 @@ final class ProjectModel {
         }
         validatedPaths[root.path] = Set(byPath.keys)
         for buffer in editor.tabs {
-            buffer.externalDiagnostics = problems.diagnostics(for: buffer.path, from: .tofu)
+            buffer.externalDiagnostics = externalDiagnostics(for: buffer.path)
         }
+    }
+
+    /// The problems a buffer shows besides its own YAML/JSON check: the
+    /// last `tofu validate` and the linters.
+    private func externalDiagnostics(for path: String) -> [Diagnostic] {
+        problems.diagnostics(for: path, from: .tofu) + problems.diagnostics(for: path, from: .lint)
+    }
+
+    // MARK: Linters
+
+    /// Connects the linters (ADR 0031) to the editor's buffers, and their
+    /// results to the Problems store and the editor's squiggles.
+    private func wireLint() {
+        lint.context = { [weak self] in self?.executionContext ?? ExecutionContext() }
+        lint.openBuffers = { [weak self] in self?.editor.tabs ?? [] }
+        lint.publish = { [weak self] path, diagnostics in
+            guard let self else { return }
+            problems.set(diagnostics, for: path, from: .lint)
+            editor.buffer(for: path)?.externalDiagnostics = externalDiagnostics(for: path)
+        }
+        editor.textLoaded = { [weak self] buffer in self?.lint.loaded(buffer) }
+        editor.textEdited = { [weak self] buffer in self?.lint.edited(buffer) }
+        editor.didClose = { [weak self] buffer in self?.lint.closed(buffer) }
     }
 
     // MARK: Problems

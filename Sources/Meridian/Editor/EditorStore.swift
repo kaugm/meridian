@@ -146,6 +146,11 @@ final class EditorStore {
     /// Problems another feature found in a file (`tofu validate`), for a
     /// buffer as it opens; `ProjectModel` updates open ones directly.
     @ObservationIgnored var externalDiagnostics: (String) -> [Diagnostic] = { _ in [] }
+    /// A buffer's text was loaded or reloaded from disk (or its file
+    /// moved), edited, or its tab closed; `ProjectModel` passes these on to the linters (ADR 0031).
+    @ObservationIgnored var textLoaded: (Buffer) -> Void = { _ in }
+    @ObservationIgnored var textEdited: (Buffer) -> Void = { _ in }
+    @ObservationIgnored var didClose: (Buffer) -> Void = { _ in }
     /// A buffer was written to disk (validate on save, Phase 11).
     @ObservationIgnored var didSave: (Buffer) -> Void = { _ in }
     /// Rewrites a buffer's text before Save writes it (`tofu fmt` on save,
@@ -161,6 +166,8 @@ final class EditorStore {
         buffer.onChange = { [weak self] in self?.bufferChanged($0) }
         buffer.contextMenuItems = { [weak self] buffer in self?.contextMenuItems(buffer) ?? [] }
         buffer.onAnalysis = { [weak self] buffer in self?.analysisChanged(buffer) }
+        buffer.onTextLoaded = { [weak self] buffer in self?.textLoaded(buffer) }
+        buffer.onEdit = { [weak self] buffer in self?.textEdited(buffer) }
         buffer.externalDiagnostics = externalDiagnostics(path)
         return buffer
     }
@@ -208,6 +215,7 @@ final class EditorStore {
         guard let index = tabs.firstIndex(where: { $0.id == buffer.id }) else { return }
         buffer.close()
         tabs.remove(at: index)
+        didClose(buffer)
         removeSnapshot(buffer)
         closedPaths.removeAll { $0 == buffer.path }
         closedPaths.append(buffer.path)
@@ -370,6 +378,7 @@ final class EditorStore {
             let moved = new + buffer.path.dropFirst(old.count)
             removeSnapshot(buffer)
             buffer.rename(to: url(for: moved), path: moved)
+            textLoaded(buffer)
             if buffer.isDirty { snapshotGenerations[buffer.id] = nil; scheduleSnapshot() }
         }
     }

@@ -49,6 +49,7 @@ meridian/
 │   │   ├── Settings/             the Settings window over AppSettings
 │   │   ├── Shell/                ProjectModel, window, side pane, separators, TitleBar, StatusBar, CommandFailure
 │   │   ├── Files/  Editor/  Git/  Tofu/  AWS/  Terminal/   feature UI (SwiftUI + representables)
+│   │   ├── Lint/                 LintStore: runs the linters on open files (ADR 0031)
 │   │   ├── Debug/                smoke test, exec check, file tree benchmark
 │   ├── mrd/                      CLI launcher (tiny, Foundation only)
 │   ├── MeridianCore/             Exec, ExecutionContext, SearchPath, AppSettings, ProjectConfig (.meridian.toml),
@@ -60,8 +61,9 @@ meridian/
 │   ├── MeridianEditor/           TextKit 2 CodeEditor (AppKit), gutter, folding, highlighting bridge
 │   ├── MeridianGit/              GitService (via Exec), porcelain v2 + diff parsers, word diff, badges, (later) patch builder
 │   ├── MeridianAWS/              INI reader, profile model, STS/SSO, expiry
-│   └── MeridianTofu/             root detection, init check, workspaces, state index and search,
-│                                 sensitive mask, source locator, TofuService (via Exec)
+│   ├── MeridianTofu/             root detection, init check, workspaces, state index and search,
+│   │                             sensitive mask, source locator, TofuService (via Exec)
+│   └── MeridianLint/             linter definitions, report parsers → Diagnostic, LintService (via Exec)
 └── Tests/                        one test target per library; fixtures beside each (e.g. MeridianTofuTests/Fixtures)
 ```
 
@@ -232,7 +234,9 @@ for colours through TextKit 2's `renderingAttributesValidator`, which runs
 only for laid-out (visible) lines and doesn't touch the text storage or
 undo. When the tree changes, the changed range is recoloured; the visible
 lines in it are redrawn at once. Colours are ayu's light and dark token
-colours (`SyntaxTheme` from the `Ayu` palette, ADR 0009).
+colours (`SyntaxTheme` from the `Ayu` palette, ADR 0009). The languages
+are JSON, YAML, HCL, Bash, Markdown, Dockerfile, TOML, Python,
+JavaScript and Swift (ADR 0031).
 
 JSON/YAML tools (ADR 0026) are in the **Format menu** and the editor's
 context menu: Validate, Format Document, Minify, Re-indent and Inspect
@@ -243,6 +247,18 @@ show as coloured gutter numbers, squiggles, and in `ProblemsStore`, whose
 status bar counts open the Problems popup. JSON files from 8 MB open in
 the JSON inspector (an outline over the lazy `JSONDocument`); multi-document
 YAML gets a document item in the status bar.
+
+**Linters** (ADR 0031). `LintStore` (one per window) runs the installed
+linters on open files through `MeridianLint.LintService` and `Exec`:
+ruff, ESLint, yamllint and SwiftLint read the live text on stdin when a
+file opens and 600 ms after typing stops; TFLint reads its module from
+disk on open and save. A project-local install (`node_modules/.bin`,
+`.venv/bin`) wins over the search path. Reports are parsed into
+`Diagnostic`s with columns converted to UTF-16 and filed in
+`ProblemsStore` as `.lint`; the buffer shows them with the last `tofu
+validate`'s as its external problems. A missing linter is skipped, and
+one that fails (no config) shows nothing and is logged once. Settings ›
+Tools turns each one on or off.
 
 ### Terminal
 
@@ -401,6 +417,7 @@ Instruments.
 | [SwiftTerm](https://github.com/migueldeicaza/SwiftTerm) | embedded terminal | Already proven in vtx. |
 | [swift-cmark](https://github.com/swiftlang/swift-cmark) | Markdown → HTML | Already in vtx. |
 | [SwiftTreeSitter](https://github.com/ChimeHQ/SwiftTreeSitter) + grammar packages | highlighting, folding, outline | C code, +1–3 MB. Standard choice for Swift editors. tree-sitter-yaml is pinned to 0.7.0: from 0.7.1 its manifest leaves out the external scanner when built as a dependency. |
+| tree-sitter-python, tree-sitter-javascript, tree-sitter-swift | Python, JavaScript, Swift highlighting (ADR 0031) | Python pinned to 0.23.6 and JavaScript to 0.23.1 (later manifests drop the scanner, as YAML's do); Swift pinned to the `0.7.4-with-generated-files` tag, whose 22 MB `parser.c` slows a clean build. |
 | [Yams](https://github.com/jpsim/Yams) | YAML validation and outlines | libyaml (C). Used to check and read YAML, never to write it. MeridianFormats only. |
 | TOMLDecoder (pure Swift) | `.meridian.toml` | Small, Codable. |
 

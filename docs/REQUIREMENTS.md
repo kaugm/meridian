@@ -147,6 +147,12 @@ it disagrees with the brief, **this file wins**.
   not a toolbar strip; problems open from the status bar's counts; JSON
   from 8 MB opens in an inspector
   ([ADR 0026](decisions/0026-yaml-json-tools.md)).
+- Highlighting also covers Python, JavaScript and Swift. Installed
+  linters (ruff, ESLint, yamllint, SwiftLint, TFLint) check open files
+  and their problems are underlined like any other; a missing linter is
+  skipped, and each can be turned off in Settings › Tools. Language
+  servers (type errors, completion) are not planned yet
+  ([ADR 0031](decisions/0031-more-languages-and-external-linters.md)).
 
 ## Git
 

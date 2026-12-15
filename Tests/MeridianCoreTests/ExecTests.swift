@@ -47,6 +47,14 @@ import Testing
         #expect(lines.contains { $0.hasPrefix("PATH=/usr/bin:/bin:") })
     }
 
+    @Test func addsToolEnvironmentAfterTheContext() async throws {
+        let exec = makeExec(base: ["TOOLCHAIN_DIR": "/old", "KEEP": "1"])
+        let result = try await exec.run("env", options: ExecOptions(environment: ["TOOLCHAIN_DIR": "/new"]))
+        let lines = Set(result.output.split(separator: "\n").map(String.init))
+        #expect(lines.contains("TOOLCHAIN_DIR=/new"))
+        #expect(lines.contains("KEEP=1"))
+    }
+
     @Test func nonZeroExitThrowsWithStderr() async {
         do {
             _ = try await makeExec().run("sh", ["-c", "echo oops >&2; exit 3"])

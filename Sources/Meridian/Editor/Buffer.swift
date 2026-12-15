@@ -88,6 +88,10 @@ final class Buffer: Identifiable {
     @ObservationIgnored var contextMenuItems: ((Buffer) -> [NSMenuItem])?
     /// Called after each check, so the window's Problems store follows.
     @ObservationIgnored var onAnalysis: ((Buffer) -> Void)?
+    /// The text was (re)loaded from disk, or edited by the user: linters
+    /// check it (ADR 0031). Not called for large files' edits.
+    @ObservationIgnored var onTextLoaded: ((Buffer) -> Void)?
+    @ObservationIgnored var onEdit: ((Buffer) -> Void)?
     @ObservationIgnored private var analysisTask: Task<Void, Never>?
     /// Opens the file as text even when it would get the inspector.
     @ObservationIgnored private var forcesText = false
@@ -194,6 +198,7 @@ final class Buffer: Identifiable {
             content = .text
             updateProblemMarks()
             scheduleAnalysis(after: .zero)
+            onTextLoaded?(self)
         case .binary(let size):
             content = .binary(fileSize: size)
         case .tooLarge(let size):
@@ -264,6 +269,12 @@ final class Buffer: Identifiable {
         view.coloring = language.map(SyntaxColoring.init)
     }
 
+    /// The language the buffer is highlighted as (by name or `#!` line),
+    /// nil for plain text and large files.
+    var syntaxLanguage: SyntaxLanguage? {
+        (editorView?.coloring as? SyntaxColoring)?.language
+    }
+
     // MARK: Editing
 
     /// The buffer changed: it is dirty until a check finds it back at the
@@ -273,7 +284,10 @@ final class Buffer: Identifiable {
         isDirty = true
         onChange?(self)
         scheduleCleanCheck()
-        if !isLargeFile { scheduleAnalysis(after: .milliseconds(300)) }
+        if !isLargeFile {
+            scheduleAnalysis(after: .milliseconds(300))
+            onEdit?(self)
+        }
     }
 
     // MARK: Checking
@@ -321,9 +335,15 @@ final class Buffer: Identifiable {
     }
 
     /// Draws both kinds of problems in the gutter and under the text.
+    /// Within a line, errors come first: the gutter colours a line's
+    /// number after its first problem, so a linter's warning at the start
+    /// of a line must not hide an error further along it.
     private func updateProblemMarks() {
         guard content == .text, let view = editorView else { return }
-        view.problems = Diagnostic.ordered(diagnostics + externalDiagnostics).map { diagnostic in
+        let marks = (diagnostics + externalDiagnostics).sorted {
+            ($0.line, $0.severity, $0.column) < ($1.line, $1.severity, $1.column)
+        }
+        view.problems = marks.map { diagnostic in
             CodeEditorView.Problem(line: diagnostic.line, column: diagnostic.column, length: diagnostic.length,
                                    color: ProblemsStore.color(for: diagnostic.severity), message: diagnostic.message)
         }
@@ -419,6 +439,7 @@ final class Buffer: Identifiable {
             adopt(contents)
             onChange?(self)
             scheduleAnalysis(after: .zero)
+            onTextLoaded?(self)
         }
     }
 

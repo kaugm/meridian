@@ -75,7 +75,7 @@ build/Meridian.app/Contents/MacOS/Meridian --benchmark-terminal out.json    # Ph
 ## Project Structure
 
 ```
-Package.swift            targets: Meridian (app), mrd (CLI), 7 libraries + a test target each
+Package.swift            targets: Meridian (app), mrd (CLI), 8 libraries + a test target each
 Sources/
   Meridian/              @main App, scenes, AppDelegate, AppModel
     Commands/            MeridianAction, MeridianCommands (every action + the menu bar)
@@ -87,6 +87,7 @@ Sources/
     Terminal/            TerminalStore, TerminalSession (SwiftTerm view), panel, TerminalProfile
     Git/                 GitStore, Source Control pane, history, branches, diff view, status bar Git popups
     AWS/                 AWSStore (profiles for the OpenTofu pane's profile switcher)
+    Lint/                LintStore (runs the installed linters on open files, ADR 0031)
     Tofu/                TofuStore, OpenTofu pane, state outline, resource inspector, State search results,
                          validate/fmt (TofuStore+Checks, fmt preview), plan sheet, session and plan view
     Debug/               notification smoke test, exec check, file tree, editor and terminal benchmarks
@@ -105,6 +106,7 @@ Sources/
                          source locator, validate/fmt parsers, plan model + attribute diff, plan request,
                          TofuService (via Exec)
   MeridianAWS/           AWSProfiles (profile names from ~/.aws; the rest of Phase 09 was skipped)
+  MeridianLint/          Linter (ruff, ESLint, yamllint, SwiftLint, TFLint), report parsers, LintService (via Exec)
 Tests/                   one target per library (Swift Testing)
 Resources/               AppIcon.svg (source) and AppIcon.icns (generated)
 docs/                    REQUIREMENTS, ARCHITECTURE, decisions/ (ADRs), phases/

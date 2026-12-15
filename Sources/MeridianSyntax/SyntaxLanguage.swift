@@ -5,13 +5,18 @@ import TreeSitterBash
 import TreeSitterDockerfile
 import TreeSitterHCL
 import TreeSitterJSON
+import TreeSitterJavaScript
 import TreeSitterMarkdown
+import TreeSitterPython
+import TreeSitterSwift
 import TreeSitterTOML
 import TreeSitterYAML
 
 /// The languages Meridian highlights (ADR 0003): the formats of an
-/// infrastructure repository. Each one is a tree-sitter grammar plus our
-/// own highlight query (`HighlightQueries`).
+/// infrastructure repository, plus the code that usually lives beside them
+/// (Python and JavaScript scripts and Lambdas, Swift tools; ADR 0031).
+/// Each one is a tree-sitter grammar plus our own highlight query
+/// (`HighlightQueries`).
 ///
 /// Grammars and queries load on first use, so a project that never opens
 /// a TOML file never compiles the TOML query.
@@ -23,6 +28,9 @@ public enum SyntaxLanguage: String, CaseIterable, Sendable {
     case markdown
     case dockerfile
     case toml
+    case python
+    case javascript
+    case swift
 
     private static let log = Logger(subsystem: "dev.meridian.app", category: "syntax")
 
@@ -47,12 +55,16 @@ public enum SyntaxLanguage: String, CaseIterable, Sendable {
         case "sh", "bash", "zsh": return .bash
         case "md", "markdown": return .markdown
         case "toml": return .toml
+        case "py", "pyi", "pyw": return .python
+        case "js", "mjs", "cjs", "jsx": return .javascript
+        case "swift": return .swift
         default: break
         }
-        if let firstLine, firstLine.hasPrefix("#!"),
-           firstLine.range(of: #"\b(ba|z|k|da)?sh\b"#, options: .regularExpression) != nil {
-            return .bash
-        }
+        guard let firstLine, firstLine.hasPrefix("#!") else { return nil }
+        if firstLine.range(of: #"\b(ba|z|k|da)?sh\b"#, options: .regularExpression) != nil { return .bash }
+        if firstLine.range(of: #"\bpython[0-9.]*\b"#, options: .regularExpression) != nil { return .python }
+        if firstLine.range(of: #"\b(node|deno|bun)\b"#, options: .regularExpression) != nil { return .javascript }
+        if firstLine.range(of: #"\bswift\b"#, options: .regularExpression) != nil { return .swift }
         return nil
     }
 
@@ -68,6 +80,9 @@ public enum SyntaxLanguage: String, CaseIterable, Sendable {
         case .markdown: Language(tree_sitter_markdown())
         case .dockerfile: Language(tree_sitter_dockerfile())
         case .toml: Language(tree_sitter_toml())
+        case .python: Language(tree_sitter_python())
+        case .javascript: Language(tree_sitter_javascript())
+        case .swift: Language(tree_sitter_swift())
         }
     }
 
@@ -82,6 +97,9 @@ public enum SyntaxLanguage: String, CaseIterable, Sendable {
         case .markdown: Self.markdownQuery
         case .dockerfile: Self.dockerfileQuery
         case .toml: Self.tomlQuery
+        case .python: Self.pythonQuery
+        case .javascript: Self.javascriptQuery
+        case .swift: Self.swiftQuery
         }
     }
 
@@ -93,6 +111,9 @@ public enum SyntaxLanguage: String, CaseIterable, Sendable {
     private static let markdownQuery = compile(.markdown)
     private static let dockerfileQuery = compile(.dockerfile)
     private static let tomlQuery = compile(.toml)
+    private static let pythonQuery = compile(.python)
+    private static let javascriptQuery = compile(.javascript)
+    private static let swiftQuery = compile(.swift)
 
     /// Compiles a language's query, throwing the grammar's complaint (the
     /// tests call this to check every query against its grammar).

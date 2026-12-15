@@ -48,4 +48,19 @@ import Testing
         settings.resetTools()
         #expect(AppSettings(defaults: defaults).toolPaths.isEmpty)
     }
+
+    @Test func lintersAreOnUntilTurnedOff() {
+        let defaults = makeDefaults()
+        defer { defaults.removePersistentDomain(forName: suite) }
+
+        let settings = AppSettings(defaults: defaults)
+        #expect(Tool.linters.allSatisfy(settings.lints(with:)))
+        settings.setLints(false, with: .eslint)
+        let reloaded = AppSettings(defaults: defaults)
+        #expect(!reloaded.lints(with: .eslint))
+        #expect(reloaded.lints(with: .ruff))
+
+        settings.resetTools()
+        #expect(AppSettings(defaults: defaults).lints(with: .eslint))
+    }
 }

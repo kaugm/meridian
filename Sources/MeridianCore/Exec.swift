@@ -218,7 +218,7 @@ public actor Exec {
             base: baseEnvironment,
             searchPath: await searchPath().joined(separator: ":"),
             purpose: options.purpose
-        )
+        ).merging(options.environment) { _, extra in extra }
         let runner = RunningProcess(
             executable: executable,
             arguments: arguments,

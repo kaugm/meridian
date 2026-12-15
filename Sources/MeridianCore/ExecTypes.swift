@@ -80,15 +80,20 @@ public struct ExecOptions: Sendable {
     /// stops a plan cleanly on SIGINT and releases its state lock, which
     /// SIGTERM may not give it time to do.
     public var interruptGrace: Duration?
+    /// Variables a particular tool needs, set after the context's (SwiftLint's
+    /// `TOOLCHAIN_DIR` without Xcode). Never credentials: only their names
+    /// may appear in the app (ADR 0004).
+    public var environment: [String: String]
 
     public init(timeout: Duration? = .seconds(60), input: Data? = nil,
                 purpose: ExecutionContext.Purpose = .command, throwsOnFailure: Bool = true,
-                interruptGrace: Duration? = nil) {
+                interruptGrace: Duration? = nil, environment: [String: String] = [:]) {
         self.timeout = timeout
         self.input = input
         self.purpose = purpose
         self.throwsOnFailure = throwsOnFailure
         self.interruptGrace = interruptGrace
+        self.environment = environment
     }
 }
 

@@ -196,7 +196,7 @@ private struct ProblemCounts: View {
     static func sections(_ project: ProjectModel) -> [StatusMenuSection] {
         let files = project.problems.files
         guard !files.isEmpty else {
-            return [StatusMenuSection(items: [.info("No problems", detail: "in YAML and JSON files and the last tofu validate")])]
+            return [StatusMenuSection(items: [.info("No problems", detail: "in YAML and JSON files, open files' linters and the last tofu validate")])]
         }
         var sections: [StatusMenuSection] = []
         var shown = 0

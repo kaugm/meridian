@@ -33,6 +33,7 @@ public final class AppSettings {
         public static let tofuFormatOnSave = "Tofu.FormatOnSave"
         /// Prefix for per-tool path overrides: `Tools.Path.git`.
         public static let toolPathPrefix = "Tools.Path."
+        public static let disabledLinters = "Lint.Disabled"
     }
 
     /// Defaults shared by `init` and the Restore Defaults buttons.
@@ -118,6 +119,24 @@ public final class AppSettings {
         }
     }
 
+    // MARK: Linters
+
+    /// Linters (`Tool.linters`) the user turned off, by name. Every
+    /// installed linter runs unless it is listed here (ADR 0031): a linter
+    /// that isn't installed costs nothing.
+    public private(set) var disabledLinters: Set<String>
+
+    /// Whether `linter` checks files.
+    public func lints(with linter: Tool) -> Bool {
+        !disabledLinters.contains(linter.name)
+    }
+
+    /// Settings › Tools: turns a linter on or off.
+    public func setLints(_ enabled: Bool, with linter: Tool) {
+        if enabled { disabledLinters.remove(linter.name) } else { disabledLinters.insert(linter.name) }
+        defaults.set(disabledLinters.sorted(), forKey: Key.disabledLinters)
+    }
+
     // MARK: Lifecycle
 
     /// Loads every value from `defaults`, falling back to the built-in default.
@@ -143,6 +162,7 @@ public final class AppSettings {
             }
         }
         toolPaths = paths
+        disabledLinters = Set(defaults.stringArray(forKey: Key.disabledLinters) ?? [])
     }
 
     /// Settings › Editor › Restore Defaults.
@@ -162,9 +182,11 @@ public final class AppSettings {
         terminalFontSize = Default.fontSize
     }
 
-    /// Settings › Tools › Restore Defaults: search the path for every tool.
+    /// Settings › Tools › Restore Defaults: search the path for every tool
+    /// and turn every linter back on.
     public func resetTools() {
         for tool in Tool.all { setToolPath("", for: tool) }
+        for linter in Tool.linters { setLints(true, with: linter) }
     }
 
     // MARK: Helpers

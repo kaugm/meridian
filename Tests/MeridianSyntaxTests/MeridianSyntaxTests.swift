@@ -58,13 +58,19 @@ private func role(of needle: String, in text: NSString, highlighter: SyntaxHighl
         #expect(SyntaxLanguage.detect(fileName: ".env.local") == .bash)
         #expect(SyntaxLanguage.detect(fileName: "README.md") == .markdown)
         #expect(SyntaxLanguage.detect(fileName: ".meridian.toml") == .toml)
+        #expect(SyntaxLanguage.detect(fileName: "handler.py") == .python)
+        #expect(SyntaxLanguage.detect(fileName: "index.mjs") == .javascript)
+        #expect(SyntaxLanguage.detect(fileName: "Package.swift") == .swift)
         #expect(SyntaxLanguage.detect(fileName: "notes.txt") == nil)
     }
 
     @Test func detectsByShebang() {
         #expect(SyntaxLanguage.detect(fileName: "deploy", firstLine: "#!/usr/bin/env bash") == .bash)
         #expect(SyntaxLanguage.detect(fileName: "run", firstLine: "#!/bin/zsh") == .bash)
-        #expect(SyntaxLanguage.detect(fileName: "tool", firstLine: "#!/usr/bin/env python3") == nil)
+        #expect(SyntaxLanguage.detect(fileName: "tool", firstLine: "#!/usr/bin/env python3") == .python)
+        #expect(SyntaxLanguage.detect(fileName: "cli", firstLine: "#!/usr/bin/env node") == .javascript)
+        #expect(SyntaxLanguage.detect(fileName: "script", firstLine: "#!/usr/bin/swift") == .swift)
+        #expect(SyntaxLanguage.detect(fileName: "data", firstLine: "#!/usr/bin/env ruby") == nil)
     }
 
     @Test func rolesFromCaptureNames() {
@@ -163,6 +169,84 @@ private func role(of needle: String, in text: NSString, highlighter: SyntaxHighl
         #expect(role(of: "Title", in: markdown, .markdown) == .heading)
         #expect(role(of: "ls", in: markdown, .markdown) == .literal)
         #expect(role(of: "Some", in: markdown, .markdown) == nil)
+    }
+
+    @Test func python() {
+        let text = """
+            @cache
+            def handler(event, context=None):  # entry
+                name = f"hi {event['name']}\\n"
+                return Client(region="eu").get(MAX_SIZE, 42)
+            """
+        #expect(role(of: "@cache", in: text, .python) == .label)
+        #expect(role(of: "def", in: text, .python) == .keyword)
+        #expect(role(of: "handler", in: text, .python) == .function)
+        #expect(role(of: "None", in: text, .python) == .constant)
+        #expect(role(of: "# entry", in: text, .python) == .comment)
+        #expect(role(of: "f\"hi", in: text, .python) == .string)
+        #expect(role(of: "{event", in: text, .python) == .escape)
+        #expect(role(of: "event[", in: text, .python) == .variable)
+        #expect(role(of: "\\n", in: text, .python) == .escape)
+        #expect(role(of: "Client", in: text, .python) == .function)
+        #expect(role(of: "region", in: text, .python) == .property)
+        #expect(role(of: "get", in: text, .python) == .function)
+        #expect(role(of: "MAX_SIZE", in: text, .python) == .constant)
+        #expect(role(of: "42", in: text, .python) == .number)
+    }
+
+    @Test func javascript() {
+        let text = """
+            // entry
+            export async function handler(event) {
+              const client = new Client({ region: "eu" });
+              const url = `${BASE_URL}/items\\n`;
+              return client.send(event.body, 42, null);
+            }
+            """
+        #expect(role(of: "// entry", in: text, .javascript) == .comment)
+        #expect(role(of: "export", in: text, .javascript) == .keyword)
+        #expect(role(of: "handler", in: text, .javascript) == .function)
+        #expect(role(of: "Client", in: text, .javascript) == .type)
+        #expect(role(of: "region", in: text, .javascript) == .property)
+        #expect(role(of: "\"eu\"", in: text, .javascript) == .string)
+        #expect(role(of: "${", in: text, .javascript) == .escape)
+        #expect(role(of: "BASE_URL", in: text, .javascript) == .constant)
+        #expect(role(of: "\\n", in: text, .javascript) == .escape)
+        #expect(role(of: "send", in: text, .javascript) == .function)
+        #expect(role(of: "body", in: text, .javascript) == .property)
+        #expect(role(of: "42", in: text, .javascript) == .number)
+        #expect(role(of: "null", in: text, .javascript) == .constant)
+    }
+
+    @Test func swift() {
+        let text = """
+            /// Docs.
+            @MainActor
+            public final class Store: Sendable {
+                func load(path: String) async throws -> Int {
+                    let name = "file \\(path)\\n"
+                    return try await reader.read(at: name, limit: 42) ?? nil
+                }
+            }
+            """
+        #expect(role(of: "/// Docs.", in: text, .swift) == .comment)
+        #expect(role(of: "@MainActor", in: text, .swift) == .label)
+        #expect(role(of: "public", in: text, .swift) == .keyword)
+        #expect(role(of: "class", in: text, .swift) == .keyword)
+        #expect(role(of: "Store", in: text, .swift) == .type)
+        #expect(role(of: "func", in: text, .swift) == .keyword)
+        #expect(role(of: "load", in: text, .swift) == .function)
+        #expect(role(of: "String", in: text, .swift) == .type)
+        #expect(role(of: "throws", in: text, .swift) == .keyword)
+        #expect(role(of: "\"file", in: text, .swift) == .string)
+        #expect(role(of: "\\(", in: text, .swift) == .escape)
+        #expect(role(of: "path)", in: text, .swift) == .variable)
+        #expect(role(of: "\\n", in: text, .swift) == .escape)
+        #expect(role(of: "read(", in: text, .swift) == .function)
+        #expect(role(of: "reader", in: text, .swift) == nil)
+        #expect(role(of: "limit", in: text, .swift) == .property)
+        #expect(role(of: "42", in: text, .swift) == .number)
+        #expect(role(of: "nil", in: text, .swift) == .constant)
     }
 
     /// Incremental reparsing must end where a fresh parse of the same text does.

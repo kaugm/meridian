@@ -12,6 +12,7 @@ let libraries = [
     "MeridianGit",
     "MeridianAWS",
     "MeridianTofu",
+    "MeridianLint",
 ]
 
 /// SwiftTreeSitter and one product per grammar (ADR 0003). Their own query
@@ -26,6 +27,9 @@ let syntaxDependencies: [Target.Dependency] = [
     .product(name: "TreeSitterMarkdown", package: "tree-sitter-markdown"),
     .product(name: "TreeSitterDockerfile", package: "tree-sitter-dockerfile"),
     .product(name: "TreeSitterTOML", package: "tree-sitter-toml"),
+    .product(name: "TreeSitterPython", package: "tree-sitter-python"),
+    .product(name: "TreeSitterJavaScript", package: "tree-sitter-javascript"),
+    .product(name: "TreeSitterSwift", package: "tree-sitter-swift"),
 ]
 
 let package = Package(
@@ -54,6 +58,14 @@ let package = Package(
         .package(url: "https://github.com/tree-sitter-grammars/tree-sitter-markdown", from: "0.5.4"),
         .package(url: "https://github.com/camdencheek/tree-sitter-dockerfile", from: "0.2.0"),
         .package(url: "https://github.com/tree-sitter-grammars/tree-sitter-toml", from: "0.7.0"),
+        // Python and JavaScript are pinned for the same reason as YAML: from
+        // 0.25.0 their manifests add `src/scanner.c` only if `FileManager`
+        // finds it, which it doesn't when SwiftPM reads a dependency.
+        .package(url: "https://github.com/tree-sitter/tree-sitter-python", exact: "0.23.6"),
+        .package(url: "https://github.com/tree-sitter/tree-sitter-javascript", exact: "0.23.1"),
+        // Swift's main branch doesn't commit the generated parser; these
+        // tags do. Its parser.c is 22 MB, so a clean build takes longer.
+        .package(url: "https://github.com/alex-pinkus/tree-sitter-swift", exact: "0.7.4-with-generated-files"),
         // YAML validation (ARCHITECTURE §6, ADR 0003): libyaml's exact
         // positions, multi-document streams and duplicate keys. Used to
         // check and read YAML, never to write it. MeridianFormats only.
@@ -85,6 +97,9 @@ let package = Package(
         // through Core's `Exec`. Formats is a shared base library like
         // Core, not a feature, so feature libraries still stay apart.
         case "MeridianTofu": .target(name: name, dependencies: ["MeridianCore", "MeridianFormats"])
+        // Runs linters through Core's `Exec` and turns their reports into
+        // Core's `Diagnostic` (ADR 0031).
+        case "MeridianLint": .target(name: name, dependencies: ["MeridianCore"])
         default: .target(name: name)
         }
     }

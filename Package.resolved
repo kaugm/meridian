@@ -1,5 +1,5 @@
 {
-  "originHash" : "e37c8ecad05576f0fc57cad21a76a68e320d9405032dd8f49346cca4767f65da",
+  "originHash" : "5230dcfaf423cc541e9c43e73f0eec351355f3bbd75e21b28e6fa827fd708ae4",
   "pins" : [
     {
       "identity" : "h",
@@ -92,6 +92,15 @@
       }
     },
     {
+      "identity" : "tree-sitter-javascript",
+      "kind" : "remoteSourceControl",
+      "location" : "https://github.com/tree-sitter/tree-sitter-javascript",
+      "state" : {
+        "revision" : "3a837b6f3658ca3618f2022f8707e29739c91364",
+        "version" : "0.23.1"
+      }
+    },
+    {
       "identity" : "tree-sitter-json",
       "kind" : "remoteSourceControl",
       "location" : "https://github.com/tree-sitter/tree-sitter-json",
@@ -107,6 +116,24 @@
       "state" : {
         "revision" : "41ff24a6c775492c543b09228aeb98d1cd2b3a0f",
         "version" : "0.5.4"
+      }
+    },
+    {
+      "identity" : "tree-sitter-python",
+      "kind" : "remoteSourceControl",
+      "location" : "https://github.com/tree-sitter/tree-sitter-python",
+      "state" : {
+        "revision" : "bffb65a8cfe4e46290331dfef0dbf0ef3679de11",
+        "version" : "0.23.6"
+      }
+    },
+    {
+      "identity" : "tree-sitter-swift",
+      "kind" : "remoteSourceControl",
+      "location" : "https://github.com/alex-pinkus/tree-sitter-swift",
+      "state" : {
+        "revision" : "82bb3a533e0801fd2bbaa11dc49676e10bf41948",
+        "version" : "0.7.4-with-generated-files"
       }
     },
     {
