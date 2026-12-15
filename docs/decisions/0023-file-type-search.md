@@ -47,6 +47,8 @@ would be a second field in a title bar that holds one.
   than a leading `*.`, or a trailing dot stay text.
 - Text queries with types lose runs of spaces between words.
 - Name searches without a type still leave ignored files out, as the tree
-  does.
+  does. *Amended 2026-12-14:* the tree now shows loose ignored files
+  (dimmed) with Show Ignored Files off, so name searches include them too
+  (`FileVisibility.isLooseIgnoredFile`).
 - Phase 10 adds a state-resource search to the same field (a resource type
   such as `aws_vpc`); see `docs/phases/10-tofu-state.md`.

@@ -131,7 +131,7 @@ public final class AppSettings {
         editorFontSize = defaults.object(forKey: Key.editorFontSize) as? Double ?? Default.fontSize
         tabWidth = defaults.object(forKey: Key.tabWidth) as? Int ?? Default.tabWidth
         insertSpaces = defaults.object(forKey: Key.insertSpaces) as? Bool ?? true
-        wrapLines = defaults.object(forKey: Key.wrapLines) as? Bool ?? false
+        wrapLines = defaults.object(forKey: Key.wrapLines) as? Bool ?? true
         showLineNumbers = defaults.object(forKey: Key.showLineNumbers) as? Bool ?? true
         terminalShell = defaults.string(forKey: Key.terminalShell) ?? ""
         terminalFontName = defaults.string(forKey: Key.terminalFontName) ?? ""
@@ -151,7 +151,7 @@ public final class AppSettings {
         editorFontSize = Default.fontSize
         tabWidth = Default.tabWidth
         insertSpaces = true
-        wrapLines = false
+        wrapLines = true
         showLineNumbers = true
     }
 

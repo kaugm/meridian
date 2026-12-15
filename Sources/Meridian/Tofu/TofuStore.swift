@@ -26,6 +26,11 @@ import os
     /// Whether the project has OpenTofu configuration at all, which decides
     /// whether the pane's title row has an OpenTofu tab (ADR 0016).
     private(set) var hasConfiguration = false
+    /// Whether `tofu init` has run in any root: it left a `.terraform`
+    /// folder or a `.terraform.lock.hcl` beside the configuration. The
+    /// window shows its OpenTofu tab only then, so a folder with stray
+    /// `.tf` files doesn't grow a pane it can't use yet.
+    private(set) var isInitialized = false
     /// Root modules, by path; `.meridian.toml`'s `[tofu] roots` replaces the search.
     private(set) var roots: [TofuRoot] = []
     /// The first search for roots has finished.
@@ -217,7 +222,7 @@ import os
         let overrides = configuredRoots()
         detectTask?.cancel()
         detectTask = Task {
-            let found = await Task.detached(priority: .utility) { () -> (Bool, [TofuRoot], [String: RootStatus]) in
+            let found = await Task.detached(priority: .utility) { () -> (Bool, Bool, [TofuRoot], [String: RootStatus]) in
                 let roots = TofuRootFinder.find(in: project, overrides: overrides)
                 var statuses: [String: RootStatus] = [:]
                 for root in roots {
@@ -227,11 +232,17 @@ import os
                     statuses[root.path] = status
                 }
                 let any = !roots.isEmpty || TofuDetection.containsConfiguration(in: project)
-                return (any, roots, statuses)
+                let initialized = ([project] + roots.map(\.url)).contains { folder in
+                    let manager = FileManager.default
+                    return manager.fileExists(atPath: folder.appending(path: ".terraform").path)
+                        || manager.fileExists(atPath: folder.appending(path: ".terraform.lock.hcl").path)
+                }
+                return (any, initialized, roots, statuses)
             }.value
             guard !Task.isCancelled else { return }
-            let (any, roots, fileStatuses) = found
+            let (any, initialized, roots, fileStatuses) = found
             if any != hasConfiguration { hasConfiguration = any }
+            if initialized != isInitialized { isInitialized = initialized }
             if roots != self.roots { self.roots = roots }
             for (path, fileStatus) in fileStatuses {
                 var status = statuses[path] ?? RootStatus()
@@ -251,6 +262,25 @@ import os
             hasFoundRoots = true
             treeRevision += 1
         }
+    }
+
+    // MARK: AWS profile
+
+    /// The window's AWS profile changed: the states and workspace lists
+    /// read with the old credentials may belong to another account, or have
+    /// failed for want of access, so they are dropped and the shown root
+    /// reads them again with the new profile.
+    func profileChanged() {
+        loadTasks.values.forEach { $0.cancel() }
+        loadTasks = [:]
+        states = [:]
+        for path in statuses.keys {
+            statuses[path]?.workspaces = nil
+            statuses[path]?.workspaceError = nil
+        }
+        lastError = nil
+        rootOrWorkspaceChanged()
+        Task { await activate() }
     }
 
     // MARK: Pane

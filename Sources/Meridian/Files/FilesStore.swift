@@ -520,6 +520,13 @@ final class FilesStore {
         pasteboard.setString(text, forType: .string)
     }
 
+    /// Every file in the project (relative paths, ignored files left out),
+    /// from the same index the search uses: the Problems scan reads it to
+    /// find the YAML and JSON files to check.
+    func indexedFiles() async -> [String] {
+        await currentIndex().files
+    }
+
     /// The whole-project index, built on first use: git's file list in a
     /// repo, a walk of the folder otherwise.
     private func currentIndex() async -> FileIndex {
@@ -547,12 +554,13 @@ final class FilesStore {
     }
 
     /// Matches names in the index, keeps the best `filterLimit`, and lays
-    /// them out as a tree. With file types (ADR 0023) only files of those
-    /// types match, git-ignored ones included (dimmed); with types alone
-    /// every such file does, its type highlighted, up to `typeFilterLimit`.
+    /// them out as a tree. Loose git-ignored files match too, dimmed, as the
+    /// tree shows them. With file types (ADR 0023) only files of those
+    /// types match; with types alone every such file does, its type
+    /// highlighted, up to `typeFilterLimit`.
     nonisolated private static func filter(_ index: FileIndex, query: FileTypeQuery, visibility: FileVisibility) -> [FileRow] {
         var scored: [(path: String, score: Int, positions: [Int])] = []
-        let ignored = query.hasTypes ? ignoredFiles(of: query, visibility) : []
+        let ignored = ignoredFiles(of: query, visibility)
         func consider(_ path: String, isFile: Bool) {
             let name = name(of: path)
             if query.hasTypes && !(isFile && query.accepts(name)) { return }
@@ -578,12 +586,12 @@ final class FilesStore {
         return FileTree.filteredRows(matches: matches, folders: index.folders, ignored: ignored)
     }
 
-    /// Git-ignored files of the query's types that the index leaves out:
-    /// loose ones only, never those inside an ignored folder, and not ones
-    /// the excludes or hidden rules hide (ADR 0023).
+    /// Git-ignored files (of the query's types, if it has any) that the
+    /// index leaves out: loose ones only, never those inside an ignored
+    /// folder, and not ones the excludes or hidden rules hide (ADR 0023).
     nonisolated private static func ignoredFiles(of types: FileTypeQuery, _ visibility: FileVisibility) -> Set<String> {
         visibility.ignored.looseFiles.filter {
-            types.accepts(name(of: $0)) && visibility.shows($0, allowingIgnoredFile: true)
+            types.accepts(name(of: $0)) && visibility.shows($0)
         }
     }
 
@@ -603,6 +611,31 @@ final class FilesStore {
         guard let selection else { return }
         let parent = FileEntry.parent(of: selection)
         if !parent.isEmpty { self.selection = parent }
+    }
+
+    /// Collapses every folder in the tree (the root row's Collapse All).
+    /// Listings still in flight for folders other than the root are
+    /// cancelled; the folders list again when next expanded.
+    func collapseAll() {
+        for (path, task) in loads where !path.isEmpty {
+            task.cancel()
+            loads.removeValue(forKey: path)
+        }
+        tree.collapseAll()
+        publish()
+    }
+
+    /// Lists every loaded folder again and re-reads git's ignore rules (the
+    /// root row's Refresh), for changes FSEvents missed, such as on a
+    /// network volume.
+    func refreshAll() {
+        for folder in tree.listedFolders where loads[folder] == nil {
+            loads[folder] = Task { await load(folder) }
+        }
+        index = nil
+        onChange?()
+        if isGitRepository == true { refreshIgnored() }
+        if filterRows != nil || textResult != nil { scheduleFilter(immediately: true) }
     }
 
     /// Lists `folder` again now, after a file operation, without waiting for

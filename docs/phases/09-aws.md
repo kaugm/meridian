@@ -21,6 +21,11 @@ No menu bar extra (REQUIREMENTS).
 
 **Out:** browsing AWS resources (not a goal).
 
+> **Partly done by [ADR 0030](../decisions/0030-aws-profile-switcher-in-the-opentofu-pane.md):**
+> profile names are read (`AWSProfiles`, without types) and the OpenTofu
+> pane's workspace line has a profile switcher that sets the window's
+> profile, persists it and marks terminals stale.
+
 ## Tasks
 
 - [ ] INI reader for `~/.aws/config` (`[profile x]`, `[sso-session y]`,

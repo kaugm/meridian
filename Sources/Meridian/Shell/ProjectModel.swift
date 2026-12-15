@@ -1,5 +1,6 @@
 import AppKit
 import MeridianCore
+import MeridianFormats
 import MeridianTofu
 import os
 import SwiftUI
@@ -45,7 +46,6 @@ final class ProjectModel {
 
     let files: FilesStore
     let editor: EditorStore
-    // Empty until their phases; created here so the window's structure is final.
     let git = GitStore()
     let problems = ProblemsStore()
     let tofu = TofuStore()
@@ -95,7 +95,10 @@ final class ProjectModel {
         editor.analysisChanged = { [weak self] buffer in self?.updateProblems(of: buffer) }
         git.start(root: ref.url)
         // The work tree's changes reach git through the tree's FSEvents stream.
-        files.onChange = { [weak self] in self?.git.workTreeChanged() }
+        files.onChange = { [weak self] in
+            self?.git.workTreeChanged()
+            self?.scheduleProblemScan()
+        }
         // The text search reads unsaved tabs as they are, so a replace
         // finds what the editor shows (ADR 0027).
         files.unsavedTexts = { [weak self] in
@@ -106,7 +109,12 @@ final class ProjectModel {
         wireTofu(settings: settings)
         terminal.context = { [weak self] in self?.executionContext ?? ExecutionContext() }
         terminal.showPanel = { [weak self] in self?.showTerminal() }
-        terminal.hidePanel = { [weak self] in self?.state.terminalVisible = false }
+        // Closing the last tab goes back to the file tree rather than
+        // hiding the whole pane; a pane already hidden stays hidden.
+        terminal.hidePanel = { [weak self] in
+            guard let self, state.terminalVisible else { return }
+            show(.files)
+        }
         files.start(
             visibility: FileVisibility(
                 // Dotfiles always show (`.git` and `.DS_Store` never do).
@@ -117,6 +125,7 @@ final class ProjectModel {
             context: { [weak self] in self?.executionContext ?? ExecutionContext() }
         )
         trackOpenTabs()
+        scheduleProblemScan()
     }
 
     // MARK: OpenTofu
@@ -244,6 +253,63 @@ final class ProjectModel {
         if let old = problemPaths[buffer.id], old != buffer.path { problems.remove(old) }
         problemPaths[buffer.id] = buffer.path
         problems.set(buffer.diagnostics, for: buffer.path)
+        if buffer.analysis != nil {
+            // The live check replaces what the scan found on disk.
+            problems.set([], for: buffer.path, from: .scan)
+        } else if editor.buffer(for: buffer.path) == nil {
+            // The tab closed: the file on disk is what counts again.
+            scheduleProblemScan()
+        }
+    }
+
+    // MARK: Problem scan
+
+    /// The most YAML and JSON files the background scan checks, and the
+    /// largest it reads: the counts are a guide, not a linter run.
+    nonisolated static let scanFileLimit = 2_000
+    nonisolated static let scanSizeLimit = 2 * 1_048_576
+
+    @ObservationIgnored private var scanTask: Task<Void, Never>?
+
+    /// Checks every YAML and JSON file in the project (from the search
+    /// index, so ignored files are left out) off the main actor, and files
+    /// what it finds as `.scan` problems, so the status bar counts the
+    /// whole project, not only open tabs. Called when the window opens or
+    /// becomes active and when files change; repeated calls within half a
+    /// second collapse into one. State files are skipped: they are
+    /// written by tofu, not by hand, and can be large.
+    func scheduleProblemScan() {
+        scanTask?.cancel()
+        scanTask = Task { [weak self] in
+            try? await Task.sleep(for: .milliseconds(500))
+            guard let self, !Task.isCancelled else { return }
+            let root = ref.url
+            let files = await self.files.indexedFiles()
+            guard !Task.isCancelled else { return }
+            let candidates = files.lazy.filter { path in
+                let lower = path.lowercased()
+                return !lower.hasSuffix(".tfstate") && !lower.hasSuffix(".tfstate.backup")
+                    && DataFormat.detect(fileName: (path as NSString).lastPathComponent) != nil
+            }.prefix(Self.scanFileLimit)
+            let paths = Array(candidates)
+            let found = await Task.detached(priority: .utility) { () -> [String: [Diagnostic]] in
+                var found: [String: [Diagnostic]] = [:]
+                for path in paths {
+                    if Task.isCancelled { break }
+                    let url = root.appending(path: path)
+                    guard let format = DataFormat.detect(fileName: url.lastPathComponent),
+                          let size = try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize,
+                          size <= Self.scanSizeLimit,
+                          let contents = try? TextFile.read(url) else { continue }
+                    let diagnostics = format.analyze(contents.text).diagnostics
+                    if !diagnostics.isEmpty { found[path] = diagnostics }
+                }
+                return found
+            }.value
+            guard !Task.isCancelled else { return }
+            let open = Set(editor.tabs.compactMap { $0.analysis != nil ? $0.path : nil })
+            problems.replaceScan(found, skipping: open)
+        }
     }
 
     /// Format › Validate: checks the selected file now, then opens the
@@ -291,6 +357,7 @@ final class ProjectModel {
 
     /// Stops background work (file watchers, recovery) when the window closes.
     func close() {
+        scanTask?.cancel()
         files.stop()
         git.stop()
         tofu.stop()
@@ -378,6 +445,25 @@ final class ProjectModel {
         )
     }
 
+    /// The AWS profile this window's commands use, for the OpenTofu pane's
+    /// switcher: the chosen one, else the environment's or `default`.
+    var awsProfileName: String {
+        executionContext.awsProfile ?? AWSStore.environmentProfile
+    }
+
+    /// Switches this window's AWS profile; nil goes back to
+    /// `.meridian.toml`'s `[aws] profile` or the environment's. Only
+    /// processes Meridian starts from now on use it: running terminal tabs
+    /// keep theirs and show as stale (ADR 0004). OpenTofu drops what it read
+    /// with the old profile.
+    func selectAWSProfile(_ name: String?) {
+        let before = executionContext.awsProfile
+        state.awsProfile = name
+        guard executionContext.awsProfile != before else { return }
+        Self.log.info("AWS profile changed")
+        tofu.profileChanged()
+    }
+
     // MARK: Layout
 
     /// Whether the side pane on the right shows: it does while the mode's
@@ -395,11 +481,12 @@ final class ProjectModel {
         state.sidebarVisible && state.sidebarMode == .git
     }
 
-    /// Whether the pane's title row has an OpenTofu tab: in projects with
-    /// OpenTofu configuration, and whenever the mode shows (Command-3) so
-    /// what the pane shows always has a tab.
+    /// Whether the pane's title row has an OpenTofu tab: once `tofu init`
+    /// has run in the project (a `.terraform` folder or lock file), and
+    /// whenever the mode shows (Command-3) so what the pane shows always
+    /// has a tab.
     var showsTofuTab: Bool {
-        tofu.hasConfiguration || (state.sidebarVisible && state.sidebarMode == .tofu)
+        tofu.isInitialized || (state.sidebarVisible && state.sidebarMode == .tofu)
     }
 
     /// Fills the side pane with `mode`, in place of the terminal if that was

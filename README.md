@@ -19,8 +19,9 @@ popups for branches and sync. OpenTofu has its pane: root modules,
 workspaces (view in this window or switch the folder), `tofu init`, the
 state tree with a filter, a resource inspector with sensitive values
 masked, `tofu validate` problems in the editor, a `tofu fmt` preview, and
-plans in a structured view (never apply). AWS is a placeholder; actions for
-later phases are shown but disabled. Layout is remembered per project, a
+plans in a structured view (never apply), and the AWS profile those
+commands use, switched beside the workspace. Actions for later phases are
+shown but disabled. Layout is remembered per project, a
 project's `.meridian.toml` is read, and Settings (⌘,) has General, Editor,
 Terminal and Tools tabs.
 
@@ -92,7 +93,9 @@ right end and brings back what the pane last showed. A faint line runs
 under the editor's tabs and between the editor and the side pane.
 
 The thin status bar along the bottom holds the window's status, laid out
-like VS Code's, and has no mode icons. On the left: the Git branch, with
+like VS Code's, and has no mode icons. On the left, always shown: the Git
+branch (*null* in a folder that isn't a repository yet; click it to
+initialize one), with
 `*` when files changed, `+` when changes are staged and `!` for conflicts
 (click it for a popup with the branch's upstream, last commit and change
 counts, Show Source Control, Show History, Commit…, Switch Branch… (all
@@ -101,23 +104,24 @@ first), how the branch stands against its upstream
 (*↑ 2 ↓ 0*: commits to push and to pull, as of the last fetch; click it
 for Sync, Pull, Push and Fetch, which run in the background with their
 progress in the Git pane, or, for a
-branch with no upstream, the cloud icon offers to publish it), and the error and warning counts of the open YAML and JSON files
-(click them for the Problems list; each row jumps to its place). On the right:
-in projects with `.tf` or `.tofu` files the OpenTofu cube and workspace
-of the root shown in the OpenTofu pane (the folder's, or the viewed
-workspace in orange, plus *init needed* when it must be initialized), the AWS profile the
-window uses, or *default* when none is chosen (both only report), then, in a YAML file with several documents, the document the caret is in
-(*Deployment/api*; click it to jump to another), the caret position and the file's language
+branch with no upstream, the cloud icon offers to publish it), and the
+error and warning counts of every YAML and JSON file in the project
+(checked in the background, open tabs as you type) and the last
+`tofu validate` (click them for the Problems list; each row jumps to its
+place). On the right: in a YAML file with several documents, the document the caret is in
+(*Deployment/api*; click it to jump to another), the caret position (click it,
+or press ⌘L, to type `:line:column` and press Return to jump there) and the file's language
 (in Ayu's orange), indentation, encoding and line endings, all in the same text size.
+There is no OpenTofu or AWS item: the pane's OpenTofu tab appears once
+`tofu init` has run in the project (a `.terraform` folder or
+`.terraform.lock.hcl`).
 ⌘1–⌘3 still toggle the three modes.
 Above the editor's first line, in smaller, fainter text that scrolls
 away with the code, are the file's
 path within the project folder and who last edited the caret's line and when (from `git blame`, like VS Code; hover for
 the commit's date, summary and hash; edited lines read *Not committed
 yet*). Git and Tofu live in their panes: right-click a pane for its
-actions (the menu bar has no Git, Tofu or AWS menu). If AWS credential
-variables are set in Meridian's environment, the AWS profile in the
-status bar shows an orange dot; hover it for the explanation.
+actions (the menu bar has no Git, Tofu or AWS menu).
 
 ## Files
 
@@ -128,10 +132,12 @@ appear within about 200 ms, keeping what you had expanded. Each file shows
 an icon for its type and, at the right of its row, its size on disk.
 
 - **Hidden and ignored files**: dotfiles always show (`.git` and
-  `.DS_Store` never do). Inside a git repository, git-ignored files are
-  hidden, as are `.terraform`, `node_modules` and anything in
-  `.meridian.toml`'s `[files] exclude`; View › Show Ignored Files (also in
-  the tree's context menu) shows them dimmed, remembered per project.
+  `.DS_Store` never do). Inside a git repository, files git ignores one
+  by one (`.terraform.lock.hcl`, `*.tfvars`, `.env`) show dimmed;
+  git-ignored folders are hidden, as are `.terraform`, `node_modules` and
+  anything in `.meridian.toml`'s `[files] exclude`. View › Show Ignored
+  Files (also in the tree's context menu) shows those too, dimmed,
+  remembered per project.
 - **New File / New Folder**: the + at the right of the Explorer title, or
   ⌘N and ⇧⌘N; they go in the selected folder.
 - **Search** (the magnifying glass at the right end of the title bar):
@@ -143,7 +149,7 @@ an icon for its type and, at the right of its row, its size on disk.
     just the open folders, and shows matches with their folders in the
     Files pane. ↓ moves into the results. Add any file extension to narrow
     it: `.tf` alone shows every `.tf` file, `vpc .tf .tfvars` only those
-    types. Type searches also find git-ignored files such as
+    types. Searches also find git-ignored files such as
     `terraform.tfvars` (dimmed), but not ones inside ignored folders.
   - *Text* (⇧⌘F): lists the lines that contain the text, grouped by file,
     in the tree's place, with Match Case and Regular Expression toggles.
@@ -170,8 +176,10 @@ an icon for its type and, at the right of its row, its size on disk.
   Relative Path, New File… (⌘N), New Folder… (⇧⌘N), Rename… (⌘R), Move to
   Trash… (⌘⌫ in the tree). New files and folders go in the selected
   folder, or the selected file's folder. New, rename and trash can be
-  undone with ⌘Z. The pane has no buttons: everything is a shortcut or in
-  this menu.
+  undone with ⌘Z.
+- **Root row menu**: the ⋯ at the right of the project's root row holds
+  New File and New Folder (in the selected folder, or the root when
+  nothing is selected), Refresh, Collapse All and Reveal in Finder.
 - **Sticky folders**: as you scroll, the open folders that hold the rows
   at the top stay pinned above them, outermost first, so you can see
   where you are. Click one to scroll back to it; its chevron collapses
@@ -283,7 +291,8 @@ it; clicking the mode's name switches back.
   `TERM_PROGRAM` is `Meridian`.
 - Closing a tab, a window or the app while a program runs in a terminal
   asks first. When a shell exits (`exit`, ⌃D), its tab closes; closing
-  the last tab hides the pane, and showing it again starts a new shell. A
+  the last tab switches the pane back to the file tree, and showing the
+  terminal again starts a new shell. A
   shell that fails before its first prompt keeps its tab with the exit
   status, as does a command Meridian ran for you (SSO login, `tofu init`).
 
@@ -365,11 +374,18 @@ is a command you copy and run yourself.
   opens a menu. *View in This Window* reads another workspace through
   `TF_WORKSPACE` for Meridian's own commands only: the folder, its
   `.terraform/environment` and your terminals stay as they were, and the
-  name turns orange (also in the OpenTofu tab and the status bar).
+  name turns orange (also in the OpenTofu tab).
   *Switch Folder's Workspace* runs `tofu workspace select` after asking,
   since every shell in the folder follows. *New Workspace…* creates one
   (the folder stays on its workspace) and views it; *Delete Workspace…*
   asks you to type the name and never forces.
+- **AWS profile**: beside the workspace, `☁ default` shows the AWS
+  profile Meridian's commands use (tofu, and new terminal tabs) and opens
+  a menu of the profiles in `~/.aws/config` and `~/.aws/credentials`.
+  A profile chosen there is remembered for the project, shows in orange
+  and wins over `.meridian.toml`'s `[aws] profile`; *Use Project
+  Default* goes back. Switching reloads the state with the new profile;
+  running terminal tabs keep theirs and show *Started with …*.
 - **tofu init**: when a root isn't initialized, a provider in the lock
   file or a module isn't installed, or tofu asks for init, a banner offers
   *Run tofu init…*, which asks, then runs it in a terminal tab.
@@ -444,7 +460,7 @@ is a command you copy and run yourself.
 
 Shortcuts already reserved for later phases: ⌥⌘C (Commit…, focuses the message) and ⌥⌘X
 (pull) are listed in the Git pane's context menu, and ⌥⌘A
-(switch AWS profile), which Phase 09 places. Control and
+(switch AWS profile; for now switch it in the OpenTofu pane). Control and
 Option combinations are left to the terminal, except ⌃` (which would only
 send the same NUL as ⌃Space). Esc always goes to the program in the
 terminal.
@@ -470,7 +486,7 @@ exclude = ["dist", "*.tfstate.backup"]    # hidden from the file tree, like git-
 If the file has an error, a banner names the line and the window carries on
 without it; unknown keys get a warning. The file is read again when
 Meridian becomes the active app, or with File › Reload Project
-Configuration. A profile you pick in Meridian (Phase 09) wins over the
+Configuration. A profile you pick in the OpenTofu pane wins over the
 file's default and is remembered per project, along with the layout, in
 `~/Library/Application Support/Meridian/projects/`.
 

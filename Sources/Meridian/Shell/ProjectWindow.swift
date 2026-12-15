@@ -90,6 +90,7 @@ private struct ProjectWorkspace: View {
             project.reloadConfig()
             project.git.refresh()
             project.tofu.detect(root: project.ref.url)
+            project.scheduleProblemScan()
         }
     }
 

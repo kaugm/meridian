@@ -164,7 +164,9 @@ to dirty buffers.
   line, never descended into), refreshed after file changes. The built-in
   excludes (`.terraform`, `node_modules`) and `.meridian.toml`'s `[files]
   exclude` count as ignored too; `.git` and `.DS_Store` are never shown.
-  Dotfiles always show; View › Show Ignored Files (dimmed) is per project.
+  Dotfiles always show, and so do files git ignores one by one, outside
+  any ignored folder (`.terraform.lock.hcl`, `*.tfvars`), dimmed; View ›
+  Show Ignored Files (dimmed) reveals the rest and is per project.
 - Rows are indented per level, with no indent guide lines, and each has
   its icon (`FileIcon`: drawn outline folders, bundled Material Icon
   Theme SVGs for file types; ADR 0009). The
@@ -265,7 +267,8 @@ YAML gets a document item in the status bar.
   quoted) in a new tab and returns its exit status; the tab stays open.
 - A shell tab closes when its shell exits after reaching a prompt (or
   exits 0); one that fails earlier keeps its tab with the exit status.
-  Closing the last tab hides the pane; showing it again opens a shell.
+  Closing the last tab switches the pane back to the file tree; showing
+  the terminal again opens a shell.
 - Colors are ayu's ANSI palette, text and cursor colours on the window's
   background (`TerminalProfile`, ADR 0009), following light/dark mode;
   the cursor shape and blink come from Terminal.app's default profile.
@@ -318,6 +321,12 @@ YAML gets a document item in the status bar.
   discard).
 
 ### AWS
+
+> **Built so far ([ADR 0030](decisions/0030-aws-profile-switcher-in-the-opentofu-pane.md)):**
+> `AWSProfiles` reads profile names (and `region`) from `~/.aws/config`
+> and section names from `credentials`; the OpenTofu pane's workspace
+> line has the profile switcher. The rest of this section is still the
+> plan.
 
 - An INI reader for `~/.aws/config` and section names in `credentials`.
   Profiles are typed as SSO, assume-role, static or process.

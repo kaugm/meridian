@@ -1,7 +1,6 @@
-/// Namespace for the MeridianAWS library: The AWS config reader, profile model, STS and SSO expiry (Phase 09).
-///
-/// This is a Phase 00 stub so the package layout from ARCHITECTURE §2 exists
-/// and builds; the real types arrive in the phase that owns the feature.
+/// Namespace for the MeridianAWS library: the AWS profile reader
+/// (`AWSProfiles`) behind the OpenTofu pane's profile switcher. Identity,
+/// SSO expiry and re-login (Phase 09) are not here yet.
 public enum MeridianAWS {
     /// The module's name, which the stub test checks so the target is linked and tested.
     public static let moduleName = "MeridianAWS"

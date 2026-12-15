@@ -319,9 +319,12 @@ public final class CodeEditorView: NSView, NSTextViewDelegate, @MainActor NSText
     /// recipe (a container that doesn't track, a horizontally resizable
     /// view) makes TextKit 2 lay out the whole document on every change:
     /// 4 s to open a 5 MB file and 450 ms per keystroke, measured.
+    /// While wrapping, a sideways trackpad swipe mustn't nudge the text
+    /// either, so horizontal elasticity is off.
     private func applyWrapping(_ wraps: Bool) {
         let huge = CGFloat.greatestFiniteMagnitude
         scrollView.hasHorizontalScroller = !wraps
+        scrollView.horizontalScrollElasticity = wraps ? .none : .automatic
         textView.isHorizontallyResizable = false
         textView.maxSize = NSSize(width: huge, height: huge)
         textView.textContainer?.widthTracksTextView = true

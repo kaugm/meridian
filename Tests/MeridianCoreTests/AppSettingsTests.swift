@@ -16,12 +16,12 @@ import Testing
 
         let settings = AppSettings(defaults: defaults)
         settings.editorFontSize = 15
-        settings.wrapLines = true
+        settings.wrapLines = false
         settings.terminalShell = "/bin/bash"
 
         let reloaded = AppSettings(defaults: defaults)
         #expect(reloaded.editorFontSize == 15)
-        #expect(reloaded.wrapLines)
+        #expect(!reloaded.wrapLines)
         #expect(reloaded.terminalShell == "/bin/bash")
     }
 

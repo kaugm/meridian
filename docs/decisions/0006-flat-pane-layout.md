@@ -41,7 +41,10 @@ flat surface split by hairlines, like vtx's panes.
   one list (`MeridianCommands.actions(for:)`). The AWS credential warning
   (ADR 0004) moved from the toolbar to the top of the AWS pane, with an
   orange dot on the AWS mode icon so it stays in sight.
-- The Files pane has no buttons or footer. Dotfiles always show (the
+- The Files pane has no footer, and no buttons except an ellipsis on
+  the project root row, always shown, whose menu holds New File, New
+  Folder, Refresh, Collapse All and Reveal in Finder (amended
+  2026-12-14). Dotfiles always show (the
   per-project Show Hidden Files toggle is gone; `.git` and `.DS_Store`
   stay hidden); Show Ignored Files is in the View menu and the tree's
   context menu. File operations are shortcuts: New File (Command-N), New

@@ -478,14 +478,22 @@ final class EditorStore {
     /// Go › Go to Line (Command-L).
     func showGoToLine() {
         guard selected?.content == .text else { return }
+        if goToLinePopup?() == true { return }
         isGoToLinePresented = true
     }
 
+    /// Opens the status bar's Go to Line popup over the caret item; set
+    /// by the status bar. Returns false when the item isn't on screen, and
+    /// the alert opens instead.
+    @ObservationIgnored var goToLinePopup: (() -> Bool)?
+
     /// Moves the caret to "line" or "line:column" in the selected tab.
+    /// Leading colons are allowed, so ":12:5" and "12:5" both work.
     func goTo(_ input: String) {
         let parts = input.split(separator: ":").compactMap { Int($0.trimmingCharacters(in: .whitespaces)) }
         guard let line = parts.first, let view = selected?.editorView else { return }
         view.goTo(line: line, column: parts.count > 1 ? parts[1] : 1)
+        view.focus()
     }
 
     // MARK: Alerts

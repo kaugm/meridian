@@ -86,6 +86,7 @@ Sources/
                          Go to Key (KeyFinder), JSON inspector
     Terminal/            TerminalStore, TerminalSession (SwiftTerm view), panel, TerminalProfile
     Git/                 GitStore, Source Control pane, history, branches, diff view, status bar Git popups
+    AWS/                 AWSStore (profiles for the OpenTofu pane's profile switcher)
     Tofu/                TofuStore, OpenTofu pane, state outline, resource inspector, State search results,
                          validate/fmt (TofuStore+Checks, fmt preview), plan sheet, session and plan view
     Debug/               notification smoke test, exec check, file tree, editor and terminal benchmarks
@@ -103,7 +104,7 @@ Sources/
   MeridianTofu/          root detection, init check, workspaces, TofuState index + search, SensitiveMask,
                          source locator, validate/fmt parsers, plan model + attribute diff, plan request,
                          TofuService (via Exec)
-  MeridianAWS/           stub (Phase 09 was skipped)
+  MeridianAWS/           AWSProfiles (profile names from ~/.aws; the rest of Phase 09 was skipped)
 Tests/                   one target per library (Swift Testing)
 Resources/               AppIcon.svg (source) and AppIcon.icns (generated)
 docs/                    REQUIREMENTS, ARCHITECTURE, decisions/ (ADRs), phases/

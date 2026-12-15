@@ -27,7 +27,8 @@ final class TerminalStore {
     @ObservationIgnored weak var window: NSWindow?
     /// Shows the terminal pane; set by `ProjectModel`.
     @ObservationIgnored var showPanel: () -> Void = {}
-    /// Hides the terminal pane once its last tab closes; set by `ProjectModel`.
+    /// Leaves the terminal once its last tab closes (the pane goes back to
+    /// the file tree); set by `ProjectModel`.
     @ObservationIgnored var hidePanel: () -> Void = {}
     /// The window's current scope; set by `ProjectModel`.
     @ObservationIgnored var context: () -> ExecutionContext = { ExecutionContext() }
@@ -154,8 +155,8 @@ final class TerminalStore {
         if let window { alert.beginSheetModal(for: window, completionHandler: handler) } else { handler(alert.runModal()) }
     }
 
-    /// Closes a tab, ending its process. Closing the last tab hides the
-    /// pane, so an empty pane is never left on screen; showing it again
+    /// Closes a tab, ending its process. Closing the last tab leaves the
+    /// terminal for the file tree, so an empty pane is never left on screen; showing it again
     /// opens a fresh shell (`focus()`).
     func close(_ session: TerminalSession) {
         guard let index = sessions.firstIndex(where: { $0.id == session.id }) else { return }

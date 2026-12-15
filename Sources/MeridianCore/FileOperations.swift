@@ -118,7 +118,7 @@ public struct FileIndex: Sendable {
             for entry in entries {
                 count += 1
                 let ignored = visibility.isIgnored(entry, parentIgnored: folderIgnored)
-                guard visibility.isVisible(entry, ignored: ignored) else { continue }
+                guard visibility.isVisible(entry, ignored: ignored, parentIgnored: folderIgnored) else { continue }
                 if entry.isDirectory {
                     folders.insert(entry.path)
                     // Don't follow symlinked folders: they can loop.

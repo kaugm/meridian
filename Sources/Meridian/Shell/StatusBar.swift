@@ -8,14 +8,14 @@ import SwiftUI
 /// The thin bar along the bottom of the window, laid out as VS Code's
 /// (ADR 0007). On the left the Git branch, how it stands against its
 /// upstream ("↑ 2 ↓ 0") and the project's error and warning counts, the
-/// first two opening Git popups (ADR 0024); on the right the OpenTofu workspace (in OpenTofu projects) and
-/// the AWS profile, then the caret and the file's
-/// language and format menus. It has no mode icons (ADR 0015): the branch
-/// popup opens the Git pane, the AWS profile is information only (ADR 0016), the
-/// pane's title row switches between the Explorer, OpenTofu and the
-/// terminal, and the search field and the pane's show/hide button are in
-/// the title bar. The file's path and who last
-/// edited the caret's line are above the editor's text (`BlameHeader`).
+/// first two opening Git popups (ADR 0024); they always show, with the
+/// branch reading "null" in a folder that isn't a Git repository yet. On
+/// the right the caret, which opens Go to Line, then the file's language
+/// and format menus. It shows no OpenTofu or AWS items: the OpenTofu tab
+/// appears in the pane's title row once `tofu init` has run. It has no
+/// mode icons (ADR 0015), and the search field and the pane's show/hide
+/// button are in the title bar. The file's path and who last edited the
+/// caret's line are above the editor's text (`BlameHeader`).
 struct StatusBar: View {
     let project: ProjectModel
     let app: AppModel
@@ -35,13 +35,11 @@ struct StatusBar: View {
             syncStatus
             ProblemCounts(project: project)
             Spacer(minLength: 8)
-            tofuWorkspace
-            awsProfile
             if let buffer = textBuffer {
                 if let documents = buffer.analysis?.documents, documents.count > 1 {
                     DocumentItem(buffer: buffer, documents: documents)
                 }
-                CaretStatus(buffer: buffer)
+                CaretStatus(buffer: buffer, editor: project.editor)
                 FormatMenus(buffer: buffer, settings: app.settings)
             }
         }
@@ -56,24 +54,39 @@ struct StatusBar: View {
     /// The checked-out branch, with VS Code's marks for local changes (`*`
     /// changed, `+` staged, `!` conflicts). A click opens the branch popup:
     /// the branch, its last commit and changes, Source Control, New
-    /// Branch…, and the branches to switch to (ADR 0024).
-    @ViewBuilder private var branch: some View {
-        if let head = project.git.head {
-            let git = project.git
-            StatusMenuButton(sections: { GitPopups.branchSections(git) },
-                             prepare: { await git.loadBranches() },
-                             anchor: git.branchAnchor) {
-                HStack(spacing: 4) {
-                    ModeGlyph.git.view.scaleEffect(0.8)
-                    Text(head.displayName + Self.changeMarks(git)).lineLimit(1)
-                    if git.isBusy {
-                        ProgressView().controlSize(.mini).scaleEffect(0.6).frame(width: 10, height: 10)
-                    }
+    /// Branch…, and the branches to switch to (ADR 0024). It always shows:
+    /// outside a Git repository the branch reads "null" and the popup
+    /// offers to initialize one.
+    private var branch: some View {
+        let git = project.git
+        return StatusMenuButton(sections: { git.head == nil ? Self.noRepositorySections(git) : GitPopups.branchSections(git) },
+                                prepare: { if git.head != nil { await git.loadBranches() } },
+                                anchor: git.branchAnchor) {
+            HStack(spacing: 4) {
+                ModeGlyph.git.view.scaleEffect(0.8)
+                Text((git.head?.displayName ?? "null") + Self.changeMarks(git)).lineLimit(1)
+                if git.isBusy {
+                    ProgressView().controlSize(.mini).scaleEffect(0.6).frame(width: 10, height: 10)
                 }
             }
-            .fixedSize()
-            .help(Self.branchHelp(head, git: git))
         }
+        .fixedSize()
+        .help(git.head.map { Self.branchHelp($0, git: git) }
+              ?? "This folder isn't a Git repository. Click to initialize one.")
+    }
+
+    /// The branch popup outside a repository: what is missing and how to
+    /// fix it.
+    private static func noRepositorySections(_ git: GitStore) -> [StatusMenuSection] {
+        [
+            StatusMenuSection(items: [.info("Not a Git repository", detail: "branch: null")]),
+            StatusMenuSection(items: [
+                StatusMenuItem(title: "Initialize Repository") {
+                    Task { await git.initializeRepository() }
+                },
+                StatusMenuItem(title: "Show Source Control") { git.showPane() },
+            ]),
+        ]
     }
 
     /// `*` for work tree changes, `+` for staged ones, `!` for conflicts.
@@ -85,90 +98,42 @@ struct StatusBar: View {
         return marks
     }
 
-    /// In projects with OpenTofu configuration, the cube and the workspace
-    /// the window's commands use in the OpenTofu pane's root: the folder's
-    /// selected one (`.terraform/environment`), or the workspace viewed
-    /// through `TF_WORKSPACE` in orange (ADR 0004), since terminals opened
-    /// earlier may be on another; "init needed" in orange when the root
-    /// must be initialized first (Phase 10). Like the AWS profile it only
-    /// reports (ADR 0016); the pane's OpenTofu tab opens the Tofu pane (ADR 0019).
-    @ViewBuilder private var tofuWorkspace: some View {
-        let tofu = project.tofu
-        if tofu.hasConfiguration {
-            let root = tofu.selectedRoot
-            let viewed = tofu.viewedWorkspace
-            let needsInit = root.map { tofu.status(of: $0).initStatus != .ready } ?? false
-            let name = root.map { tofu.workspace(of: $0) } ?? TofuWorkspaces.defaultName
-            HStack(spacing: 4) {
-                ModeGlyph.tofu.icon(size: 12)
-                Text(name)
-                    .lineLimit(1)
-                    .foregroundStyle(viewed == nil ? AnyShapeStyle(.secondary) : AnyShapeStyle(.orange))
-                if needsInit {
-                    Text("init needed").foregroundStyle(.orange).lineLimit(1)
-                }
-            }
-            .help(helpText(root: root, workspace: name, viewed: viewed != nil, needsInit: needsInit))
-            .accessibilityElement(children: .combine)
-        }
-    }
-
-    private func helpText(root: TofuRoot?, workspace: String, viewed: Bool, needsInit: Bool) -> String {
-        var text = root.map { "OpenTofu root \($0.displayName): " } ?? "OpenTofu: "
-        text += viewed ? "viewing workspace \(workspace) in this window through TF_WORKSPACE."
-                       : "workspace \(workspace)."
-        if needsInit { text += " It needs tofu init (see the OpenTofu pane)." }
-        return text
-    }
-
-    /// The AWS profile this window's commands and new terminals use, or
-    /// "default" when none is chosen (the AWS CLI then uses its default
-    /// profile). It only reports: clicking it leaves the side pane as it
-    /// is (ADR 0016). There is no AWS pane (ADR 0017).
-    private var awsProfile: some View {
-        let profile = project.executionContext.awsProfile
-        return HStack(spacing: 4) {
-            Image(systemName: "cloud")
-                .overlay(alignment: .topTrailing) {
-                    if !app.environmentCredentialNames.isEmpty {
-                        // ADR 0004: the warning stays in sight.
-                        Circle().fill(.orange).frame(width: 5, height: 5).offset(x: 3, y: -2)
-                    }
-                }
-            Text(profile ?? "default").lineLimit(1)
-        }
-        .help(app.environmentCredentialNames.isEmpty
-              ? (profile.map { "AWS profile \($0)" }
-                 ?? "No AWS profile chosen: the AWS CLI uses its default.")
-              : CredentialWarning.text(app))
-        .accessibilityElement(children: .combine)
-    }
-
     /// Commits to push and pull, "↑ 2 ↓ 0", VS Code's sync item. A click
     /// opens the sync popup: the upstream and the counts, then Sync, Pull,
     /// Push and Fetch, which run in the background with their progress in
     /// the Git pane (ADR 0025); a spinner shows here meanwhile. A branch
     /// with no upstream shows a cloud and offers to publish instead.
-    @ViewBuilder private var syncStatus: some View {
-        if let sync = project.git.sync {
-            let git = project.git
-            StatusMenuButton(sections: { GitPopups.syncSections(git) }) {
-                HStack(spacing: 4) {
-                    switch sync {
-                    case .tracking(_, let ahead, let behind):
-                        Text("↑ \(ahead) ↓ \(behind)").monospacedDigit()
-                    case .unpublished, .gone:
-                        Image(systemName: "icloud.and.arrow.up")
-                    }
-                    if git.isSyncing {
-                        ProgressView().controlSize(.mini).scaleEffect(0.6).frame(width: 10, height: 10)
-                    }
+    private var syncStatus: some View {
+        let git = project.git
+        let sync = git.sync
+        return StatusMenuButton(sections: { git.sync == nil ? Self.noUpstreamSections(git) : GitPopups.syncSections(git) }) {
+            HStack(spacing: 4) {
+                switch sync {
+                case .tracking(_, let ahead, let behind):
+                    Text("↑ \(ahead) ↓ \(behind)").monospacedDigit()
+                case .unpublished, .gone:
+                    Image(systemName: "icloud.and.arrow.up")
+                case nil:
+                    Text("↑ 0 ↓ 0").monospacedDigit()
+                }
+                if git.isSyncing {
+                    ProgressView().controlSize(.mini).scaleEffect(0.6).frame(width: 10, height: 10)
                 }
             }
-            .fixedSize()
-            .disabled(git.isSyncing)
-            .help(Self.syncHelp(sync, remote: git.publishRemote))
         }
+        .fixedSize()
+        .disabled(git.isSyncing)
+        .help(sync.map { Self.syncHelp($0, remote: git.publishRemote) }
+              ?? (git.head == nil ? "No Git repository, so nothing to push or pull."
+                                  : "Nothing to push or pull."))
+    }
+
+    /// The sync popup with no upstream to compare against (no repository,
+    /// or no commits yet).
+    private static func noUpstreamSections(_ git: GitStore) -> [StatusMenuSection] {
+        [StatusMenuSection(items: [
+            .info(git.head == nil ? "Not a Git repository" : "No upstream", detail: "0 to push · 0 to pull"),
+        ])]
     }
 
     private static func syncHelp(_ sync: GitSync, remote: String?) -> String {
@@ -193,8 +158,9 @@ struct StatusBar: View {
 
 /// The project's error and warning counts, VS Code's problems item. A
 /// click opens the Problems popup: each open file's problems, which jump
-/// to their place (ADR 0026). `ProblemsStore` holds them; YAML and JSON
-/// checks fill it now, `tofu validate` in Phase 11.
+/// to their place (ADR 0026). `ProblemsStore` holds them: open buffers'
+/// live checks, the background scan of every YAML and JSON file, and the
+/// last `tofu validate`.
 private struct ProblemCounts: View {
     let project: ProjectModel
 
@@ -215,7 +181,7 @@ private struct ProblemCounts: View {
         .fixedSize()
         .lineLimit(1)
         .help(problems.errorCount + problems.warningCount == 0
-              ? "No problems in the open YAML and JSON files"
+              ? "No problems in the project's YAML and JSON files"
               : "\(problems.errorCount) errors, \(problems.warningCount) warnings. Click to list them.")
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("\(problems.errorCount) errors, \(problems.warningCount) warnings")
@@ -230,7 +196,7 @@ private struct ProblemCounts: View {
     static func sections(_ project: ProjectModel) -> [StatusMenuSection] {
         let files = project.problems.files
         guard !files.isEmpty else {
-            return [StatusMenuSection(items: [.info("No problems", detail: "in open files and the last tofu validate")])]
+            return [StatusMenuSection(items: [.info("No problems", detail: "in YAML and JSON files and the last tofu validate")])]
         }
         var sections: [StatusMenuSection] = []
         var shown = 0
@@ -289,14 +255,26 @@ private struct DocumentItem: View {
     }
 }
 
-/// Caret position and selection length, and the large-file notice.
+/// Caret position and selection length, and the large-file notice. A
+/// click on the position opens Go to Line, a small popup above it that
+/// takes ":LINE:COLUMN" (or "LINE", "LINE:COLUMN") and moves the caret
+/// on Return; Command-L opens the same popup.
 private struct CaretStatus: View {
     let buffer: Buffer
+    let editor: EditorStore
+
+    @State private var anchor = StatusMenuAnchor()
 
     var body: some View {
         HStack(spacing: 14) {
-            Text("Ln \(buffer.cursor.line), Col \(buffer.cursor.column)")
-                .monospacedDigit()
+            Button {
+                open()
+            } label: {
+                Text("Ln \(buffer.cursor.line), Col \(buffer.cursor.column)")
+                    .monospacedDigit()
+            }
+            .background(StatusMenuAnchorView(anchor: anchor))
+            .help("Go to Line and Column (Command-L)")
             if buffer.cursor.selectionLength > 0 {
                 Text("\(buffer.cursor.selectionLength) selected").monospacedDigit()
             }
@@ -307,6 +285,52 @@ private struct CaretStatus: View {
             }
         }
         .lineLimit(1)
+        .onAppear { editor.goToLinePopup = { open() } }
+        .onDisappear { editor.goToLinePopup = nil }
+    }
+
+    /// Opens the popup; false when the item isn't in a window yet.
+    @discardableResult private func open() -> Bool {
+        guard let view = anchor.view, let window = view.window else { return false }
+        let editor = editor
+        let line = buffer.cursor.line
+        let column = buffer.cursor.column
+        StatusMenuPopup.present(id: GoToLinePopup.id, in: window, size: NSSize(width: 240, height: 58),
+                                placement: .statusBar(view), onClose: {}) {
+            GoToLinePopup(placeholder: ":\(line):\(column)") { input in
+                StatusMenuPopup.dismiss(id: GoToLinePopup.id)
+                editor.goTo(input)
+            }
+        }
+        return true
+    }
+}
+
+/// The Go to Line popup's content: one field that starts with ":", and a
+/// hint. Return jumps; Escape closes the popup.
+private struct GoToLinePopup: View {
+    static let id = "goToLine"
+
+    let placeholder: String
+    let submit: (String) -> Void
+
+    @State private var text = ":"
+    @FocusState private var focused: Bool
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            TextField(placeholder, text: $text)
+                .textFieldStyle(.plain)
+                .font(PaneStyle.chromeFont(size: StatusBar.fontSize + 1))
+                .focused($focused)
+                .onSubmit { submit(text) }
+            Text("Type :line:column and press Return")
+                .foregroundStyle(.secondary)
+        }
+        .padding(.horizontal, 10)
+        .padding(.vertical, 8)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .onAppear { DispatchQueue.main.async { focused = true } }
     }
 }
 

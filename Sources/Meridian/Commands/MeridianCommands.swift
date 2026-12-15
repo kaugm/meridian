@@ -16,7 +16,7 @@ enum MeridianCommands {
     // MARK: File
 
     static let openFolder = MeridianAction("file.open", "Open Folder…", systemImage: "folder",
-                                           shortcut: .init("o")) { $0.app.showOpenPanel() }
+                                           shortcut: .init("o")) { $0.app.showOpenPanel(replacing: $0.project?.ref) }
     static let save = MeridianAction(
         "file.save", "Save", shortcut: .init("s"),
         isEnabled: { $0.project?.editor.selected?.content == .text }
@@ -574,7 +574,7 @@ private struct StandardMenus: Commands {
             ActionMenuItem(MeridianCommands.openFolder, context)
             Menu("Open Recent") {
                 ForEach(app.recents.paths, id: \.self) { path in
-                    Button(ProjectRef.abbreviate(path)) { app.open(path: path) }
+                    Button(ProjectRef.abbreviate(path)) { app.open(path: path, replacing: project?.ref) }
                 }
                 Divider()
                 Button("Clear Menu") { app.clearRecents() }

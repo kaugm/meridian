@@ -101,7 +101,9 @@ struct TitleBar: View {
             .padding(.trailing, compact ? 0 : Self.horizontalPadding)
             .frame(maxHeight: .infinity)
         }
-        .scrollBounceBehavior(.basedOnSize)
+        // Bounce (and so any sideways movement) only once the tabs overflow;
+        // the modifier's default axis is vertical, which left this one free.
+        .scrollBounceBehavior(.basedOnSize, axes: .horizontal)
         .frame(maxWidth: compact ? compactWidth : .infinity, alignment: .leading)
     }
 }

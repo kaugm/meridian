@@ -293,12 +293,13 @@ private struct TerminalHost: NSViewRepresentable {
 }
 
 /// Holds one terminal view inset by a small margin, laid out on every
-/// resize. Setting the frame once from the container's bounds doesn't work:
+/// resize. The leading margin is wider so the first column doesn't sit
+/// against the pane's edge. Setting the frame once from the container's bounds doesn't work:
 /// the container starts out empty, and insetting an empty rect gives a null
 /// one whose infinite origin autoresizing never repairs, so the terminal
 /// never showed.
 private final class TerminalContainer: NSView {
-    private static let margin = NSSize(width: 6, height: 4)
+    private static let margin = NSEdgeInsets(top: 4, left: 12, bottom: 4, right: 6)
 
     /// Weak: the view belongs to its session and may move to a newer container.
     weak var terminal: NSView? {
@@ -318,9 +319,9 @@ private final class TerminalContainer: NSView {
         super.layout()
         guard let terminal, terminal.superview === self else { return }
         terminal.frame = NSRect(
-            x: Self.margin.width, y: Self.margin.height,
-            width: max(0, bounds.width - 2 * Self.margin.width),
-            height: max(0, bounds.height - 2 * Self.margin.height)
+            x: Self.margin.left, y: Self.margin.bottom,
+            width: max(0, bounds.width - Self.margin.left - Self.margin.right),
+            height: max(0, bounds.height - Self.margin.top - Self.margin.bottom)
         )
     }
 }

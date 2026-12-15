@@ -189,8 +189,26 @@ final class AppModel {
         open(LaunchRequest(path: path))
     }
 
-    /// File › Open Folder…: asks for a folder, then opens it.
-    func showOpenPanel() {
+    /// File › Open Recent and Open Folder…: opens the folder in place of the frontmost
+    /// project window, so picking a recent folder never adds a window. The
+    /// current window closes first, through its close guard; if the user
+    /// cancels that (unsaved changes), nothing opens.
+    /// `window` is the project window to replace; it defaults to the key
+    /// window, and Open Folder… passes the one that was key before its panel.
+    func open(path: String, replacing current: ProjectRef?, window: NSWindow? = NSApp.keyWindow) {
+        let target = ProjectRef.canonicalPath(path)
+        if let current, current.path != target, !openProjects.contains(where: { $0.path == target }),
+           let window {
+            window.performClose(nil)
+            guard !window.isVisible else { return }
+        }
+        open(path: path)
+    }
+
+    /// File › Open Folder…: asks for a folder, then opens it in place of
+    /// `current`'s window (see `open(path:replacing:window:)`).
+    func showOpenPanel(replacing current: ProjectRef? = nil) {
+        let window = NSApp.keyWindow
         let panel = NSOpenPanel()
         panel.canChooseDirectories = true
         panel.canChooseFiles = false
@@ -199,7 +217,7 @@ final class AppModel {
         panel.message = "Choose a project folder"
         panel.begin { [weak self] response in
             guard response == .OK, let url = panel.url else { return }
-            MainActor.assumeIsolated { self?.open(path: url.path) }
+            MainActor.assumeIsolated { self?.open(path: url.path, replacing: current, window: window) }
         }
     }
 

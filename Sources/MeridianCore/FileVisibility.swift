@@ -58,7 +58,8 @@ public struct IgnoredPaths: Equatable, Sendable {
 /// files, the built-in excludes and `.meridian.toml`'s `[files] exclude`.
 ///
 /// "Ignored" covers both git's rules and the excludes, and Show Ignored
-/// Files reveals them (dimmed). Outside a git repo the built-in excludes are
+/// Files reveals them (dimmed). Files git ignores one by one, outside any
+/// ignored folder, show dimmed either way (`isLooseIgnoredFile`). Outside a git repo the built-in excludes are
 /// what keeps `node_modules` and `.terraform` out of the way.
 public struct FileVisibility: Equatable, Sendable {
     /// Folders hidden as if ignored, in or out of a repo.
@@ -86,20 +87,29 @@ public struct FileVisibility: Equatable, Sendable {
         parentIgnored || ignored.contains(entry.path) || isExcluded(entry)
     }
 
-    /// Whether the tree lists `entry` at all.
-    public func isVisible(_ entry: FileEntry, ignored isIgnored: Bool) -> Bool {
+    /// Whether the tree lists `entry` at all. `parentIgnored` is whether
+    /// its folder is ignored, which decides whether an ignored file is a
+    /// loose one (shown anyway, dimmed) or part of an ignored folder.
+    public func isVisible(_ entry: FileEntry, ignored isIgnored: Bool, parentIgnored: Bool = false) -> Bool {
         if Self.alwaysHidden.contains(entry.name) { return false }
         if entry.isHidden && !showHidden { return false }
-        if isIgnored && !showIgnored { return false }
+        if isIgnored && !showIgnored && !isLooseIgnoredFile(entry, parentIgnored: parentIgnored) { return false }
         return true
     }
 
+    /// Whether git ignores `entry` as a file of its own: not a folder, not
+    /// inside an ignored folder and not hidden by the excludes. Infra repos
+    /// ignore files they still work with (`.terraform.lock.hcl`,
+    /// `*.tfvars`, `.env`), so the tree shows these dimmed even with Show
+    /// Ignored Files off; ignored folders (`.venv/`, `build/`) stay hidden,
+    /// which keeps vendored trees out of the way.
+    public func isLooseIgnoredFile(_ entry: FileEntry, parentIgnored: Bool) -> Bool {
+        !entry.isDirectory && !parentIgnored && ignored.contains(entry.path) && !isExcluded(entry)
+    }
+
     /// Whether the tree would show `path` (relative, every component
-    /// checked as the tree would on its way down). With
-    /// `allowingIgnoredFile`, git ignoring the last component itself is
-    /// overlooked, though its folders and the excludes still count: that is
-    /// how a file-type search shows loose ignored files (ADR 0023).
-    public func shows(_ path: String, allowingIgnoredFile: Bool = false) -> Bool {
+    /// checked as the tree would on its way down).
+    public func shows(_ path: String) -> Bool {
         var prefix = ""
         var ignored = false
         let components = path.split(separator: "/")
@@ -107,10 +117,9 @@ public struct FileVisibility: Equatable, Sendable {
             prefix = FileEntry.join(prefix, String(component))
             let isLast = offset == components.count - 1
             let entry = FileEntry(name: String(component), path: prefix, isDirectory: !isLast)
-            ignored = isLast && allowingIgnoredFile
-                ? ignored || isExcluded(entry)
-                : isIgnored(entry, parentIgnored: ignored)
-            if !isVisible(entry, ignored: ignored) { return false }
+            let parentIgnored = ignored
+            ignored = isIgnored(entry, parentIgnored: parentIgnored)
+            if !isVisible(entry, ignored: ignored, parentIgnored: parentIgnored) { return false }
         }
         return true
     }

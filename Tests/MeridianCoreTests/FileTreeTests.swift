@@ -113,14 +113,12 @@ import Testing
             ignored: IgnoredPaths(gitOutput: "infra/admin.auto.tfvars\0venv/\0"),
             excludes: FileVisibility.builtInExcludes + ["*.backup"])
         #expect(visibility.shows("infra/main.tf"))
-        #expect(!visibility.shows("infra/admin.auto.tfvars"))
+        // A loose ignored file shows, but not one in an ignored or excluded
+        // folder, nor an excluded file.
+        #expect(visibility.shows("infra/admin.auto.tfvars"))
+        #expect(!visibility.shows("venv/lib/site.py"))
         #expect(!visibility.shows("infra/.terraform/modules/vpc/main.tf"))
-        // A type search lets a loose ignored file through, but not one in an
-        // ignored or excluded folder, nor an excluded file.
-        #expect(visibility.shows("infra/admin.auto.tfvars", allowingIgnoredFile: true))
-        #expect(!visibility.shows("venv/lib/site.py", allowingIgnoredFile: true))
-        #expect(!visibility.shows("infra/.terraform/x.tf", allowingIgnoredFile: true))
-        #expect(!visibility.shows("state.tfstate.backup", allowingIgnoredFile: true))
+        #expect(!visibility.shows("state.tfstate.backup"))
     }
 
     @Test func hiddenAndIgnoredToggles() {
@@ -206,6 +204,24 @@ import Testing
         #expect(tree.listedFolders.sorted() == ["", "a"])
     }
 
+    @Test func collapseAllKeepsRootAndListings() {
+        var tree = FileTree()
+        tree.setChildren(entries("", dirs: ["a", "b"]), of: "")
+        tree.setExpanded("a", true)
+        tree.setChildren(entries("a", dirs: ["inner"]), of: "a")
+        tree.setExpanded("a/inner", true)
+        tree.setChildren(entries("a/inner", files: ["x"]), of: "a/inner")
+        tree.setExpanded("b", true) // still loading
+
+        tree.collapseAll()
+        #expect(tree.rows().map(\.path) == ["a", "b"])
+        #expect(tree.isExpanded(""))
+        #expect(!tree.isExpanded("a") && !tree.isExpanded("a/inner"))
+        #expect(tree.rows().allSatisfy { !$0.isLoading })
+        #expect(tree.listedFolders.sorted() == ["", "a", "a/inner"])
+        #expect(tree.needsListing("b"))
+    }
+
     @Test func hidesByVisibility() {
         var tree = FileTree(visibility: FileVisibility(ignored: IgnoredPaths(paths: ["dist"])))
         tree.setChildren(entries("", dirs: ["dist", "src"], files: [".env", "README.md"]), of: "")
@@ -215,6 +231,18 @@ import Testing
         let rows = tree.rows()
         #expect(rows.map(\.path) == ["dist", "src", ".env", "README.md"])
         #expect(rows[0].isIgnored)
+    }
+
+    @Test func showsLooseIgnoredFilesDimmed() {
+        let ignored = IgnoredPaths(gitOutput: "infra/.terraform.lock.hcl\0infra/.terraform/\0dist/\0")
+        var tree = FileTree(visibility: FileVisibility(showHidden: true, ignored: ignored))
+        tree.setChildren(entries("", dirs: ["dist", "infra"], files: []), of: "")
+        tree.setChildren(entries("infra", dirs: [".terraform"], files: [".terraform.lock.hcl", "main.tf"]), of: "infra")
+        tree.setChildren(entries("dist", dirs: [], files: ["app.js"]), of: "dist")
+        tree.setExpanded("infra", true)
+        let rows = tree.rows()
+        #expect(rows.map(\.path) == ["infra", "infra/.terraform.lock.hcl", "infra/main.tf"])
+        #expect(rows.map(\.isIgnored) == [false, true, false])
     }
 
     @Test func filteredRowsShowAncestorsInTreeOrder() {

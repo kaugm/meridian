@@ -6,8 +6,8 @@ import SwiftUI
 /// nothing else. The title bar's search field (`SearchField`, ADR 0015)
 /// filters the tree by name, or, in its Text scope, replaces the tree with
 /// the matching lines (`TextSearchResults`). Every file operation is a
-/// keyboard shortcut or a context-menu item, so the tree carries no
-/// buttons (ADR 0006, ADR 0007).
+/// keyboard shortcut or a context-menu item; the only button is the
+/// root row's ellipsis menu (ADR 0006, ADR 0007).
 ///
 /// The tree is an `NSTableView` of flat `FileRow`s (`FileTreeTable`, ADR
 /// 0005). Selection is by path, so it survives reloads; selecting previews,
@@ -48,10 +48,6 @@ struct FilesSidebar: View {
         errorAlert(trashConfirmation(namePrompt(view)))
     }
 
-    private var isPrompting: Binding<Bool> {
-        Binding(get: { files.namePrompt != nil }, set: { if !$0 { files.namePrompt = nil } })
-    }
-
     private var isConfirmingTrash: Binding<Bool> {
         Binding(get: { files.trashCandidate != nil }, set: { if !$0 { files.trashCandidate = nil } })
     }
@@ -60,11 +56,36 @@ struct FilesSidebar: View {
         Binding(get: { operationError != nil }, set: { if !$0 { operationError = nil } })
     }
 
+    /// The name prompt is a `StatusMenuPopup` above the status bar over the
+    /// side pane, in the status bar popups' look (ADR 0022), not a system
+    /// alert.
     private func namePrompt(_ view: some View) -> some View {
-        view.alert(files.namePrompt?.title ?? "", isPresented: isPrompting, presenting: files.namePrompt) { (current: FileNamePrompt) in
-            NamePromptFields(prompt: current) { name in commit(current, name: name) }
-        } message: { (current: FileNamePrompt) in
-            Text(current.message)
+        view.onChange(of: files.namePrompt?.id, initial: true) { old, _ in
+            showNamePrompt(replacing: old)
+        }
+    }
+
+    /// Opens the popup for the current prompt, or closes it once the prompt
+    /// is gone. Its id carries the prompt's, so a new prompt replaces an
+    /// open one; closing the old one only clears the prompt it showed.
+    private func showNamePrompt(replacing old: String?) {
+        guard let prompt = files.namePrompt else {
+            if let old { StatusMenuPopup.dismiss(id: NamePromptPopup.popupID(old)) }
+            return
+        }
+        guard let window = project.window else {
+            files.namePrompt = nil
+            return
+        }
+        let files = files
+        StatusMenuPopup.present(id: NamePromptPopup.popupID(prompt.id), in: window, size: NamePromptPopup.size,
+                                onClose: { if files.namePrompt?.id == prompt.id { files.namePrompt = nil } }) {
+            NamePromptPopup(prompt: prompt, folder: url(prompt.folder)) { name in
+                files.namePrompt = nil
+                commit(prompt, name: name)
+            } cancel: {
+                files.namePrompt = nil
+            }
         }
     }
 
@@ -105,7 +126,8 @@ struct FilesSidebar: View {
                 favoritesList
                 Divider()
             }
-            RootFolderRow(name: project.ref.name, path: project.ref.displayPath, menu: menu(for: ""))
+            RootFolderRow(name: project.ref.name, path: project.ref.displayPath, menu: menu(for: ""),
+                          context: context, moreMenu: rootMoreMenu)
             if let error = files.rootError {
                 ContentUnavailableView("Can’t Read Folder", systemImage: "exclamationmark.triangle",
                                        description: Text(error))
@@ -250,6 +272,26 @@ struct FilesSidebar: View {
         return items
     }
 
+    /// The root row's ellipsis menu: New File and New Folder (the File
+    /// menu's actions, so they go in the selected folder, or the root when
+    /// nothing is selected), then whole-tree actions that have no place on
+    /// a single row.
+    private func rootMoreMenu() -> [StatusMenuSection] {
+        let reveal = MeridianCommands.revealInFinder
+        let create = [MeridianCommands.newFile, MeridianCommands.newFolder].map { action in
+            StatusMenuItem(title: action.title(context), detail: action.shortcutDescription,
+                           isEnabled: action.enabled(in: context)) { action.perform(context) }
+        }
+        return [StatusMenuSection(items: create), StatusMenuSection(items: [
+            StatusMenuItem(title: "Refresh") { files.refreshAll() },
+            StatusMenuItem(title: "Collapse All", isEnabled: files.filterRows == nil) { files.collapseAll() },
+        ]), StatusMenuSection(items: [
+            StatusMenuItem(title: reveal.title(context), isEnabled: reveal.enabled(in: context)) {
+                reveal.perform(context)
+            },
+        ])]
+    }
+
     // MARK: Operations
 
     private func url(_ path: String) -> URL {
@@ -332,11 +374,21 @@ struct FilesSidebar: View {
 /// its contents (VS Code names the root the same way). It stays put while
 /// the tree scrolls under it. Its context menu is the one for the empty
 /// space below the rows, which acts on the project root.
+///
+/// At its right end an ellipsis opens a menu of New File, New Folder,
+/// Refresh, Collapse All and Reveal in Finder, as in VS Code's explorer
+/// header. It always shows, in the name's colour, so the menu is easy to
+/// find.
 private struct RootFolderRow: View {
     let name: String
     /// The full path, for the tooltip.
     let path: String
     let menu: [FileMenuItem]
+    let context: ActionContext
+    /// Built when the ellipsis menu opens, so its rows are current.
+    let moreMenu: @MainActor () -> [StatusMenuSection]
+
+    private static let ellipsisSize: CGFloat = 16
 
     @State private var hovering = false
 
@@ -351,11 +403,12 @@ private struct RootFolderRow: View {
                 .lineLimit(1)
                 .truncationMode(.middle)
             Spacer(minLength: 0)
+            moreButton
         }
         // Where a depth-zero row's chevron starts, so the icon sits over
         // the top-level rows' chevrons.
         .padding(.leading, FileCellView.inset)
-        .padding(.trailing, 12)
+        .padding(.trailing, 8)
         .frame(height: 24)
         .frame(maxWidth: .infinity)
         .background(hovering ? PaneStyle.hover : .clear)
@@ -377,8 +430,23 @@ private struct RootFolderRow: View {
             }
             return sections
         }
-        .accessibilityElement(children: .combine)
+        .accessibilityElement(children: .contain)
         .accessibilityAddTraits(.isHeader)
+    }
+
+    /// The ellipsis that opens `moreMenu` under it.
+    private var moreButton: some View {
+        StatusMenuButton(sections: moreMenu, dropsDown: true) {
+            Image(systemName: "ellipsis")
+                .resizable()
+                .scaledToFit()
+                .frame(width: Self.ellipsisSize, height: Self.ellipsisSize)
+                .contentShape(Rectangle())
+                .accessibilityLabel("More Actions")
+        }
+        .buttonStyle(.borderless)
+        .foregroundStyle(.primary)
+        .help("More Actions")
     }
 }
 
@@ -451,22 +519,98 @@ enum FileNamePrompt: Identifiable {
     }
 }
 
-/// The text field and buttons inside a name prompt's alert.
-private struct NamePromptFields: View {
-    let prompt: FileNamePrompt
-    let commit: (String) -> Void
-    @State private var name: String
+/// The name prompt's popup: a title row, where the item goes, the name
+/// field, and Cancel and Create (or Rename) at the foot, in the status bar
+/// popups' look (ADR 0022) like the Plan popup. A name that can't be used
+/// says why under the field and disables the main button, so the prompt
+/// stays open to fix it rather than ending in an error alert. Return
+/// confirms; Escape or a click outside cancels.
+private struct NamePromptPopup: View {
+    static let size = NSSize(width: 360, height: 150)
 
-    init(prompt: FileNamePrompt, commit: @escaping (String) -> Void) {
+    /// The popup's id for a prompt's id.
+    static func popupID(_ promptID: String) -> String { "file-name:" + promptID }
+
+    let prompt: FileNamePrompt
+    /// The folder the name goes in, to check the name against.
+    let folder: URL
+    let commit: (String) -> Void
+    let cancel: () -> Void
+
+    @State private var name: String
+    @FocusState private var fieldFocused: Bool
+
+    init(prompt: FileNamePrompt, folder: URL, commit: @escaping (String) -> Void, cancel: @escaping () -> Void) {
         self.prompt = prompt
+        self.folder = folder
         self.commit = commit
+        self.cancel = cancel
         _name = State(initialValue: prompt.initialName)
     }
 
+    /// Why the name can't be used; nil for a rename that keeps the name
+    /// (confirming it just closes the popup).
+    private var problem: FileOperations.NameProblem? {
+        if prompt.isRename, name.trimmingCharacters(in: .whitespaces) == prompt.initialName { return nil }
+        return FileOperations.validate(name, in: folder)
+    }
+
+    private var symbol: String {
+        switch prompt {
+        case .newFile: "doc.badge.plus"
+        case .newFolder: "folder.badge.plus"
+        case .rename: "pencil"
+        }
+    }
+
     var body: some View {
-        TextField("Name", text: $name)
-        Button(prompt.isRename ? "Rename" : "Create") { commit(name) }
-        Button("Cancel", role: .cancel) {}
+        VStack(alignment: .leading, spacing: 0) {
+            HStack(spacing: 8) {
+                Image(systemName: symbol).foregroundStyle(.secondary)
+                Text(prompt.title).lineLimit(1)
+                Spacer()
+            }
+            .padding(.horizontal, 14)
+            .frame(height: 30)
+            Hairline(color: PaneStyle.divider)
+            VStack(alignment: .leading, spacing: 6) {
+                Text(prompt.message)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+                TextField("Name", text: $name)
+                    .textFieldStyle(.plain)
+                    .focused($fieldFocused)
+                    .onSubmit(confirm)
+                    .padding(.horizontal, 6)
+                    .frame(height: 24)
+                    .background(RoundedRectangle(cornerRadius: 3).fill(PaneStyle.hover))
+                    .overlay(RoundedRectangle(cornerRadius: 3).strokeBorder(PaneStyle.separator, lineWidth: 1))
+                Text(problem.flatMap { $0 == .empty ? nil : $0.message } ?? " ")
+                    .foregroundStyle(Color(nsColor: Ayu.error.color))
+                    .lineLimit(1)
+            }
+            .padding(.horizontal, 14)
+            .padding(.vertical, 8)
+            Spacer(minLength: 0)
+            Hairline(color: PaneStyle.divider)
+            HStack(spacing: 6) {
+                Spacer()
+                Button("Cancel", action: cancel)
+                    .buttonStyle(PopupButtonStyle())
+                Button(prompt.isRename ? "Rename" : "Create", action: confirm)
+                    .buttonStyle(PopupButtonStyle(isProminent: true))
+                    .disabled(problem != nil)
+            }
+            .padding(.horizontal, 10)
+            .frame(height: 38)
+        }
+        .onAppear { DispatchQueue.main.async { fieldFocused = true } }
+    }
+
+    private func confirm() {
+        guard problem == nil else { return }
+        commit(name)
     }
 }
 

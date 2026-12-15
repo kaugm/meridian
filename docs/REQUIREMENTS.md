@@ -123,8 +123,10 @@ it disagrees with the brief, **this file wins**.
   field; in Text a replace row (Option-Command-F) drops down under it,
   over the editor, and replaces the matches across the project
   ([ADR 0027](decisions/0027-search-and-replace.md)). Dotfiles
-  always show. The pane has no buttons: file operations are keyboard
-  shortcuts (⌘N, ⇧⌘N, ⌘R, ⌘⌫) and context-menu items.
+  always show. File operations are keyboard shortcuts (⌘N, ⇧⌘N, ⌘R,
+  ⌘⌫) and context-menu items. The only button is an ellipsis at the
+  right of the project root row, always shown, whose menu holds New
+  File, New Folder, Refresh, Collapse All and Reveal in Finder.
 - Single-click previews a file (a preview tab, replaced on the next
   single-click). Double-click opens it as a permanent tab.
 - Previews for Markdown (rendered), JSON, YAML, HCL, plain text and other
@@ -161,11 +163,12 @@ it disagrees with the brief, **this file wins**.
 - The profile applies **only to processes Meridian starts**: its own
   commands *and* new sessions in the embedded terminal. It never touches the
   user's other shells or `~/.aws`.
-- **Remembered per project** and always visible: the profile in the
-  status bar. There is no AWS pane or AWS menu
-  ([ADR 0017](decisions/0017-scrolling-blame-and-no-aws-pane.md)); Phase
-  09 decides where choosing a profile, the account ID, SSO expiry and
-  re-login go (a menu on the status bar item is the likely place).
+- **Remembered per project** and visible in the OpenTofu pane, beside the workspace, with a menu of the profiles in
+  `~/.aws` to switch to
+  ([ADR 0030](decisions/0030-aws-profile-switcher-in-the-opentofu-pane.md)).
+  There is no AWS pane or AWS menu
+  ([ADR 0017](decisions/0017-scrolling-blame-and-no-aws-pane.md)); the
+  account ID, SSO expiry and re-login are for a later phase.
 - **No menu bar extra.** Meridian puts no icon in the menu bar;
   notifications warn before expiry.
 - Secrets are never read into the app's own values, displayed or logged.

@@ -90,7 +90,7 @@ final class StatusMenuAnchor {
 }
 
 /// A plain view under the button's label that reports itself to the anchor.
-private struct StatusMenuAnchorView: NSViewRepresentable {
+struct StatusMenuAnchorView: NSViewRepresentable {
     let anchor: StatusMenuAnchor
 
     func makeNSView(context: Context) -> NSView {

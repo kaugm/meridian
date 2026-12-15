@@ -134,6 +134,18 @@ public struct FileTree: Sendable {
         nodes[path] = node
     }
 
+    /// Collapses every folder but the root (the Files pane's Collapse All).
+    /// Listings are kept, so expanding a folder again shows it at once;
+    /// a folder still waiting for its first listing forgets that it was
+    /// loading, since the caller cancels the listing.
+    public mutating func collapseAll() {
+        for (path, var node) in nodes where !path.isEmpty && node.isExpanded {
+            node.isExpanded = false
+            node.isLoading = false
+            nodes[path] = node
+        }
+    }
+
     /// Clears the loading mark after a failed listing.
     public mutating func listingFailed(_ path: String) {
         guard var node = nodes[path] else { return }
@@ -169,7 +181,7 @@ public struct FileTree: Sendable {
         for childPath in children {
             guard let node = nodes[childPath] else { continue }
             let ignored = visibility.isIgnored(node.entry, parentIgnored: parentIgnored)
-            guard visibility.isVisible(node.entry, ignored: ignored) else { continue }
+            guard visibility.isVisible(node.entry, ignored: ignored, parentIgnored: parentIgnored) else { continue }
             rows.append(FileRow(
                 path: childPath,
                 name: node.entry.name,

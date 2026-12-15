@@ -1,4 +1,5 @@
 import AppKit
+import MeridianAWS
 import MeridianCore
 import MeridianTofu
 import SwiftUI
@@ -33,7 +34,7 @@ struct TofuPane: View {
             if !tofu.hasFoundRoots {
                 ProgressView().controlSize(.small).frame(maxHeight: .infinity)
             } else if let root = tofu.selectedRoot {
-                RootView(tofu: tofu, root: root, actions: ActionContext(app: app, project: project))
+                RootView(project: project, root: root, actions: ActionContext(app: app, project: project))
                     .task(id: tofu.key(for: root)) { await tofu.activate() }
             } else {
                 ContentUnavailableView {
@@ -51,15 +52,17 @@ struct TofuPane: View {
 
 /// One root: its lines, any failure, then the state.
 private struct RootView: View {
-    let tofu: TofuStore
+    let project: ProjectModel
     let root: TofuRoot
     let actions: ActionContext
+
+    private var tofu: TofuStore { project.tofu }
 
     var body: some View {
         let status = tofu.status(of: root)
         VStack(spacing: 0) {
             if tofu.roots.count > 1 { RootLine(tofu: tofu, root: root) }
-            WorkspaceLine(tofu: tofu, root: root)
+            WorkspaceLine(project: project, root: root)
             ChecksLine(tofu: tofu, root: root)
             if let reason = status.initStatus.reason {
                 InitBanner(reason: reason) { tofu.confirmInit(root) }
@@ -110,13 +113,16 @@ private struct RootLine: View {
     }
 }
 
-/// `◇ staging`: the workspace this window's commands use in the root, in
-/// orange while viewed through `TF_WORKSPACE` (ADR 0004). Its menu views
-/// a workspace, switches the folder's (after an alert), creates and
-/// deletes them.
+/// `◇ staging   ☁ dev`: the workspace this window's commands use in the
+/// root, in orange while viewed through `TF_WORKSPACE` (ADR 0004), then
+/// the AWS profile they use. The workspace's menu views a workspace,
+/// switches the folder's (after an alert), creates and deletes them; the
+/// profile's switches the window's profile (`AWSProfileButton`).
 private struct WorkspaceLine: View {
-    let tofu: TofuStore
+    let project: ProjectModel
     let root: TofuRoot
+
+    private var tofu: TofuStore { project.tofu }
 
     var body: some View {
         let status = tofu.status(of: root)
@@ -145,6 +151,8 @@ private struct WorkspaceLine: View {
             .help(viewed == nil
                   ? "Workspace \(status.folderWorkspace), selected for the folder"
                   : "Viewing \(viewed!) in this window through TF_WORKSPACE; the folder and its terminals stay on \(status.folderWorkspace)")
+            AWSProfileButton(project: project)
+                .padding(.leading, 8)
             Spacer(minLength: 0)
             if tofu.isBusy { ProgressView().controlSize(.mini) }
         }
@@ -181,6 +189,73 @@ private struct WorkspaceLine: View {
             StatusMenuItem(title: "New Workspace…") { tofu.promptNewWorkspace(in: root) },
             StatusMenuItem(title: "Reload Workspaces") { Task { await tofu.loadWorkspaces(root) } },
         ]))
+        return sections
+    }
+}
+
+/// `☁ dev ⌄`: the AWS profile this window's commands (tofu among them)
+/// run with, and a menu of the profiles in `~/.aws` to switch to. The
+/// name is orange while it was chosen for this window rather than coming
+/// from `.meridian.toml` or the environment. The menu re-reads the
+/// profile files each time it opens.
+private struct AWSProfileButton: View {
+    let project: ProjectModel
+
+    var body: some View {
+        let current = project.awsProfileName
+        let chosen = project.state.awsProfile != nil
+        StatusMenuButton(sections: { Self.sections(project: project, current: current) },
+                         prepare: { await project.aws.loadProfiles() },
+                         dropsDown: true) {
+            HStack(spacing: 6) {
+                Image(systemName: "cloud").foregroundStyle(.secondary)
+                Text(current)
+                    .lineLimit(1)
+                    .foregroundStyle(chosen ? AnyShapeStyle(PaneStyle.orange) : AnyShapeStyle(PaneStyle.text))
+                Image(systemName: "chevron.down").font(.system(size: 8, weight: .semibold)).foregroundStyle(.tertiary)
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .fixedSize()
+        .help(help(current: current, chosen: chosen))
+    }
+
+    private func help(current: String, chosen: Bool) -> String {
+        var text = chosen
+            ? "AWS profile \(current), chosen for this window: Meridian's commands and new terminal tabs use it"
+            : "AWS profile \(current), \(project.config.awsProfile != nil ? "from \(ProjectConfig.fileName)" : "the default")"
+        let credentials = AWSStore.environmentCredentialNames
+        if project.executionContext.awsProfile == nil, !credentials.isEmpty {
+            text += ". \(credentials.joined(separator: ", ")) in Meridian's environment take precedence until you choose a profile"
+        }
+        return text
+    }
+
+    /// The profiles, the current one checked, with their regions; then a
+    /// way back to the project's default once one was chosen here.
+    private static func sections(project: ProjectModel, current: String) -> [StatusMenuSection] {
+        var profiles = project.aws.profiles
+        if !profiles.contains(where: { $0.name == current }) {
+            profiles.insert(AWSProfile(name: current), at: 0)
+        }
+        var sections = [StatusMenuSection(title: "AWS Profile", items: profiles.map { profile in
+            StatusMenuItem(title: profile.name, detail: profile.region, isChecked: profile.name == current,
+                           key: "profile:" + profile.name) { project.selectAWSProfile(profile.name) }
+        })]
+        if project.aws.profiles.isEmpty {
+            sections.append(StatusMenuSection(items: [
+                .info("No profiles in ~/.aws/config"),
+            ]))
+        }
+        if project.state.awsProfile != nil {
+            let fallback = project.config.awsProfile ?? AWSStore.environmentProfile
+            sections.append(StatusMenuSection(items: [
+                StatusMenuItem(title: "Use Project Default", detail: fallback, key: "profile-default") {
+                    project.selectAWSProfile(nil)
+                },
+            ]))
+        }
         return sections
     }
 }
