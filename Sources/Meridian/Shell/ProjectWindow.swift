@@ -35,40 +35,33 @@ struct ProjectWindow: View {
     }
 }
 
-/// The window's layout (REQUIREMENTS, Window layout; ADR 0007): the editor
-/// column beside a single side pane on the right, then the status bar. The
-/// title bar is split along the same line: the editor's tabs over the
-/// editor, the pane's title over the pane. The pane holds either the
-/// current mode's content or the terminal, whichever was chosen last. One
-/// flat background throughout, with faint lines under the editor's tabs and
-/// between the editor and the pane (the draggable divider, ADR 0012) and a
-/// hairline above the status bar. The pane's width lives in `ProjectState`, so it comes back on
-/// relaunch.
+/// The window's layout (REQUIREMENTS, Window layout; ADR 0007, ADR 0035):
+/// the title bar with the editor's tabs across the whole window, the
+/// editor below it, and the single side pane floating over the editor's
+/// right side as a rounded card, then the status bar. The pane holds
+/// either the current mode's content or the terminal, whichever was chosen
+/// last. One flat background throughout, with a faint line under the tabs
+/// and a hairline above the status bar; the card's left edge is the
+/// draggable divider (ADR 0012). The pane's width lives in `ProjectState`,
+/// so it comes back on relaunch.
 private struct ProjectWorkspace: View {
     @Bindable var project: ProjectModel
     let app: AppModel
 
     /// The editor keeps at least this much width when the pane grows.
     private static let minEditorWidth: Double = 280
+    /// The gap between the floating pane card and the editor's edges.
+    private static let cardInset: CGFloat = 8
+    /// The height of the card's title row: shorter than the title bar,
+    /// since the row no longer sits in it.
+    private static let cardHeaderHeight: CGFloat = 40
+    private static let cardShape = RoundedRectangle(cornerRadius: 10, style: .continuous)
 
     var body: some View {
         GeometryReader { outer in
-            let titleHeight = TitleBar.height
             VStack(spacing: 0) {
-                GeometryReader { geometry in
-                    let range = Self.paneRange(total: geometry.size.width)
-                    HStack(spacing: 0) {
-                        editorColumn(systemHeight: outer.safeAreaInsets.top)
-                            .frame(maxWidth: .infinity, maxHeight: .infinity)
-                            .layoutPriority(1)
-                        if project.isSidePaneVisible {
-                            PaneSeparator(width: $project.state.paneWidth, range: range,
-                                          resizes: .trailing, label: "Side pane divider")
-                            SidePane(project: project, app: app, titleHeight: titleHeight)
-                                .frame(width: project.state.paneWidth.clamped(to: range))
-                        }
-                    }
-                }
+                editorColumn(systemHeight: outer.safeAreaInsets.top)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
                 Hairline()
                 StatusBar(project: project, app: app)
             }
@@ -98,22 +91,52 @@ private struct ProjectWorkspace: View {
         }
     }
 
-    /// The editor's tabs (after the traffic lights), a faint line under
-    /// them (ADR 0012), the configuration banner if any, and the editor.
+    /// The editor's tabs (after the traffic lights) with the line under
+    /// them drawn by the title bar itself, the configuration banner if any,
+    /// and the editor with the side pane card floating over it.
     private func editorColumn(systemHeight: CGFloat) -> some View {
         VStack(spacing: 0) {
             TitleBar(project: project, app: app, systemHeight: systemHeight)
                 // Above the editor, so the search's replace row can hang
                 // over it (ADR 0027).
                 .zIndex(1)
-            Hairline(color: PaneStyle.divider)
             if !project.configProblems.isEmpty && !project.configBannerDismissed {
                 ConfigBanner(project: project)
                 Hairline()
             }
-            EditorArea(project: project, settings: app.settings)
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            GeometryReader { geometry in
+                EditorArea(project: project, settings: app.settings)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .overlay(alignment: .trailing) {
+                        if project.isSidePaneVisible {
+                            paneCard(range: Self.paneRange(total: geometry.size.width - 2 * Self.cardInset))
+                        }
+                    }
+            }
         }
+    }
+
+    /// The side pane as a card floating over the editor (ADR 0035): the
+    /// flat background in a rounded shape with a faint border and a soft
+    /// shadow, inset from the editor's edges. Its left edge takes drags to
+    /// resize it, as the divider did.
+    private func paneCard(range: ClosedRange<Double>) -> some View {
+        SidePane(project: project, app: app, titleHeight: Self.cardHeaderHeight)
+            .frame(width: project.state.paneWidth.clamped(to: range))
+            // The content is clipped to the card, the terminal's AppKit view
+            // included; the shadow is drawn by the shape behind it.
+            .clipShape(Self.cardShape)
+            .background {
+                Self.cardShape
+                    .fill(PaneStyle.background)
+                    .shadow(color: .black.opacity(0.14), radius: 14, x: 0, y: 4)
+            }
+            .overlay { Self.cardShape.strokeBorder(PaneStyle.divider, lineWidth: 1) }
+            .overlay(alignment: .leading) {
+                PaneSeparator(width: $project.state.paneWidth, range: range,
+                              resizes: .trailing, label: "Side pane divider", color: .clear)
+            }
+            .padding(Self.cardInset)
     }
 
     /// The widths the side pane may take in a window `total` points wide:
@@ -139,9 +162,9 @@ struct Hairline: View {
 
 // MARK: - Side pane
 
-/// The one pane beside the editor, on the right: its title row, level with
-/// the editor's tabs in the title bar, over either the current mode's
-/// content (Files, Git or OpenTofu) or the terminal. Whichever shows fills
+/// The one pane, floating over the editor's right side as a card: its
+/// title row over either the current mode's content (Files, Git or
+/// OpenTofu) or the terminal. Whichever shows fills
 /// the pane; the title row switches between them (ADR 0015).
 private struct SidePane: View {
     let project: ProjectModel
@@ -151,8 +174,7 @@ private struct SidePane: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            // No line under the title row: the faint line under the title
-            // bar stops at the editor (ADR 0014).
+            // No line under the title row (ADR 0014).
             PaneHeader(project: project, app: app)
                 .frame(height: titleHeight)
             Group {
@@ -177,7 +199,7 @@ private struct SidePane: View {
     }
 }
 
-/// The side pane's title row, which sits in the title bar and switches
+/// The side pane's title row, at the top of the card, which switches
 /// what the pane shows (ADR 0015, ADR 0016, ADR 0017): always the
 /// Explorer first, then Source Control while the Git pane shows, then in
 /// OpenTofu projects an OpenTofu tab, then the terminal's tab switcher.
@@ -186,8 +208,7 @@ private struct SidePane: View {
 /// shows opens its tab menu (ADR 0011). At the far right is only the panel
 /// button that hides the whole pane: New File, New Folder and New Terminal
 /// Tab are in the File and View menus, the tree's context menu and the
-/// terminal's tab menu. The empty space between drags the window, like
-/// the rest of the title bar.
+/// terminal's tab menu.
 private struct PaneHeader: View {
     let project: ProjectModel
     let app: AppModel
@@ -211,10 +232,7 @@ private struct PaneHeader: View {
             }
             TerminalSwitcher(project: project, app: app, isSelected: terminal)
                 .layoutPriority(2)
-            // Only the empty space drags the window: a drag area under the
-            // buttons takes their clicks (`TitleBarBackground`).
-            TitleBarBackground(window: project.window)
-                .frame(minWidth: 8, maxWidth: .infinity, maxHeight: .infinity)
+            Spacer(minLength: 8)
             ActionButton(MeridianCommands.togglePane, context, iconSize: TitleBar.iconSize)
                 .buttonStyle(.borderless)
                 .foregroundStyle(TitleBar.iconColor)

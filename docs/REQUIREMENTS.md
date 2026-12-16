@@ -50,11 +50,15 @@ it disagrees with the brief, **this file wins**.
   or the terminal, whichever was chosen last, filling the pane's
   height. The terminal is never at the bottom of the window
   ([ADR 0007](decisions/0007-single-side-pane.md)).
+  It floats over the editor's right side as a rounded card
+  ([ADR 0035](decisions/0035-floating-pane-card-and-underlined-tabs.md)).
 - **Flat**: one background, not a translucent split view
-  ([ADR 0006](decisions/0006-flat-pane-layout.md)). Faint lines (sRGB
-  0.93 grey in light mode) run under the title bar and between the editor
-  and side pane, where the divider drags; a hairline sits above the status
-  bar ([ADR 0012](decisions/0012-title-bar-height-and-dividers.md)).
+  ([ADR 0006](decisions/0006-flat-pane-layout.md)). A faint line (sRGB
+  0.93 grey in light mode) runs under the title bar across 95 % of its
+  width, with the focused tab's stretch in orange (blue in dark mode); the
+  card's left edge drags to resize it; a hairline sits above the status
+  bar ([ADR 0012](decisions/0012-title-bar-height-and-dividers.md),
+  [ADR 0035](decisions/0035-floating-pane-card-and-underlined-tabs.md)).
 - **Theme**: ayu's colours throughout (Ayu Light for the Light theme,
   Ayu Dark for the Dark theme): background, text, accent, selection,
   syntax and terminal, Light taken from ayu-theme/vscode-ayu, Dark from

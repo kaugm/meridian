@@ -1,15 +1,16 @@
 import AppKit
 import SwiftUI
 
-/// The editor's part of the window's title bar, drawn by the window itself
-/// (the scene hides the system's): the editor's tabs after the traffic
-/// lights, on the same flat background as everything else (ADR 0007). The
-/// side pane's title row continues the title bar over the pane. Empty
-/// space drags the window, and a double-click there zooms or minimizes it
-/// as the system setting says. At its right end are the search control
-/// (`SearchField`, ADR 0015) and, while the side pane is hidden, the
-/// `sidebar.right` button that brings it back; with the pane showing, that
-/// button sits at the pane's top right instead.
+/// The window's title bar, drawn by the window itself (the scene hides the
+/// system's): the editor's tabs after the traffic lights, on the same flat
+/// background as everything else (ADR 0007), across the whole window; the
+/// side pane floats below it as a card (ADR 0035). A line runs under it,
+/// short of both ends, and the focused tab's stretch of that line is
+/// coloured. Empty space drags the window, and a double-click there zooms
+/// or minimizes it as the system setting says. At its right end are the
+/// search control (`SearchField`, ADR 0015) and, while the side pane is
+/// hidden, the `sidebar.right` button that brings it back; with the pane
+/// showing, that button sits at the card's top right instead.
 struct TitleBar: View {
     let project: ProjectModel
     let app: AppModel
@@ -65,6 +66,8 @@ struct TitleBar: View {
         .padding(.leading, systemHeight > 0 ? Self.trafficLightsWidth : Self.horizontalPadding)
         .frame(maxWidth: .infinity, alignment: .leading)
         .frame(height: Self.height)
+        // Behind the tabs, so the focused tab's underline covers its stretch.
+        .background(alignment: .bottom) { separator }
         .background { TitleBarBackground(window: project.window) }
         .background { TrafficLights(titleHeight: Self.height) }
         .animation(.easeOut(duration: 0.15), value: project.files.isSearchOpen)
@@ -73,6 +76,21 @@ struct TitleBar: View {
     /// Space after the search control and pane button, as at the pane's
     /// top right, so the two right-hand edges line up: Claude Code's 14.
     static let controlsPadding: CGFloat = 14
+
+    /// The share of the title bar's width the line under it spans, centred,
+    /// so it stops short of both window edges (ADR 0035).
+    private static let separatorWidthFraction: CGFloat = 0.95
+
+    /// The line under the title bar, one point high in `PaneStyle.divider`.
+    private var separator: some View {
+        GeometryReader { geometry in
+            PaneStyle.divider
+                .frame(width: (geometry.size.width * Self.separatorWidthFraction).rounded(), height: 1)
+                .frame(maxWidth: .infinity)
+        }
+        .frame(height: 1)
+        .allowsHitTesting(false)
+    }
 
     /// Space between tabs.
     private static let tabSpacing: CGFloat = 2
@@ -224,13 +242,13 @@ struct TitleBarBackground: View {
     }
 }
 
-/// One editor tab: the file's type icon and name. The selected tab sits on
-/// a rounded wash of the accent; the others have none and read as plain
-/// title bar text. Preview tabs are
-/// italic; a dot marks unsaved changes and turns into the close button on
-/// hover. A compact tab (while the search field is open) is the icon
-/// alone in a square, with the unsaved dot in its corner; its tooltip
-/// still names the file.
+/// One editor tab: the file's type icon, name and close button. The
+/// selected tab is underlined in `PaneStyle.tabHighlight` along the line
+/// under the title bar; the others are plain text (ADR 0035). Preview
+/// tabs are italic; a dot in place of the close button marks unsaved
+/// changes and turns back into it on hover. A compact tab (while the
+/// search field is open) is the icon alone in a square, with the unsaved
+/// dot in its corner; its tooltip still names the file.
 private struct EditorTab: View {
     let buffer: Buffer
     let isSelected: Bool
@@ -259,12 +277,8 @@ private struct EditorTab: View {
                     Circle().fill(.secondary).frame(width: 5, height: 5).offset(x: -4, y: 4)
                 }
             }
-            .background {
-                if isSelected {
-                    Self.shape.fill(PaneStyle.selectedTab)
-                }
-            }
             .contentShape(Self.shape)
+            .modifier(TabUnderline(isSelected: isSelected))
             .onTapGesture(count: 2, perform: keep)
             .onTapGesture(perform: select)
             .help(buffer.path)
@@ -286,12 +300,8 @@ private struct EditorTab: View {
         .padding(.leading, 8)
         .padding(.trailing, 4)
         .frame(height: TitleBar.itemHeight)
-        .background {
-            if isSelected {
-                Self.shape.fill(PaneStyle.selectedTab)
-            }
-        }
         .contentShape(Self.shape)
+        .modifier(TabUnderline(isSelected: isSelected))
         .onTapGesture(count: 2, perform: keep)
         .onTapGesture(perform: select)
         .onHover { hovering = $0 }
@@ -300,8 +310,8 @@ private struct EditorTab: View {
         .accessibilityAddTraits(isSelected ? [.isSelected, .isButton] : .isButton)
     }
 
-    /// The close button, a dot while there are unsaved changes. It keeps its
-    /// space when hidden so tabs don't shift on hover.
+    /// The close button, always shown; a dot while there are unsaved
+    /// changes, back to the cross on hover.
     private var closeButton: some View {
         Button(action: close) {
             Group {
@@ -315,8 +325,24 @@ private struct EditorTab: View {
         }
         .buttonStyle(.borderless)
         .foregroundStyle(.secondary)
-        .opacity(hovering || buffer.isDirty ? 1 : 0)
         .help(buffer.isDirty ? "Unsaved changes. Close Tab" : "Close Tab")
         .accessibilityLabel(buffer.isDirty ? "Close \(buffer.name), unsaved changes" : "Close \(buffer.name)")
+    }
+}
+
+/// Stretches a tab to the title bar's full height and, while it is the
+/// selected one, draws its one-point underline at the bottom, where it
+/// lies over the line under the title bar as a coloured stretch of it.
+private struct TabUnderline: ViewModifier {
+    let isSelected: Bool
+
+    func body(content: Content) -> some View {
+        content
+            .frame(maxHeight: .infinity)
+            .overlay(alignment: .bottom) {
+                if isSelected {
+                    PaneStyle.tabHighlight.frame(height: 1)
+                }
+            }
     }
 }

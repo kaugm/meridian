@@ -78,10 +78,12 @@ Settings › General › Theme picks Light (Ayu Light, the default) or Dark
 (Ayu Dark) for every window, whatever the system's appearance; the switch
 applies at once, editor, terminal and popups included.
 
-The title bar holds the editor's tabs over the editor, each the file's
-type icon and name with the selected one on a light wash, and the ‹
-command palette button at its right end (see Search). Over the side pane it holds the
-pane's switcher: the Explorer (the file tree), Source Control while the
+The title bar runs across the window and holds the editor's tabs, each
+the file's type icon, name and close button, with the focused one
+underlined in orange (blue in the Dark theme), and the ‹ command palette
+button at its right end (see Search). The side pane floats over the
+editor's right side as a rounded card; drag its left edge to resize it.
+The card's top row holds the pane's switcher: the Explorer (the file tree), Source Control while the
 Git pane shows, an OpenTofu tab in projects with `.tf` or `.tofu` files (showing the viewed
 workspace in orange, e.g. *OpenTofu · staging*, while the window views
 one), and the terminal's tab, named after its folder in full unless the
@@ -95,7 +97,7 @@ tree's context menu, new terminal tabs from ⌘T or the terminal tab's
 menu. The panel button at the pane's top right (⌃⌘S) hides
 the whole pane; while it is hidden the button sits at the title bar's
 right end and brings back what the pane last showed. A faint line runs
-under the editor's tabs and between the editor and the side pane.
+under the title bar, stopping short of both window edges.
 
 The thin status bar along the bottom holds the window's status, laid out
 like VS Code's, and has no mode icons. On the left, always shown: the Git

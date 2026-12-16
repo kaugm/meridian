@@ -79,6 +79,12 @@ enum PaneStyle {
     /// language name: brighter and redder than the gold `accent` in dark
     /// mode, so the file's language stands out from the grey items.
     static let orange = Color(nsColor: Ayu.keyword.color)
+    /// The underline that marks the focused editor tab, a stretch of the
+    /// line under the title bar: the status bar language name's orange in
+    /// light mode, ayu's blue (`entity.name`) in dark mode.
+    static let tabHighlight = Color(nsColor: NSColor(name: nil) { appearance in
+        appearance.isDark ? Ayu.rgba(Ayu.entity.dark) : Ayu.rgba(Ayu.keyword.light)
+    })
     /// The fill behind the selected editor or terminal tab.
     static let selectedTab = Color(nsColor: accentWashColor)
     /// Behind a row under the pointer in the side pane (tree rows, the
@@ -113,6 +119,9 @@ struct PaneSeparator: View {
     let range: ClosedRange<Double>
     let resizes: Side
     let label: String
+    /// The line's colour; `.clear` leaves only the grab area, for the edge
+    /// of the floating side pane card, which has its own border.
+    var color: Color = PaneStyle.divider
 
     /// How far either side of the line a drag starts.
     private static let grabRadius: CGFloat = 3
@@ -120,7 +129,7 @@ struct PaneSeparator: View {
     @State private var startWidth: Double?
 
     var body: some View {
-        PaneStyle.divider
+        color
             .frame(width: 1)
             .overlay {
                 Color.clear
