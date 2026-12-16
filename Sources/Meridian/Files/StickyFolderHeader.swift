@@ -62,7 +62,11 @@ final class StickyFolderRow: NSView {
     var onClick: (() -> Void)?
     var onMenu: (() -> NSMenu?)?
     var isSelected = false {
-        didSet { if isSelected != oldValue { needsDisplay = true } }
+        didSet {
+            guard isSelected != oldValue else { return }
+            cell.isActive = isSelected
+            needsDisplay = true
+        }
     }
     var isHovered = false {
         didSet { if isHovered != oldValue { needsDisplay = true } }

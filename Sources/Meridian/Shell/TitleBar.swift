@@ -1,16 +1,17 @@
 import AppKit
 import SwiftUI
 
-/// The window's title bar, drawn by the window itself (the scene hides the
-/// system's): the editor's tabs after the traffic lights, on the same flat
-/// background as everything else (ADR 0007), across the whole window; the
-/// side pane floats below it as a card (ADR 0035). A line runs under it,
-/// short of both ends, and the focused tab's stretch of that line is
-/// coloured. Empty space drags the window, and a double-click there zooms
-/// or minimizes it as the system setting says. At its right end are the
-/// search control (`SearchField`, ADR 0015) and, while the side pane is
-/// hidden, the `sidebar.right` button that brings it back; with the pane
-/// showing, that button sits at the card's top right instead.
+/// The editor's part of the window's title bar, drawn by the window itself
+/// (the scene hides the system's): the editor's tabs after the traffic
+/// lights, on the same flat background as everything else (ADR 0007). The
+/// side pane's title row continues it over the pane, at the same height
+/// and with the same line under it (ADR 0036). A faint line runs under the
+/// tabs, and the focused tab's stretch of it is coloured. Empty space
+/// drags the window, and a double-click there zooms or minimizes it as the
+/// system setting says. At its right end are the search control
+/// (`SearchField`, ADR 0015) and, while the side pane is hidden, the
+/// `sidebar.right` button that brings it back; with the pane showing, that
+/// button sits at the pane's top right instead.
 struct TitleBar: View {
     let project: ProjectModel
     let app: AppModel
@@ -77,19 +78,12 @@ struct TitleBar: View {
     /// top right, so the two right-hand edges line up: Claude Code's 14.
     static let controlsPadding: CGFloat = 14
 
-    /// The share of the title bar's width the line under it spans, centred,
-    /// so it stops short of both window edges (ADR 0035).
-    private static let separatorWidthFraction: CGFloat = 0.95
-
-    /// The line under the title bar, one point high in `PaneStyle.divider`.
+    /// The line under the title bar, one point high in `PaneStyle.divider`,
+    /// edge to edge, so it meets the line under the side pane's title row
+    /// at the divider (ADR 0036).
     private var separator: some View {
-        GeometryReader { geometry in
-            PaneStyle.divider
-                .frame(width: (geometry.size.width * Self.separatorWidthFraction).rounded(), height: 1)
-                .frame(maxWidth: .infinity)
-        }
-        .frame(height: 1)
-        .allowsHitTesting(false)
+        Hairline(color: PaneStyle.divider)
+            .allowsHitTesting(false)
     }
 
     /// Space between tabs.

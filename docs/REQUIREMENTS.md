@@ -46,24 +46,26 @@ it disagrees with the brief, **this file wins**.
 ## Window layout
 
 - **Editor** on the left, showing one file at a time.
-- **One side pane** on the right: the current mode (Files · Git · Tofu)
-  or the terminal, whichever was chosen last, filling the pane's
-  height. The terminal is never at the bottom of the window
-  ([ADR 0007](decisions/0007-single-side-pane.md)).
-  It floats over the editor's right side as a rounded card
-  ([ADR 0035](decisions/0035-floating-pane-card-and-underlined-tabs.md)).
+- **One side pane** on the right, flush with the editor: the current
+  mode (Files · Git · Tofu) at the top and the terminal under it, split by
+  a draggable hairline; either can be hidden and the other fills the
+  pane. The terminal is never at the bottom of the window
+  ([ADR 0007](decisions/0007-single-side-pane.md),
+  [ADR 0036](decisions/0036-flush-split-side-pane.md)).
 - **Flat**: one background, not a translucent split view
   ([ADR 0006](decisions/0006-flat-pane-layout.md)). A faint line (sRGB
-  0.93 grey in light mode) runs under the title bar across 95 % of its
-  width, with the focused tab's stretch in orange (blue in dark mode); the
-  card's left edge drags to resize it; a hairline sits above the status
-  bar ([ADR 0012](decisions/0012-title-bar-height-and-dividers.md),
-  [ADR 0035](decisions/0035-floating-pane-card-and-underlined-tabs.md)).
+  0.93 grey in light mode) runs under the title bar and the pane's title
+  row from edge to edge, with the focused tab's stretch in orange (blue in
+  dark mode); a one-point line of the same colour between the editor and
+  the pane drags to resize it; a hairline sits above the status bar
+  ([ADR 0012](decisions/0012-title-bar-height-and-dividers.md),
+  [ADR 0036](decisions/0036-flush-split-side-pane.md)).
 - **Theme**: ayu's colours throughout (Ayu Light for the Light theme,
   Ayu Dark for the Dark theme): background, text, accent, selection,
   syntax and terminal, Light taken from ayu-theme/vscode-ayu, Dark from
-  dempfi/ayu ([ADR 0034](decisions/0034-light-and-dark-theme-setting.md)). Plain outline folder icons and Material Icon
-  Theme file type icons in the tree and tabs
+  dempfi/ayu ([ADR 0034](decisions/0034-light-and-dark-theme-setting.md)). Plain outline folder icons in the tree and
+  Material Icon Theme file type icons in the tabs; the tree shows no file
+  type icons (ADR 0036)
   ([ADR 0008](decisions/0008-theme-and-file-icons.md),
   [ADR 0009](decisions/0009-ayu-theme-and-folder-icons.md)).
 - **Title bar**: the editor's tabs over the editor, then the ‹
@@ -75,25 +77,27 @@ it disagrees with the brief, **this file wins**.
   icon buttons all centred 22 points down, the close button 17 points
   from the left edge and 14 points after the last control
   ([ADR 0018](decisions/0018-claude-code-title-bar.md)).
-- **Pane switcher**: the pane's title row shows the Explorer, then
-  Source Control while the Git pane shows, then, in projects with OpenTofu
-  configuration, an OpenTofu tab (with the viewed workspace in orange
-  while `TF_WORKSPACE` is set), then the terminal's tab switcher (the
-  current tab with a menu of all tabs; no tab row of its own,
-  [ADR 0011](decisions/0011-terminal-tab-switcher.md)). The one showing
-  sits on the selected-tab wash; clicking another switches. The tree
-  starts with a row for the opened folder, and the row under the pointer
-  gets a light wash across the pane's full width. While the search field
-  is open the editor's tabs show only their icons and the field fills the
-  rest of the title bar (ADR 0019). The terminal
-  tab is as wide as its folder's name until the row runs out of room. At
-  the far right only the panel button (Claude Code's "SidebarRight"
-  glyph: a rounded window with a short bar inside near its right edge)
-  hides the whole pane; it moves to the title bar's right end while the
-  pane is hidden
+- **Pane switcher**: the pane's title row, 44 points high like the title
+  bar, shows `files`, then `git` while the Git pane shows, then, in
+  projects with OpenTofu configuration, `tofu` (with the viewed workspace
+  in orange while `TF_WORKSPACE` is set), in lowercase SF Mono; the one
+  showing is underlined like the focused editor tab
+  ([ADR 0036](decisions/0036-flush-split-side-pane.md)). The tree starts
+  with a row for the opened folder, and the row under the pointer gets a
+  light wash across the pane's full width. While the search field is open
+  the editor's tabs show only their icons and the field fills the rest of
+  the title bar (ADR 0019). At the far right only the panel button
+  (Claude Code's "SidebarRight" glyph: a rounded window with a short bar
+  inside near its right edge) hides the whole pane; it moves to the title
+  bar's right end while the pane is hidden
   ([ADR 0015](decisions/0015-pane-switcher-search-and-tofu-item.md),
   [ADR 0016](decisions/0016-tofu-tab-and-quiet-status-bar.md),
   [ADR 0017](decisions/0017-scrolling-blame-and-no-aws-pane.md)).
+- **Terminal**: no header, tab row or scroller; inset 16 points; with
+  several tabs a muted "2/3 ▾" in its top right margin opens the tab menu
+  ([ADR 0011](decisions/0011-terminal-tab-switcher.md), ADR 0036). An
+  optional minimal `❯` prompt in the underline colour (Settings ›
+  Terminal, on by default).
 - **Status bar**: a thin bar along the bottom holds the status, laid out
   as VS Code's, with no mode icons: the Git branch opens its pane; the
   OpenTofu workspace and AWS profile only report (left: Git branch,

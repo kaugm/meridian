@@ -79,12 +79,23 @@ enum PaneStyle {
     /// language name: brighter and redder than the gold `accent` in dark
     /// mode, so the file's language stands out from the grey items.
     static let orange = Color(nsColor: Ayu.keyword.color)
-    /// The underline that marks the focused editor tab, a stretch of the
-    /// line under the title bar: the status bar language name's orange in
-    /// light mode, ayu's blue (`entity.name`) in dark mode.
-    static let tabHighlight = Color(nsColor: NSColor(name: nil) { appearance in
+    /// The underline that marks the focused editor tab and the side
+    /// pane's showing view, a stretch of the line under the title bar: the
+    /// status bar language name's orange in light mode, ayu's blue
+    /// (`entity.name`) in dark mode. The terminal's minimal prompt is drawn
+    /// in it too (ADR 0036).
+    static let tabHighlightColor = NSColor(name: nil) { appearance in
         appearance.isDark ? Ayu.rgba(Ayu.entity.dark) : Ayu.rgba(Ayu.keyword.light)
-    })
+    }
+    static let tabHighlight = Color(nsColor: tabHighlightColor)
+
+    /// `tabHighlightColor` under `appearance` as `#RRGGBB`, for the
+    /// terminal's minimal prompt, which the shell draws in true colour.
+    static func promptColorHex(for appearance: NSAppearance) -> String {
+        let color = tabHighlightColor.resolved(for: appearance)
+        let channels = [color.redComponent, color.greenComponent, color.blueComponent]
+        return "#" + channels.map { String(format: "%02X", Int(($0 * 255).rounded())) }.joined()
+    }
     /// The fill behind the selected editor or terminal tab.
     static let selectedTab = Color(nsColor: accentWashColor)
     /// Behind a row under the pointer in the side pane (tree rows, the
@@ -119,8 +130,7 @@ struct PaneSeparator: View {
     let range: ClosedRange<Double>
     let resizes: Side
     let label: String
-    /// The line's colour; `.clear` leaves only the grab area, for the edge
-    /// of the floating side pane card, which has its own border.
+    /// The line's colour; `.clear` leaves only the grab area.
     var color: Color = PaneStyle.divider
 
     /// How far either side of the line a drag starts.
@@ -154,6 +164,52 @@ struct PaneSeparator: View {
                 width = (start + delta).clamped(to: range).rounded()
             }
             .onEnded { _ in startWidth = nil }
+    }
+}
+
+/// The draggable line between the side pane's mode content and the
+/// terminal under it (ADR 0036): one point in `PaneStyle.divider`, like
+/// the line between the editor and the pane, taking drags a few points
+/// either side of it with the row-resize pointer. It sets the terminal's
+/// share of the pane's height, which is saved with the project state, so
+/// the split keeps its proportions as the window resizes.
+struct PaneSplitter: View {
+    /// The terminal's share of `total`.
+    @Binding var fraction: Double
+    /// The height being split, the line excluded.
+    let total: CGFloat
+    /// The shares the terminal may take in that height.
+    let range: ClosedRange<Double>
+
+    private static let grabRadius: CGFloat = 3
+
+    @State private var startFraction: Double?
+
+    var body: some View {
+        PaneStyle.divider
+            .frame(height: 1)
+            .overlay {
+                Color.clear
+                    .frame(height: 1 + 2 * Self.grabRadius)
+                    .contentShape(Rectangle())
+                    .pointerStyle(.rowResize)
+                    .gesture(drag)
+            }
+            .zIndex(1)
+            .accessibilityElement()
+            .accessibilityLabel("Terminal divider")
+    }
+
+    private var drag: some Gesture {
+        DragGesture(minimumDistance: 1, coordinateSpace: .global)
+            .onChanged { value in
+                guard total > 0 else { return }
+                let start = startFraction ?? fraction.clamped(to: range)
+                startFraction = start
+                // Dragging up makes the terminal taller.
+                fraction = (start - Double(value.translation.height / total)).clamped(to: range)
+            }
+            .onEnded { _ in startFraction = nil }
     }
 }
 

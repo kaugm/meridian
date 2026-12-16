@@ -40,6 +40,20 @@ import Testing
         #expect(fish.environment["XDG_DATA_DIRS"] == "/tmp/meridian-integration/fish:/usr/local/share:/usr/share")
     }
 
+    /// The minimal prompt's colour reaches the shell only as `#RRGGBB`,
+    /// since the integration scripts splice it into the prompt (ADR 0036).
+    @Test func promptColorIsPassedOnlyWhenValid() {
+        func color(_ value: String?) -> String? {
+            ShellLaunch.interactiveShell("/bin/zsh", directory: "/repo", base: base, searchPath: "/usr/bin",
+                                         context: ExecutionContext(), promptColor: value,
+                                         integrationDirectory: integration).environment["MERIDIAN_PROMPT_COLOR"]
+        }
+        #expect(color("#22A4E6") == "#22A4E6")
+        #expect(color(nil) == nil)
+        #expect(color("#22A4E6; rm -rf ~") == nil)
+        #expect(color("22A4E6") == nil)
+    }
+
     @Test func commandsAreQuotedAndGetTheWorkspace() {
         let launch = ShellLaunch.command(["aws", "sso", "login", "--profile", "it's prod"], shell: "/bin/zsh",
                                          directory: "/repo", base: base, searchPath: "/usr/bin",

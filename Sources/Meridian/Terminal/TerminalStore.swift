@@ -68,8 +68,9 @@ final class TerminalStore {
                 // The shell still starts, without the directory reports.
             }
             let path = await Exec.shared.searchPath().joined(separator: ":")
+            let prompt = settings.terminalMinimalPrompt ? PaneStyle.promptColorHex(for: session.view.effectiveAppearance) : nil
             session.start(ShellLaunch.interactiveShell(shell, directory: folder, base: ProcessInfo.processInfo.environment,
-                                                       searchPath: path, context: context))
+                                                       searchPath: path, context: context, promptColor: prompt))
         }
         return session
     }

@@ -19,23 +19,29 @@ public struct ProjectState: Codable, Equatable, Sendable {
     }
 
     /// Default and limits for the width of the side pane on the right,
-    /// which holds either the current mode's content (Files, Git, OpenTofu) or the
-    /// terminal.
+    /// which holds the current mode's content (Files, Git, OpenTofu) over
+    /// the terminal (ADR 0036).
     public static let defaultPaneWidth: Double = 360
     public static let minPaneWidth: Double = 220
     public static let maxPaneWidth: Double = 900
+    /// Default and limits for the terminal's share of the side pane's
+    /// height while the mode's content shows above it (ADR 0036).
+    public static let defaultTerminalFraction: Double = 0.4
+    public static let terminalFractionRange: ClosedRange<Double> = 0.15...0.85
 
     /// The project folder this state belongs to, kept for debugging (the
     /// file name is only a hash).
     public var path: String
     public var sidebarMode: SidebarMode
-    /// Whether the side pane shows the mode's content. At most one of this
-    /// and `terminalVisible` is true: each fills the whole pane (ADR 0007).
+    /// Whether the side pane shows the mode's content, at its top.
     public var sidebarVisible: Bool
-    /// Whether the side pane shows the terminal.
+    /// Whether the side pane shows the terminal, under the mode's content
+    /// or, with that hidden, filling the pane (ADR 0036).
     public var terminalVisible: Bool
     /// The side pane's width; it shows when either is visible.
     public var paneWidth: Double
+    /// The terminal's share of the pane's height while both show.
+    public var terminalFraction: Double
     /// The profile picked for this project, overriding `.meridian.toml`'s default.
     public var awsProfile: String?
     /// The tofu workspace viewed in each root module (`TF_WORKSPACE`, ADR
@@ -61,6 +67,7 @@ public struct ProjectState: Codable, Equatable, Sendable {
         sidebarVisible: Bool = true,
         terminalVisible: Bool = false,
         paneWidth: Double = ProjectState.defaultPaneWidth,
+        terminalFraction: Double = ProjectState.defaultTerminalFraction,
         awsProfile: String? = nil,
         tofuWorkspaces: [String: String] = [:],
         tofuRoot: String? = nil,
@@ -71,9 +78,10 @@ public struct ProjectState: Codable, Equatable, Sendable {
     ) {
         self.path = path
         self.sidebarMode = sidebarMode
-        self.sidebarVisible = sidebarVisible && !terminalVisible
+        self.sidebarVisible = sidebarVisible
         self.terminalVisible = terminalVisible
         self.paneWidth = paneWidth
+        self.terminalFraction = terminalFraction
         self.awsProfile = awsProfile
         self.tofuWorkspaces = tofuWorkspaces
         self.tofuRoot = tofuRoot
@@ -101,9 +109,12 @@ public struct ProjectState: Codable, Equatable, Sendable {
         paneWidth = try c.decodeIfPresent(Double.self, forKey: .paneWidth)
             ?? legacy.decodeIfPresent(Double.self, forKey: .terminalWidth)
             ?? defaults.paneWidth
-        // Builds before the terminal filled the pane could show both, one
-        // over the other; the terminal, the one opened last, wins.
-        if terminalVisible { sidebarVisible = false }
+        // Builds between ADR 0007 and ADR 0036 showed one or the other and
+        // never saved a fraction; builds before them saved one with the
+        // same meaning.
+        let fraction = try c.decodeIfPresent(Double.self, forKey: .terminalFraction) ?? defaults.terminalFraction
+        terminalFraction = min(max(fraction, Self.terminalFractionRange.lowerBound),
+                               Self.terminalFractionRange.upperBound)
         awsProfile = try c.decodeIfPresent(String.self, forKey: .awsProfile)
         tofuWorkspaces = try c.decodeIfPresent([String: String].self, forKey: .tofuWorkspaces) ?? [:]
         tofuRoot = try c.decodeIfPresent(String.self, forKey: .tofuRoot)

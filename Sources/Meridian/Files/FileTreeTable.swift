@@ -622,9 +622,12 @@ final class FileTableView: NSTableView, @MainActor QLPreviewPanelDataSource {
     }
 }
 
-/// One tree row: disclosure chevron, file type icon, name (with filter
-/// matches highlighted), small badges and, at the right edge, a file's
-/// size. Depth shows by indentation alone; there are no indent guide lines.
+/// One tree row (ADR 0036): disclosure chevron and folder icon for a
+/// folder, the name alone for a file (no file type icons), with filter
+/// matches highlighted, small badges, a file's size and, at the right
+/// edge, the git status letter in dim grey. Names are muted except the
+/// active row's, which is in the full text colour. Depth shows by
+/// indentation, with a faint one-point guide line per level.
 final class FileCellView: NSTableCellView {
     private let chevron = NSButton()
     private let icon = NSImageView()
@@ -638,6 +641,10 @@ final class FileCellView: NSTableCellView {
     private var gitStatus: GitFileStatus?
     private let spinner = NSProgressIndicator()
     private var leading: NSLayoutConstraint!
+    /// The name's leading edge: after the folder icon for a folder, where
+    /// the icon would be for a file.
+    private var labelAfterIcon: NSLayoutConstraint!
+    private var labelAfterChevron: NSLayoutConstraint!
     private var onToggle: (() -> Void)?
     private var row: FileRow?
 
@@ -647,12 +654,19 @@ final class FileCellView: NSTableCellView {
     static let inset: CGFloat = 10
     static let chevronWidth: CGFloat = 14
 
+    /// The row the tree shows as current (its selected row, which follows
+    /// the editor's tab): its name is in the full text colour, every
+    /// other name muted. Set by `FileRowView` and `StickyFolderRow`.
+    var isActive = false {
+        didSet { if isActive != oldValue { applyColors() } }
+    }
+
     override init(frame: NSRect) {
         super.init(frame: frame)
         chevron.isBordered = false
         chevron.bezelStyle = .inline
         chevron.imagePosition = .imageOnly
-        chevron.contentTintColor = .secondaryLabelColor
+        chevron.contentTintColor = .tertiaryLabelColor
         chevron.target = self
         chevron.action = #selector(toggle)
         chevron.setAccessibilityLabel("Expand")
@@ -675,7 +689,7 @@ final class FileCellView: NSTableCellView {
         sizeLabel.alignment = .right
         sizeLabel.setContentCompressionResistancePriority(.required, for: .horizontal)
         sizeLabel.setContentHuggingPriority(.required, for: .horizontal)
-        gitLabel.font = PaneStyle.chromeNSFont(size: 10.5, weight: .semibold)
+        gitLabel.font = PaneStyle.chromeNSFont(size: 10.5)
         gitLabel.alignment = .center
         gitLabel.setContentCompressionResistancePriority(.required, for: .horizontal)
         gitLabel.setContentHuggingPriority(.required, for: .horizontal)
@@ -685,6 +699,8 @@ final class FileCellView: NSTableCellView {
             addSubview(view)
         }
         leading = chevron.leadingAnchor.constraint(equalTo: leadingAnchor, constant: Self.inset)
+        labelAfterIcon = label.leadingAnchor.constraint(equalTo: icon.trailingAnchor, constant: 4)
+        labelAfterChevron = label.leadingAnchor.constraint(equalTo: chevron.trailingAnchor, constant: 3)
         label.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         NSLayoutConstraint.activate([
             leading,
@@ -695,15 +711,17 @@ final class FileCellView: NSTableCellView {
             icon.centerYAnchor.constraint(equalTo: centerYAnchor),
             icon.widthAnchor.constraint(equalToConstant: FileIcon.size),
             icon.heightAnchor.constraint(equalToConstant: FileIcon.size),
-            label.leadingAnchor.constraint(equalTo: icon.trailingAnchor, constant: 4),
+            labelAfterIcon,
             label.centerYAnchor.constraint(equalTo: centerYAnchor),
             badges.leadingAnchor.constraint(equalTo: label.trailingAnchor, constant: 4),
-            badges.trailingAnchor.constraint(lessThanOrEqualTo: gitLabel.leadingAnchor, constant: -4),
-            gitLabel.trailingAnchor.constraint(equalTo: sizeLabel.leadingAnchor, constant: -6),
-            gitLabel.firstBaselineAnchor.constraint(equalTo: label.firstBaselineAnchor),
+            badges.trailingAnchor.constraint(lessThanOrEqualTo: sizeLabel.leadingAnchor, constant: -4),
             badges.centerYAnchor.constraint(equalTo: centerYAnchor),
-            sizeLabel.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -8),
+            sizeLabel.trailingAnchor.constraint(equalTo: gitLabel.leadingAnchor, constant: -6),
             sizeLabel.firstBaselineAnchor.constraint(equalTo: label.firstBaselineAnchor),
+            // A fixed column, so the letters line up whether a row has one.
+            gitLabel.widthAnchor.constraint(equalToConstant: 10),
+            gitLabel.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -10),
+            gitLabel.firstBaselineAnchor.constraint(equalTo: label.firstBaselineAnchor),
         ])
     }
 
@@ -719,9 +737,14 @@ final class FileCellView: NSTableCellView {
         chevron.isHidden = !row.isDirectory
         chevron.image = NSImage(systemSymbolName: row.isExpanded ? "chevron.down" : "chevron.right",
                                 accessibilityDescription: row.isExpanded ? "Collapse" : "Expand")?
-            .withSymbolConfiguration(.init(pointSize: 9, weight: .semibold))
+            .withSymbolConfiguration(.init(pointSize: 8, weight: .medium))
 
-        icon.image = FileIcon.image(for: row.name, isDirectory: row.isDirectory, isExpanded: row.isExpanded)
+        // Folders keep their icon; files have none (ADR 0036).
+        icon.isHidden = !row.isDirectory
+        icon.image = row.isDirectory ? FileIcon.image(for: row.name, isDirectory: true, isExpanded: row.isExpanded) : nil
+        labelAfterIcon.isActive = row.isDirectory
+        labelAfterChevron.isActive = !row.isDirectory
+        needsDisplay = true
         applyColors()
         alphaValue = row.isIgnored ? 0.5 : 1
         toolTip = git.map { "\(row.path) — \($0.label)" } ?? row.path
@@ -740,6 +763,21 @@ final class FileCellView: NSTableCellView {
 
     @objc private func toggle() { onToggle?() }
 
+    /// The indent guides: a one-point line in `PaneStyle.dividerColor`
+    /// under each ancestor folder's chevron, top to bottom of the row, so
+    /// the lines of consecutive rows join up.
+    override func draw(_ dirtyRect: NSRect) {
+        super.draw(dirtyRect)
+        guard let row, row.depth > 0 else { return }
+        PaneStyle.dividerColor.setFill()
+        let scale = window?.backingScaleFactor ?? 2
+        for level in 0..<row.depth {
+            let x = Self.inset + CGFloat(level) * Self.indent + Self.chevronWidth / 2
+            let pixelX = (x * scale).rounded() / scale
+            NSRect(x: pixelX, y: 0, width: 1, height: bounds.height).fill()
+        }
+    }
+
     /// The table sets `.emphasized` on a selected row in a focused table;
     /// the attributed name doesn't follow it by itself, and accent-coloured
     /// matches would vanish into the accent-coloured highlight.
@@ -752,11 +790,9 @@ final class FileCellView: NSTableCellView {
         let emphasized = backgroundStyle == .emphasized
         // Bundled icons keep their own colours; the SF Symbol fallback is a template.
         icon.contentTintColor = icon.image?.isTemplate == true ? .secondaryLabelColor : nil
-        chevron.contentTintColor = emphasized ? .alternateSelectedControlTextColor : .secondaryLabelColor
-        label.attributedStringValue = Self.title(row, emphasized: emphasized,
-                                                 git: row.isDirectory ? nil : gitStatus)
-        gitLabel.textColor = emphasized ? .alternateSelectedControlTextColor
-                                        : gitStatus.map(GitStyle.color(for:)) ?? .clear
+        chevron.contentTintColor = emphasized ? .alternateSelectedControlTextColor : .tertiaryLabelColor
+        label.attributedStringValue = Self.title(row, emphasized: emphasized, isActive: isActive)
+        gitLabel.textColor = emphasized ? .alternateSelectedControlTextColor : .tertiaryLabelColor
         sizeLabel.textColor = emphasized ? .alternateSelectedControlTextColor : .tertiaryLabelColor
     }
 
@@ -782,14 +818,14 @@ final class FileCellView: NSTableCellView {
         return style
     }()
 
-    /// The name, with the filter's matched characters bold (and tinted,
-    /// unless the row is highlighted).
-    private static func title(_ row: FileRow, emphasized: Bool, git: GitFileStatus? = nil) -> NSAttributedString {
+    /// The name, muted unless the row is the active one, with the
+    /// filter's matched characters bold (and tinted, unless the row is
+    /// highlighted). Git status shows only as the letter at the row's end,
+    /// not in the name's colour (ADR 0036).
+    private static func title(_ row: FileRow, emphasized: Bool, isActive: Bool) -> NSAttributedString {
         let font = PaneStyle.chromeNSFont(size: 12)
-        // A changed file's name takes its status colour, as in VS Code; the
-        // letter beside it says which status, so colour isn't the only cue.
         let color: NSColor = emphasized ? .alternateSelectedControlTextColor
-                                        : git.map(GitStyle.color(for:)) ?? .labelColor
+                                        : isActive ? .labelColor : .secondaryLabelColor
         let text = NSMutableAttributedString(string: row.name, attributes: [
             .font: font, .foregroundColor: color, .paragraphStyle: paragraph,
         ])
@@ -816,6 +852,20 @@ final class FileCellView: NSTableCellView {
 final class FileRowView: NSTableRowView {
     var isHovered = false {
         didSet { if isHovered != oldValue { needsDisplay = true } }
+    }
+
+    /// The selected row's name is the one in the full text colour.
+    override var isSelected: Bool {
+        didSet { if isSelected != oldValue { updateCells() } }
+    }
+
+    override func didAddSubview(_ subview: NSView) {
+        super.didAddSubview(subview)
+        (subview as? FileCellView)?.isActive = isSelected
+    }
+
+    private func updateCells() {
+        for case let cell as FileCellView in subviews { cell.isActive = isSelected }
     }
 
     override func drawBackground(in dirtyRect: NSRect) {

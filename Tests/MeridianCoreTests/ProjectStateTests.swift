@@ -24,6 +24,7 @@ import Testing
         state.sidebarVisible = false
         state.terminalVisible = true
         state.paneWidth = 333
+        state.terminalFraction = 0.55
         state.awsProfile = "dev"
         state.openFiles = ["main.tf", "/etc/hosts"]
         state.selectedFile = "main.tf"
@@ -71,16 +72,26 @@ import Testing
         let json = #"{"path":"/p","bottomPanelVisible":true,"bottomPanelHeight":150}"#
         let state = try JSONDecoder().decode(ProjectState.self, from: Data(json.utf8))
         #expect(state.terminalVisible)
-        #expect(!state.sidebarVisible)
+        #expect(state.sidebarVisible)
         #expect(state.paneWidth == ProjectState.defaultPaneWidth)
     }
 
-    @Test func terminalAndModeNeverShowTogether() throws {
+    /// The mode's content and the terminal share the pane (ADR 0036).
+    @Test func terminalAndModeShowTogether() throws {
         let json = #"{"path":"/p","sidebarVisible":true,"terminalVisible":true,"terminalFraction":0.3}"#
         let state = try JSONDecoder().decode(ProjectState.self, from: Data(json.utf8))
         #expect(state.terminalVisible)
-        #expect(!state.sidebarVisible)
-        #expect(!ProjectState(path: "/p", terminalVisible: true).sidebarVisible)
+        #expect(state.sidebarVisible)
+        #expect(state.terminalFraction == 0.3)
+        #expect(ProjectState(path: "/p", terminalVisible: true).sidebarVisible)
+    }
+
+    @Test func terminalFractionIsClamped() throws {
+        let json = #"{"path":"/p","terminalFraction":2}"#
+        let state = try JSONDecoder().decode(ProjectState.self, from: Data(json.utf8))
+        #expect(state.terminalFraction == ProjectState.terminalFractionRange.upperBound)
+        let missing = try JSONDecoder().decode(ProjectState.self, from: Data(#"{"path":"/p"}"#.utf8))
+        #expect(missing.terminalFraction == ProjectState.defaultTerminalFraction)
     }
 
     @Test func terminalWidthBecomesThePaneWidth() throws {

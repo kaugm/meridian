@@ -18,6 +18,12 @@ import Foundation
 ///
 /// The environment comes from the window's `ExecutionContext` (ADR 0004):
 /// the AWS profile applies, credential variables go.
+///
+/// With a prompt colour (Settings › Terminal › Minimal prompt, ADR 0036),
+/// zsh and bash show a single `❯` in that colour in place of the user's
+/// prompt, set once their startup files have run; zsh turns it red after
+/// a failed command. A prompt framework that redraws the prompt itself
+/// (Powerlevel10k, Starship) still wins, and fish keeps its own prompt.
 public enum ShellLaunch {
     /// What to hand to the pseudo-terminal.
     public struct Launch: Equatable, Sendable {
@@ -79,18 +85,22 @@ public enum ShellLaunch {
     ///     found even before the user's startup files run.
     ///   - context: the window's scope; the AWS profile applies. The viewed
     ///     tofu workspace does not: it is for Meridian's own commands only.
+    ///   - promptColor: `#RRGGBB` for the minimal `❯` prompt, or nil to
+    ///     leave the user's prompt alone.
     public static func interactiveShell(
         _ shell: String,
         directory: String,
         base: [String: String],
         searchPath: String,
         context: ExecutionContext,
+        promptColor: String? = nil,
         integrationDirectory: URL = ShellLaunch.directory
     ) -> Launch {
         let name = (shell as NSString).lastPathComponent
         let integration = integrationDirectory.path
         var env = environment(shell: shell, directory: directory, base: base, searchPath: searchPath,
                               context: ExecutionContext(awsProfile: context.awsProfile))
+        if let promptColor, isHexColor(promptColor) { env["MERIDIAN_PROMPT_COLOR"] = promptColor }
         var arguments: [String] = []
         var execName = "-" + name
         switch name {
@@ -156,6 +166,12 @@ public enum ShellLaunch {
             env["LANG"] = "en_US.UTF-8"
         }
         return env
+    }
+
+    /// Whether `value` is `#RRGGBB`, the only form the integration
+    /// scripts splice into a prompt.
+    static func isHexColor(_ value: String) -> Bool {
+        value.count == 7 && value.first == "#" && value.dropFirst().allSatisfy(\.isHexDigit)
     }
 
     /// Single-quotes `argument` for a POSIX shell (and fish), unless it is
@@ -226,6 +242,18 @@ public enum ShellLaunch {
     autoload -Uz add-zsh-hook
     add-zsh-hook chpwd _meridian_osc7
     add-zsh-hook precmd _meridian_osc7
+    # The minimal prompt: set at the first prompt, after .zshrc has set its
+    # own, then the hook removes itself.
+    # Meridian passes only #RRGGBB here (ShellLaunch.isHexColor).
+    if [[ -n "$MERIDIAN_PROMPT_COLOR" ]]; then
+      _meridian_prompt() {
+        PROMPT="%(?.%F{$MERIDIAN_PROMPT_COLOR}.%F{red})❯%f "
+        RPROMPT=""
+        unset MERIDIAN_PROMPT_COLOR
+        add-zsh-hook -d precmd _meridian_prompt
+      }
+      add-zsh-hook precmd _meridian_prompt
+    fi
     """#
 
     private static let bashRC = #"""
@@ -247,6 +275,12 @@ public enum ShellLaunch {
       printf '\e]7;file://%s%s\a' "$HOSTNAME" "$out"
     }
     PROMPT_COMMAND="_meridian_osc7${PROMPT_COMMAND:+;$PROMPT_COMMAND}"
+    # The minimal prompt, after the login files have set their own.
+    if [[ "$MERIDIAN_PROMPT_COLOR" =~ ^#[0-9A-Fa-f]{6}$ ]]; then
+      c="${MERIDIAN_PROMPT_COLOR:1}"
+      PS1="\[\e[38;2;$((16#${c:0:2}));$((16#${c:2:2}));$((16#${c:4:2}))m\]❯\[\e[0m\] "
+      unset c MERIDIAN_PROMPT_COLOR
+    fi
     """#
 
     private static let fishConf = #"""

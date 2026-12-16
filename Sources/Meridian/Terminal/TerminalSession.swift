@@ -245,6 +245,23 @@ final class TerminalSessionView: LocalProcessTerminalView {
         applyAppearance(font: font)
     }
 
+    // MARK: Scroller
+
+    /// The terminal shows no scroller, not even the overlay one that
+    /// flashes while scrolling (ADR 0036): SwiftTerm has no setting for
+    /// that, so its scroller and overlay knob are taken out as it adds
+    /// them (again whenever it re-stacks its views). Scrolling with the
+    /// trackpad or wheel still works; it never went through the scroller.
+    override func didAddSubview(_ subview: NSView) {
+        super.didAddSubview(subview)
+        guard subview is NSScroller || String(describing: type(of: subview)).hasSuffix("ScrollerIndicator") else { return }
+        // Not while AppKit is still adding it.
+        DispatchQueue.main.async { [weak subview, weak self] in
+            guard let subview, subview.superview === self else { return }
+            subview.removeFromSuperview()
+        }
+    }
+
     // MARK: Screens
 
     /// True while a full-screen program (vim, less, htop) owns the

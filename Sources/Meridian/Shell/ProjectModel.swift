@@ -113,11 +113,13 @@ final class ProjectModel {
         wireLint()
         terminal.context = { [weak self] in self?.executionContext ?? ExecutionContext() }
         terminal.showPanel = { [weak self] in self?.showTerminal() }
-        // Closing the last tab goes back to the file tree rather than
-        // hiding the whole pane; a pane already hidden stays hidden.
+        // Closing the last tab hides the terminal; the pane stays with
+        // the file tree rather than hiding, and a pane already hidden
+        // stays hidden.
         terminal.hidePanel = { [weak self] in
             guard let self, state.terminalVisible else { return }
-            show(.files)
+            self.state.terminalVisible = false
+            if !state.sidebarVisible { show(.files) }
         }
         files.start(
             visibility: FileVisibility(
@@ -593,21 +595,20 @@ final class ProjectModel {
     // MARK: Layout
 
     /// Whether the side pane on the right shows: it does while the mode's
-    /// content or the terminal does. Only one of them shows at a time, and
-    /// it fills the pane (ADR 0007).
+    /// content or the terminal does. With both, the mode's content is on
+    /// top and the terminal under it (ADR 0036).
     var isSidePaneVisible: Bool {
         state.sidebarVisible || state.terminalVisible
     }
 
-    /// Whether the pane's title row has a Source Control tab: only while
-    /// the Git pane shows (the status bar's branch, Command-2), so the
-    /// Explorer's tab is always the first and the file tree is one click
-    /// away (ADR 0017).
+    /// Whether the pane's title row has a `git` tab: only while the Git
+    /// pane shows (the status bar's branch, Command-2), so `files` is
+    /// always the first and the file tree is one click away (ADR 0017).
     var showsGitTab: Bool {
         state.sidebarVisible && state.sidebarMode == .git
     }
 
-    /// Whether the pane's title row has an OpenTofu tab: once `tofu init`
+    /// Whether the pane's title row has a `tofu` tab: once `tofu init`
     /// has run in the project (a `.terraform` folder or lock file), and
     /// whenever the mode shows (Command-3) so what the pane shows always
     /// has a tab.
@@ -615,22 +616,21 @@ final class ProjectModel {
         tofu.isInitialized || (state.sidebarVisible && state.sidebarMode == .tofu)
     }
 
-    /// Fills the side pane with `mode`, in place of the terminal if that was
-    /// showing.
+    /// Shows `mode` at the top of the side pane; the terminal under it
+    /// stays as it is.
     func show(_ mode: ProjectState.SidebarMode) {
         state.sidebarMode = mode
         state.sidebarVisible = true
-        state.terminalVisible = false
     }
 
-    /// Fills the side pane with the terminal, in place of the mode's content.
+    /// Shows the terminal at the bottom of the side pane; the mode's
+    /// content above it stays as it is.
     func showTerminal() {
         state.terminalVisible = true
-        state.sidebarVisible = false
     }
 
-    /// View › Files, Git, Tofu (Command-1…3): shows `mode`, or hides the pane when
-    /// `mode` is already showing, as VS Code's activity bar does.
+    /// View › Files, Git, Tofu (Command-1…3): shows `mode`, or hides it
+    /// when `mode` is already showing, as VS Code's activity bar does.
     func toggle(_ mode: ProjectState.SidebarMode) {
         if state.sidebarVisible && state.sidebarMode == mode {
             state.sidebarVisible = false
@@ -639,10 +639,10 @@ final class ProjectModel {
         }
     }
 
-    /// Whether the pane showed the terminal when it was last hidden, so
-    /// showing it again brings back the same content. Not saved: a window
-    /// that opens with the pane hidden shows the mode first.
-    @ObservationIgnored private var hiddenPaneShowedTerminal = false
+    /// What the pane showed when it was last hidden (the mode's content,
+    /// the terminal), so showing it again brings back the same. Not
+    /// saved: a window that opens with the pane hidden shows the mode.
+    @ObservationIgnored private var hiddenPaneContent: (mode: Bool, terminal: Bool)?
 
     /// View › Show/Hide Side Pane (Control-Command-S) and the
     /// `sidebar.right` button at the top right of the pane (or of the
@@ -650,11 +650,12 @@ final class ProjectModel {
     /// it again with what it showed before (ADR 0015).
     func togglePane() {
         if isSidePaneVisible {
-            hiddenPaneShowedTerminal = state.terminalVisible
+            hiddenPaneContent = (state.sidebarVisible, state.terminalVisible)
             state.sidebarVisible = false
             state.terminalVisible = false
-        } else if hiddenPaneShowedTerminal {
-            showTerminal()
+        } else if let hidden = hiddenPaneContent {
+            state.sidebarVisible = hidden.mode
+            state.terminalVisible = hidden.terminal
         } else {
             show(state.sidebarMode)
         }
@@ -684,8 +685,8 @@ final class ProjectModel {
         terminal.newShell(in: folder)
     }
 
-    /// View › Show/Hide Terminal (Command-J): the terminal fills the side
-    /// pane, or the pane hides.
+    /// View › Show/Hide Terminal (Command-J): shows the terminal under the
+    /// mode's content, or hides it.
     func toggleTerminalPane() {
         if state.terminalVisible {
             state.terminalVisible = false

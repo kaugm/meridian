@@ -69,35 +69,33 @@ too. The welcome window shows when there is no folder to reopen.
 ## Window
 
 The window is one flat surface: the editor on the left and a single side
-pane on the right, split by a thin line you can drag to resize. The side
-pane shows the current mode (Files, Git or Tofu) or the terminal,
-whichever you chose last, at its full height. Its width and what it shows
-are remembered per project.
+pane on the right, on the same background, split by a thin line you can
+drag to resize. The side pane shows the current mode (Files, Git or Tofu)
+at the top and the terminal under it, split by another thin line you can
+drag; hide either (⌘1–⌘3, ⌘J) and the other fills the pane. Its width,
+split and what it shows are remembered per project.
 
 Settings › General › Theme picks Light (Ayu Light, the default) or Dark
 (Ayu Dark) for every window, whatever the system's appearance; the switch
 applies at once, editor, terminal and popups included.
 
-The title bar runs across the window and holds the editor's tabs, each
-the file's type icon, name and close button, with the focused one
-underlined in orange (blue in the Dark theme), and the ‹ command palette
-button at its right end (see Search). The side pane floats over the
-editor's right side as a rounded card; drag its left edge to resize it.
-The card's top row holds the pane's switcher: the Explorer (the file tree), Source Control while the
-Git pane shows, an OpenTofu tab in projects with `.tf` or `.tofu` files (showing the viewed
-workspace in orange, e.g. *OpenTofu · staging*, while the window views
-one), and the terminal's tab, named after its folder in full unless the
-row runs out of room; the one showing sits on a light wash. Click
-another to switch. The Explorer's tree starts with the folder you opened,
-and the row under the pointer is lightly highlighted across the pane's
-full width. While the search field is open, the editor's tabs shrink to
-their file icons (hover for the name) and the field fills the rest of the
-title bar. New files and folders come from the File menu or the
-tree's context menu, new terminal tabs from ⌘T or the terminal tab's
-menu. The panel button at the pane's top right (⌃⌘S) hides
-the whole pane; while it is hidden the button sits at the title bar's
-right end and brings back what the pane last showed. A faint line runs
-under the title bar, stopping short of both window edges.
+The title bar holds the editor's tabs, each the file's type icon, name
+and close button, with the focused one underlined in orange (blue in the
+Dark theme), and the ‹ command palette button at its right end (see
+Search). Over the side pane the title bar continues as the pane's title
+row, at the same height and with the same faint line under it: plain
+lowercase names, `files`, `git` while the Git pane shows, and `tofu` in
+projects with `.tf` or `.tofu` files (showing the viewed workspace in
+orange, e.g. *tofu · staging*, while the window views one), the showing
+one underlined. Click another to switch. The Explorer's tree starts with
+the folder you opened, and the row under the pointer is lightly
+highlighted across the pane's full width. While the search field is open,
+the editor's tabs shrink to their file icons (hover for the name) and the
+field fills the rest of the title bar. New files and folders come from
+the File menu or the tree's context menu, new terminal tabs from ⌘T. The
+panel button at the pane's top right (⌃⌘S) hides the whole pane; while it
+is hidden the button sits at the title bar's right end and brings back
+what the pane last showed.
 
 The thin status bar along the bottom holds the window's status, laid out
 like VS Code's, and has no mode icons. On the left, always shown: the Git
@@ -136,8 +134,12 @@ actions (the menu bar has no Git, Tofu or AWS menu).
 The Files pane shows the project as a tree that loads each folder when
 you expand it, so even a 10k-file repository opens instantly. It follows
 the disk: files created, renamed or deleted elsewhere (a terminal, git)
-appear within about 200 ms, keeping what you had expanded. Each file shows
-an icon for its type and, at the right of its row, its size on disk.
+appear within about 200 ms, keeping what you had expanded. Rows are plain
+names: folders have a chevron and a folder icon, files no icon, and faint
+guide lines mark each level. Names are muted except the selected row's
+(the file in the focused tab). At the right of a file's row are its size
+on disk and its git status letter (M, A, U, D) in dim grey; a folder with
+changes inside shows a dot.
 
 - **Hidden and ignored files**: dotfiles always show (`.git` and
   `.DS_Store` never do). Inside a git repository, files git ignores one
@@ -320,19 +322,22 @@ off.
 
 ## Terminal
 
-The terminal fills the side pane (⌘J, or ⌃` to jump into it and back) and holds
+The terminal sits under the mode in the side pane (⌘J, or ⌃` to jump into it and back) and holds
 terminal tabs running your login shell in the project folder: zsh, bash or
 fish, or the shell set in Settings › Terminal, with your own startup
 files, prompt and `PATH`. Colors are ayu's, like the rest of the window,
 and follow the theme in Settings › General (the cursor shape follows Terminal.app's
-default profile); the font is set in Settings › Terminal. Its title row
-shows the current tab with a ▾ (and "2/3" with several tabs) next to the
-mode's name, and a new-tab button; there is no separate tab row. ⌘J hides
-it; clicking the mode's name switches back.
+default profile); the font is set in Settings › Terminal. It has no
+header, tab row or scroll bar: the shell starts right under the line
+above it, 16 points in. Settings › Terminal › Minimal prompt (on by
+default) replaces your prompt with a single `❯` in the underline colour,
+red after a failed command (zsh and bash; prompt frameworks such as
+Starship keep theirs). ⌘J hides it.
 
 - **Tabs**: ⌘T opens one; the title follows `cd` (or shows the running
-  program, like `vim` or `tofu`). Click the current tab in the title row
-  for a menu of all tabs, with Rename Tab, Close Tab and New Terminal Tab.
+  program, like `vim` or `tofu`). With several tabs, a small "2/3 ▾" in
+  the terminal's top right corner opens a menu of all tabs, with Rename
+  Tab, Close Tab and New Terminal Tab.
   With the
   terminal focused, ⌘W closes the tab and ⇧⌘[ / ⇧⌘] switch tabs. ⌘K clears
   the screen and scrollback.
