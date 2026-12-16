@@ -55,6 +55,23 @@ final class AppModel {
             in: ProcessInfo.processInfo.environment.keys
         )
         startExec()
+        applyTheme()
+    }
+
+    // MARK: Appearance
+
+    /// Pins the whole app to the theme chosen in Settings › General, then
+    /// re-arms itself for the next change (ADR 0034). Every colour in
+    /// `Ayu` and `PaneStyle` is dynamic, so setting `NSApp.appearance`
+    /// recolours open windows, popups and the terminal at once; the
+    /// system's own light or dark setting no longer matters.
+    private func applyTheme() {
+        let theme = withObservationTracking {
+            settings.theme
+        } onChange: { [weak self] in
+            Task { @MainActor in self?.applyTheme() }
+        }
+        NSApplication.shared.appearance = NSAppearance(named: theme == .dark ? .darkAqua : .aqua)
     }
 
     // MARK: Exec

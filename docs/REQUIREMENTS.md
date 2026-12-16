@@ -40,7 +40,7 @@ it disagrees with the brief, **this file wins**.
 | Build | **SwiftPM + `build-app.sh`** in the vtx style: no Xcode project, ad-hoc signed, personal use. Not sandboxed, because Meridian runs git, tofu and aws as subprocesses. |
 | Launching | `Meridian.app`, plus the **`mrd` CLI launcher** that opens a folder in a window (like `code .`). |
 | Windows | **One window per project folder.** Several projects means several windows. |
-| Appearance | **Native, follows system light/dark.** The editor uses a built-in light/dark code theme. |
+| Appearance | **A Light or Dark theme chosen in Settings › General** (Light by default), not the system's setting ([ADR 0034](decisions/0034-light-and-dark-theme-setting.md)). |
 | Settings | Native **Settings window** (UserDefaults) plus an optional, committable per-project **`.meridian.toml`**. |
 
 ## Window layout
@@ -55,9 +55,10 @@ it disagrees with the brief, **this file wins**.
   0.93 grey in light mode) run under the title bar and between the editor
   and side pane, where the divider drags; a hairline sits above the status
   bar ([ADR 0012](decisions/0012-title-bar-height-and-dividers.md)).
-- **Theme**: ayu's colours throughout (Ayu Light, Ayu Dark in dark
-  mode): background, text, accent, selection, syntax and terminal, taken
-  from ayu-theme/vscode-ayu. Plain outline folder icons and Material Icon
+- **Theme**: ayu's colours throughout (Ayu Light for the Light theme,
+  Ayu Dark for the Dark theme): background, text, accent, selection,
+  syntax and terminal, Light taken from ayu-theme/vscode-ayu, Dark from
+  dempfi/ayu ([ADR 0034](decisions/0034-light-and-dark-theme-setting.md)). Plain outline folder icons and Material Icon
   Theme file type icons in the tree and tabs
   ([ADR 0008](decisions/0008-theme-and-file-icons.md),
   [ADR 0009](decisions/0009-ayu-theme-and-folder-icons.md)).

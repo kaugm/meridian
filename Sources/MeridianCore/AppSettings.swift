@@ -19,6 +19,7 @@ public final class AppSettings {
     /// their settings.
     public enum Key {
         public static let notifyInBackground = "NotifyInBackground"
+        public static let theme = "Appearance.Theme"
         public static let editorFontName = "Editor.FontName"
         public static let editorFontSize = "Editor.FontSize"
         public static let tabWidth = "Editor.TabWidth"
@@ -45,6 +46,14 @@ public final class AppSettings {
     }
 
     @ObservationIgnored private let defaults: UserDefaults
+
+    // MARK: Appearance
+
+    /// The colour scheme for every window, chosen in Settings › General
+    /// (ADR 0034). Light by default, the look Meridian always had; the app
+    /// target pins `NSApp.appearance` to it, so it holds whatever the
+    /// system's own light or dark setting is.
+    public var theme: Theme { didSet { defaults.set(theme.rawValue, forKey: Key.theme) } }
 
     // MARK: General
 
@@ -142,6 +151,7 @@ public final class AppSettings {
     /// Loads every value from `defaults`, falling back to the built-in default.
     public init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
+        theme = defaults.string(forKey: Key.theme).flatMap(Theme.init(rawValue:)) ?? .light
         notifyInBackground = defaults.object(forKey: Key.notifyInBackground) as? Bool ?? true
         gitPullRebase = defaults.object(forKey: Key.gitPullRebase) as? Bool ?? false
         tofuValidateOnSave = defaults.object(forKey: Key.tofuValidateOnSave) as? Bool ?? false
@@ -200,6 +210,29 @@ public final class AppSettings {
             self[keyPath: keyPath] = clamped
         } else {
             defaults.set(value, forKey: key)
+        }
+    }
+}
+
+// MARK: - Theme
+
+extension AppSettings {
+    /// Meridian's two colour schemes, both ayu (ADR 0034). The raw values
+    /// are stored in UserDefaults and must never change.
+    public enum Theme: String, CaseIterable, Identifiable, Sendable {
+        /// Ayu Light, with Meridian's 0.987 grey background (ADR 0010).
+        case light
+        /// Ayu Dark.
+        case dark
+
+        public var id: String { rawValue }
+
+        /// The name shown in Settings.
+        public var title: String {
+            switch self {
+            case .light: "Light"
+            case .dark: "Dark"
+            }
         }
     }
 }

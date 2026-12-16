@@ -279,9 +279,6 @@ private struct TerminalHost: NSViewRepresentable {
 
     func updateNSView(_ container: TerminalContainer, context: Context) {
         let view = session.view
-        // The margin around the terminal in the terminal's own background.
-        container.wantsLayer = true
-        container.layer?.backgroundColor = view.nativeBackgroundColor.cgColor
         container.terminal = view
         if wantsFocus {
             DispatchQueue.main.async {
@@ -300,6 +297,28 @@ private struct TerminalHost: NSViewRepresentable {
 /// never showed.
 private final class TerminalContainer: NSView {
     private static let margin = NSEdgeInsets(top: 4, left: 12, bottom: 4, right: 6)
+
+    // MARK: Background
+
+    /// The margin around the terminal, in the terminal's own background.
+    /// Drawn in `updateLayer`, which AppKit calls again when the theme
+    /// changes (ADR 0034), so the margin never keeps the old colour.
+    override var wantsUpdateLayer: Bool { true }
+
+    override init(frame frameRect: NSRect) {
+        super.init(frame: frameRect)
+        wantsLayer = true
+    }
+
+    required init?(coder: NSCoder) {
+        fatalError("TerminalContainer is created in code only")
+    }
+
+    override func updateLayer() {
+        layer?.backgroundColor = PaneStyle.backgroundColor.cgColor
+    }
+
+    // MARK: Terminal
 
     /// Weak: the view belongs to its session and may move to a newer container.
     weak var terminal: NSView? {

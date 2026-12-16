@@ -74,6 +74,10 @@ pane shows the current mode (Files, Git or Tofu) or the terminal,
 whichever you chose last, at its full height. Its width and what it shows
 are remembered per project.
 
+Settings › General › Theme picks Light (Ayu Light, the default) or Dark
+(Ayu Dark) for every window, whatever the system's appearance; the switch
+applies at once, editor, terminal and popups included.
+
 The title bar holds the editor's tabs over the editor, each the file's
 type icon and name with the selected one on a light wash, and the ‹
 command palette button at its right end (see Search). Over the side pane it holds the
@@ -239,8 +243,8 @@ off.
   `.tfvars`, `.hcl`), shell scripts (by extension or `#!` line, and `.env`
   files), Markdown, Dockerfiles, TOML, Python (`.py`, or a `#!` line
   naming python), JavaScript (`.js`, `.mjs`, `.cjs`, `.jsx`, or a `#!`
-  line naming node) and Swift, in GitHub's light theme colors
-  (its dark theme in dark mode). Files over 256 KB are colored a moment
+  line naming node) and Swift, in ayu's colors (Ayu Light, or Ayu Dark
+  with the Dark theme). Files over 256 KB are colored a moment
   after they open; files over 8 MB stay plain.
 - **Tabs**: a dot marks unsaved changes. Drag tabs to reorder them; ⇧⌘[ and
   ⇧⌘] move between them, ⌘W closes one, ⇧⌘T reopens the last closed tab.
@@ -318,7 +322,7 @@ The terminal fills the side pane (⌘J, or ⌃` to jump into it and back) and ho
 terminal tabs running your login shell in the project folder: zsh, bash or
 fish, or the shell set in Settings › Terminal, with your own startup
 files, prompt and `PATH`. Colors are ayu's, like the rest of the window,
-and follow light and dark mode (the cursor shape follows Terminal.app's
+and follow the theme in Settings › General (the cursor shape follows Terminal.app's
 default profile); the font is set in Settings › Terminal. Its title row
 shows the current tab with a ▾ (and "2/3" with several tabs) next to the
 mode's name, and a new-tab button; there is no separate tab row. ⌘J hides
@@ -574,8 +578,10 @@ and the phase plan.
 
 ## Credits
 
-The color scheme and syntax colors are [ayu](https://github.com/ayu-theme/vscode-ayu)
-(Ayu Light and Ayu Dark; MIT license, see `Resources/Themes/ayu-LICENSE`).
+The color scheme and syntax colors are ayu (MIT license, see
+`Resources/Themes/ayu-LICENSE`): Ayu Light from
+[ayu-theme/vscode-ayu](https://github.com/ayu-theme/vscode-ayu) and Ayu Dark
+from [dempfi/ayu](https://github.com/dempfi/ayu).
 
 File type icons are from the [Material Icon Theme](https://github.com/material-extensions/vscode-material-icon-theme)
 (MIT license, see `Resources/FileIcons/LICENSE`).

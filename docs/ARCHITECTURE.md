@@ -254,7 +254,8 @@ for colours through TextKit 2's `renderingAttributesValidator`, which runs
 only for laid-out (visible) lines and doesn't touch the text storage or
 undo. When the tree changes, the changed range is recoloured; the visible
 lines in it are redrawn at once. Colours are ayu's light and dark token
-colours (`SyntaxTheme` from the `Ayu` palette, ADR 0009). The languages
+colours (`SyntaxTheme` from the `Ayu` palette, ADR 0009), picked by the
+theme in Settings › General (ADR 0034). The languages
 are JSON, YAML, HCL, Bash, Markdown, Dockerfile, TOML, Python,
 JavaScript and Swift (ADR 0031).
 
@@ -309,7 +310,7 @@ Tools turns each one on or off.
   Closing the last tab switches the pane back to the file tree; showing
   the terminal again opens a shell.
 - Colors are ayu's ANSI palette, text and cursor colours on the window's
-  background (`TerminalProfile`, ADR 0009), following light/dark mode;
+  background (`TerminalProfile`, ADR 0009), following the app's theme (ADR 0034);
   the cursor shape and blink come from Terminal.app's default profile.
 - A profile change marks existing tabs as stale (ADR 0004): a banner
   offers a new terminal with the current profile.

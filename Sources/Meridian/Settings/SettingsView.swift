@@ -31,12 +31,24 @@ struct SettingsView: View {
 
 // MARK: - General
 
-/// App-wide behavior: background notifications.
+/// App-wide behavior: the theme, background notifications, Git pulls and
+/// OpenTofu's save actions.
 private struct GeneralSettings: View {
     @Bindable var settings: AppSettings
 
     var body: some View {
         Form {
+            Section {
+                Picker("Theme", selection: $settings.theme) {
+                    ForEach(AppSettings.Theme.allCases) { theme in
+                        Text(theme.title).tag(theme)
+                    }
+                }
+                .pickerStyle(.segmented)
+            } footer: {
+                Text("Ayu Light or Ayu Dark, for every window, whatever the system’s appearance.")
+                    .settingsFootnote()
+            }
             Section {
                 Toggle("Notify when long operations finish in the background", isOn: $settings.notifyInBackground)
             } footer: {

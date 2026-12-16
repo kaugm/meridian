@@ -25,6 +25,19 @@ import Testing
         #expect(reloaded.terminalShell == "/bin/bash")
     }
 
+    @Test func themeDefaultsToLightAndPersists() {
+        let defaults = makeDefaults()
+        defer { defaults.removePersistentDomain(forName: suite) }
+
+        let settings = AppSettings(defaults: defaults)
+        #expect(settings.theme == .light)
+        settings.theme = .dark
+        #expect(AppSettings(defaults: defaults).theme == .dark)
+
+        defaults.set("sepia", forKey: AppSettings.Key.theme)
+        #expect(AppSettings(defaults: defaults).theme == .light)
+    }
+
     @Test func clampsSizes() {
         let defaults = makeDefaults()
         defer { defaults.removePersistentDomain(forName: suite) }
