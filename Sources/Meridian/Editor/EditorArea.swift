@@ -4,7 +4,7 @@ import MeridianEditor
 import SwiftUI
 
 /// The editor area: the recovery banner and the selected tab's content
-/// with its conflict banner. Its tabs are in the title bar (`TitleBar`) and
+/// with its conflict banner. Its tabs are in the row above (`TabBar`) and
 /// its caret position and file format menus in the window's status bar
 /// (`StatusBar`); above the first line, scrolling with the text, the
 /// file's path (`FilePathHeader`).
@@ -32,9 +32,6 @@ struct EditorArea: View {
             } else if project.tofu.showsPlan, let session = project.tofu.planSession {
                 TofuPlanArea(session: session, tofu: project.tofu)
                     .id(session.id)
-            } else if let preview = project.tofu.fmtPreview {
-                TofuFmtArea(preview: preview, tofu: project.tofu, settings: settings)
-                    .id(preview.id)
             } else if let buffer = editor.selected {
                 BufferContent(buffer: buffer, project: project, settings: settings)
             } else {
@@ -47,15 +44,13 @@ struct EditorArea: View {
             project.git.closeDetail()
             project.tofu.closeDetail()
             project.tofu.closePlanView()
-            project.tofu.closeFmtPreview()
         }
         // A diff or commit opened from the Git pane takes the area from a
-        // resource, a plan or a fmt preview.
+        // resource or a plan.
         .onChange(of: project.git.diff != nil || project.git.commitDetail != nil) { _, showsGit in
             if showsGit {
                 project.tofu.closeDetail()
                 project.tofu.closePlanView()
-                project.tofu.closeFmtPreview()
             }
         }
         .alert("Go to Line", isPresented: Binding(get: { editor.isGoToLinePresented },
@@ -82,6 +77,7 @@ private struct BufferContent: View {
     let buffer: Buffer
     let project: ProjectModel
     let settings: AppSettings
+    @Environment(\.windowEdgeInset) private var edgeInset
 
     var body: some View {
         switch buffer.content {
@@ -105,6 +101,7 @@ private struct BufferContent: View {
                 }
                 EditorHost(buffer: buffer, configuration: buffer.configuration,
                            header: FilePathHeader(buffer: buffer),
+                           gutterInset: edgeInset,
                            wantsFocus: project.editor.pendingFocus == buffer.id) {
                     project.editor.pendingFocus = nil
                 }
@@ -239,6 +236,8 @@ private struct EditorHost: NSViewRepresentable {
     let buffer: Buffer
     let configuration: EditorConfiguration
     let header: FilePathHeader
+    /// Space left of the gutter's marks, the window's edge inset (ADR 0042).
+    let gutterInset: CGFloat
     /// Opening a tab (rather than previewing it) puts focus in the editor.
     let wantsFocus: Bool
     let focused: () -> Void
@@ -275,6 +274,7 @@ private struct EditorHost: NSViewRepresentable {
     func updateNSView(_ container: NSView, context: Context) {
         guard let editor = buffer.editorView else { return }
         editor.update(configuration)
+        editor.gutter.leadingInset = gutterInset
         let coordinator = context.coordinator
         coordinator.header.rootView = header
         if coordinator.editor !== editor {

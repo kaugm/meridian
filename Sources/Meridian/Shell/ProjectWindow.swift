@@ -25,7 +25,7 @@ struct ProjectWindow: View {
         }
         .frame(minWidth: 640, minHeight: 400)
         // Named for the Window menu and Mission Control; the title bar
-        // itself shows only the editor's tabs (ADR 0007).
+        // itself is empty (ADR 0045).
         .navigationTitle(ref?.name ?? "Meridian")
         .onAppear {
             LaunchTiming.mark("window")
@@ -36,8 +36,8 @@ struct ProjectWindow: View {
 }
 
 /// The window's layout (REQUIREMENTS, Window layout; ADR 0007, ADR 0037):
-/// the title bar with the editor's tabs across the whole window, under it
-/// the editor beside the single side pane on the right, then the status
+/// the empty title bar, the editor's tabs across the whole window (ADR
+/// 0045), under them the editor beside the single side pane on the right, then the status
 /// bar. The pane reads as part of the same canvas: the editor's background
 /// and a one-point hairline between them (the draggable divider, ADR
 /// 0012). The pane's width lives in `ProjectState`, so it comes back on
@@ -55,10 +55,13 @@ private struct ProjectWorkspace: View {
             let range = Self.paneRange(total: outer.size.width)
             let paneWidth = project.state.paneWidth.clamped(to: range)
             VStack(spacing: 0) {
-                TitleBar(project: project, app: app, systemHeight: outer.safeAreaInsets.top)
+                TitleBar(window: project.window, systemHeight: outer.safeAreaInsets.top)
+                TabBar(project: project, app: app)
                 HStack(spacing: 0) {
                     editorColumn
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        .environment(\.editorInsets, Self.editorInsets(
+                            total: outer.size.width, hasSidePane: project.isSidePaneVisible))
                         .layoutPriority(1)
                     if project.isSidePaneVisible {
                         PaneSeparator(width: $project.state.paneWidth, range: range,
@@ -70,6 +73,7 @@ private struct ProjectWorkspace: View {
                 Hairline(widthFraction: PaneStyle.windowSeparatorFraction)
                 StatusBar(project: project, app: app)
             }
+            .environment(\.windowEdgeInset, PaneStyle.windowEdgeInset(width: outer.size.width))
             .ignoresSafeArea(.container, edges: .top)
         }
         .background(PaneStyle.background)
@@ -77,9 +81,9 @@ private struct ProjectWorkspace: View {
         .focusedSceneValue(\.project, project)
         .modifier(GitPrompts(git: project.git))
         .background(WindowReader { project.attach($0) })
-        // The Plan popup: options, then tofu plan's output (Phase 11), in
-        // the status bar popups' look rather than a sheet.
-        .onChange(of: project.tofu.isPlanSheetPresented) { _, shown in
+        // The Plan popup: the plan's options (Phase 11), in the status bar
+        // popups' look rather than a sheet.
+        .onChange(of: project.tofu.isPlanPopupPresented) { _, shown in
             TofuPlanPopup.update(shown: shown, project: project)
         }
         // The Power Menu, in the middle of the window (ADR 0041).
@@ -102,6 +106,12 @@ private struct ProjectWorkspace: View {
             // one-stat check, for volumes where FSEvents is unreliable.
             project.reloadConfigIfChanged()
         }
+    }
+
+    /// The sides a view filling the editor area keeps clear (ADR 0042).
+    private static func editorInsets(total: CGFloat, hasSidePane: Bool) -> EdgeInsets {
+        let edge = PaneStyle.windowEdgeInset(width: total)
+        return EdgeInsets(top: 0, leading: edge, bottom: 0, trailing: hasSidePane ? PaneStyle.editorPaneGap : edge)
     }
 
     /// The configuration banner if any, and the editor.
@@ -128,7 +138,7 @@ private struct ProjectWorkspace: View {
 }
 
 /// A one-point horizontal line between stacked regions: the separator
-/// colour by default, `PaneStyle.divider` under the title bar. With a
+/// colour by default, `PaneStyle.divider` under the tab bar. With a
 /// `widthFraction` under 1 the line is that share of the width it is given,
 /// centred, so it stops short of both edges (ADR 0042).
 struct Hairline: View {
@@ -144,7 +154,7 @@ struct Hairline: View {
 // MARK: - Side pane
 
 /// The one pane beside the editor, on the right (ADR 0036): its title row,
-/// just under the title bar (ADR 0037), over the current view (Explorer,
+/// just under the tab bar (ADR 0037), over the current view (Explorer,
 /// Git or OpenTofu) and, under a one-point line that drags to resize them,
 /// the terminal, which always shows while the pane does (ADR 0039).
 private struct SidePane: View {
@@ -207,7 +217,7 @@ private struct SidePane: View {
     }
 }
 
-/// The side pane's title row, under the title bar (ADR 0037): the showing
+/// The side pane's title row, under the tab bar (ADR 0037): the showing
 /// view's name in capitals and a caret. Clicking it opens a menu of the
 /// three views right under it, the showing one checked (ADR 0039). Over
 /// the Explorer its right end holds the tree's menu button (ADR 0040).

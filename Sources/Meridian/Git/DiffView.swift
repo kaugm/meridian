@@ -202,7 +202,18 @@ final class DiffTextView: NSTextView {
     static let signWidth: CGFloat = 14
     static let barWidth: CGFloat = 3
 
-    var gutterWidth: CGFloat { 2 * numberWidth + Self.signWidth + 10 }
+    /// Empty space at the left, before the change bars, so they start where
+    /// the window's inset lines do, as the editor's do (ADR 0042). The rows'
+    /// washes still start at the edge.
+    var leadingInset: CGFloat = 0 {
+        didSet {
+            guard leadingInset != oldValue else { return }
+            textContainer?.lineFragmentPadding = gutterWidth
+            needsDisplay = true
+        }
+    }
+
+    var gutterWidth: CGFloat { leadingInset + 2 * numberWidth + Self.signWidth + 10 }
 
     /// Builds a TextKit 2 text view; asking an NSTextView for its
     /// `layoutManager` would switch it to TextKit 1 (CLAUDE.md).
@@ -272,6 +283,8 @@ final class DiffTextView: NSTextView {
         let origin = textContainerOrigin
         let numberFont = Self.numberFont(font_)
         let numberColor = PaneStyle.lineNumberColor
+        // Read here: the nested `draw` below isn't on the main actor.
+        let leadingInset = leadingInset
         let top = CGPoint(x: 0, y: max(0, rect.minY - origin.y))
         let start = layout.textLayoutFragment(for: top)?.rangeInElement.location ?? layout.documentRange.location
 
@@ -288,7 +301,7 @@ final class DiffTextView: NSTextView {
             }
             if let bar = Self.bar(for: row.kind) {
                 bar.setFill()
-                NSRect(x: 0, y: frame.minY, width: Self.barWidth, height: frame.height).fill()
+                NSRect(x: leadingInset, y: frame.minY, width: Self.barWidth, height: frame.height).fill()
             }
             let lineHeight = fragment.textLineFragments.first?.typographicBounds.height ?? frame.height
             let attributes: [NSAttributedString.Key: Any] = [.font: numberFont, .foregroundColor: numberColor]
@@ -297,7 +310,7 @@ final class DiffTextView: NSTextView {
                 if let color { attributes[.foregroundColor] = color }
                 let size = (string as NSString).size(withAttributes: attributes)
                 let y = frame.minY + (lineHeight - size.height) / 2
-                (string as NSString).draw(at: NSPoint(x: right - size.width, y: y), withAttributes: attributes)
+                (string as NSString).draw(at: NSPoint(x: leadingInset + right - size.width, y: y), withAttributes: attributes)
             }
             if let old = row.old { draw(String(old), right: numberWidth) }
             if let new = row.new { draw(String(new), right: 2 * numberWidth) }
@@ -368,6 +381,8 @@ struct DiffTextRepresentable: NSViewRepresentable {
     let font: NSFont
     /// Changes when the model asks to step, with the direction.
     let step: (id: Int, direction: Int)
+    /// Space left of the change bars, the window's edge inset (ADR 0042).
+    let leadingInset: CGFloat
 
     final class Coordinator {
         var file: GitDiff.File??
@@ -391,6 +406,7 @@ struct DiffTextRepresentable: NSViewRepresentable {
 
     func updateNSView(_ scroll: NSScrollView, context: Context) {
         guard let text = scroll.documentView as? DiffTextView else { return }
+        text.leadingInset = leadingInset
         let coordinator = context.coordinator
         let fontKey = font.fontName + "\(font.pointSize)"
         if coordinator.file != .some(file) || coordinator.fontName != fontKey {
@@ -415,11 +431,12 @@ struct DiffArea: View {
     let model: GitDiffModel
     let git: GitStore
     let settings: AppSettings
+    @Environment(\.editorInsets) private var insets
 
     var body: some View {
         VStack(spacing: 0) {
             header
-            Hairline(color: PaneStyle.divider)
+            Hairline(color: PaneStyle.divider).editorInset()
             content
         }
     }
@@ -458,19 +475,21 @@ struct DiffArea: View {
                 .keyboardShortcut(.cancelAction)
         }
         .buttonStyle(.borderless)
-        .padding(.horizontal, 12)
+        .editorInset()
         .frame(height: 30)
     }
 
     @ViewBuilder private var content: some View {
         if let error = model.error {
             CommandFailureView(error: error) { Task { await model.reload() } }
-                .padding()
+                .padding(.vertical)
+                .editorInset()
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         } else if model.isLoading && model.file == nil {
             ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
         } else {
-            DiffTextRepresentable(file: model.file, font: settings.editorFont, step: model.stepRequest)
+            DiffTextRepresentable(file: model.file, font: settings.editorFont, step: model.stepRequest,
+                                  leadingInset: insets.leading)
         }
     }
 }

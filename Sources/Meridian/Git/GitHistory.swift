@@ -496,14 +496,15 @@ struct CommitDetailArea: View {
     var body: some View {
         VStack(spacing: 0) {
             header
-            Hairline(color: PaneStyle.divider)
+            Hairline(color: PaneStyle.divider).editorInset()
             ScrollView {
                 VStack(alignment: .leading, spacing: 14) {
                     message
                     facts
                     files
                 }
-                .padding(16)
+                .padding(.vertical, 16)
+                .editorInset()
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
         }
@@ -533,7 +534,7 @@ struct CommitDetailArea: View {
                 .keyboardShortcut(.cancelAction)
         }
         .buttonStyle(.borderless)
-        .padding(.horizontal, 12)
+        .editorInset()
         .frame(height: 30)
     }
 
@@ -611,6 +612,8 @@ struct CommitDetailArea: View {
                     .padding(.bottom, 4)
                 ForEach(detail.files) { file in
                     ChangedFileRow(file: file) { git.openDiff(file, in: commit) }
+                        // The hover wash reaches out; the letters line up with the text.
+                        .padding(.horizontal, -ChangedFileRow.washOutset)
                 }
             }
         } else if model.isLoading {
@@ -634,6 +637,9 @@ private struct ChangedFileRow: View {
     let open: () -> Void
     @State private var hovering = false
 
+    /// Space between the row's content and the ends of its hover wash.
+    static let washOutset: CGFloat = 6
+
     var body: some View {
         Button(action: open) {
             HStack(spacing: 8) {
@@ -654,7 +660,7 @@ private struct ChangedFileRow: View {
                 Spacer(minLength: 0)
             }
             .font(PaneStyle.chromeFont(size: 12))
-            .padding(.horizontal, 6)
+            .padding(.horizontal, Self.washOutset)
             .frame(height: 24)
             .background(RoundedRectangle(cornerRadius: 4).fill(hovering ? PaneStyle.hover : .clear))
             .contentShape(Rectangle())

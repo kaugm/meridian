@@ -570,7 +570,7 @@ final class Buffer: Identifiable {
         editorView?.headerView = nil
         editorView?.removeFromSuperview()
         editorView = nil
-        // SwiftUI can keep a closed tab's Buffer a while (its title bar
+        // SwiftUI can keep a closed tab's Buffer a while (its tab bar
         // tab's hover handler holds it until the next update), so the
         // buffer lets go of anything large itself: the text went with the
         // editor, and the JSON inspector's document goes here.

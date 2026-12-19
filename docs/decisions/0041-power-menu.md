@@ -46,11 +46,18 @@ on the same line, and commits and OpenTofu outputs searchable.
 - **Early Return.** A Return pressed before the results for the text are
   in waits for them, so typing fast never opens the last search's result.
 
+- **Find a file.** `@` lists the project's files, all of them until a name
+  or path narrows them, and Return opens the chosen one in a tab. It lists
+  files only, where `/` mixes names, folders and lines of text. (Added
+  2026-12-19.)
+
 ## Consequences
 
 - The title bar holds only tabs, + and the panel button.
 - The menu remembers nothing. Shift-Command-P always opens it empty with
-  the prefixes listed; a shortcut for one mode (Command-P) opens it on
-  that prefix alone.
+  the prefixes listed. Since 2026-12-19 a shortcut for one mode (Command-P
+  for `@`) does too, with that prefix's row chosen so Return fills it in:
+  the line holds only what was typed. `:` and `/` pressed in a pane count
+  as typed.
 - Return on one line has no question, since it changes one line on show;
   git, or Undo in an open tab, takes it back.

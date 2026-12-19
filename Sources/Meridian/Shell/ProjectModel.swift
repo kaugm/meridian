@@ -74,7 +74,7 @@ final class ProjectModel {
         git.runInteractive = { [weak self] command in await self?.terminal.runInteractive(command) ?? 1 }
         git.isPaneVisible = { [weak self] in self?.isGitPaneShowing ?? false }
         git.showPane = { [weak self] in self?.show(.git) }
-        git.openPowerMenu = { [weak self] in self?.files.openSearch($0) }
+        git.openPowerMenu = { [weak self] in self?.files.openSearch(typing: $0) }
         git.openFile = { [weak self] path in
             self?.git.closeDetail()
             self?.editor.open(path)
@@ -166,17 +166,13 @@ final class ProjectModel {
                                    sections: ProblemsPopup.sections(self, includesValidation: true))
         }
         tofu.showPane = { [weak self] in self?.show(.tofu) }
-        tofu.openPowerMenu = { [weak self] in self?.files.openSearch($0) }
-        tofu.unsavedFiles = { [weak self] urls in
-            guard let self else { return [] }
-            return urls.compactMap { url in editor.buffer(for: editor.path(for: url)).flatMap { $0.isDirty ? $0.name : nil } }
-        }
-        tofu.saveFiles = { [weak self] urls in
+        tofu.openPowerMenu = { [weak self] in self?.files.openSearch(typing: $0) }
+        tofu.saveUnsavedFiles = { [weak self] root in
             guard let self else { return false }
-            return urls.allSatisfy { url in
-                guard let buffer = editor.buffer(for: editor.path(for: url)), buffer.isDirty else { return true }
-                return editor.save(buffer)
-            }
+            let folder = root.url.standardizedFileURL.path + "/"
+            return editor.dirtyBuffers
+                .filter { Self.isFormattableTofuFile($0.url) && $0.url.standardizedFileURL.path.hasPrefix(folder) }
+                .allSatisfy { editor.save($0) }
         }
         tofu.reloadFiles = { [weak self] urls in
             guard let self else { return }

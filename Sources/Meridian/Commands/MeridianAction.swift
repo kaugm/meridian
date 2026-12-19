@@ -166,7 +166,7 @@ struct ActionMenuItems: View {
 /// that many points whether it is an SF Symbol or a drawn `ModeGlyph`, so a
 /// row of such buttons (the status bar's) has icons of one size.
 /// `iconScale` draws a symbol smaller inside that square, for one that
-/// fills it more than its neighbours do (the title bar's +), while the
+/// fills it more than its neighbours do (the tab bar's +), while the
 /// button keeps the square as its click target. `systemImage` replaces the
 /// action's own symbol where a surface needs a plainer one (the title
 /// bar's + for New File), and `glyph` does the same with a drawn icon, for

@@ -36,48 +36,41 @@ enum TofuPlanStyle {
 
 // MARK: - Popup
 
-/// The Plan popup (Phase 11, ADR 0029): the plan's options, then tofu's
-/// output as it runs, in its colours, with Cancel. It is a
+/// The Plan popup (Phase 11, ADR 0029): the plan's options. It is a
 /// `StatusMenuPopup` above the status bar at the side pane's edge, like
-/// the status bar's popups, not a sheet. A plan that finishes closes it
-/// and opens the plan view in the editor area; closing it while the plan
-/// runs (Escape, a click outside, Run in Background) leaves the plan
-/// running, and the OpenTofu pane shows it.
+/// the status bar's popups, not a sheet. Plan closes it and streams tofu's
+/// output into the editor area (`TofuPlanArea`, ADR 0046).
 @MainActor
 enum TofuPlanPopup {
     static let id = "tofu-plan"
     static let size = NSSize(width: 760, height: 540)
 
-    /// Opens or closes the popup to match `TofuStore.isPlanSheetPresented`.
+    /// Opens or closes the popup to match `TofuStore.isPlanPopupPresented`.
     static func update(shown: Bool, project: ProjectModel) {
         guard shown else {
             StatusMenuPopup.dismiss(id: id)
             return
         }
         guard let window = project.window else {
-            project.tofu.isPlanSheetPresented = false
+            project.tofu.isPlanPopupPresented = false
             return
         }
         let tofu = project.tofu
         StatusMenuPopup.present(id: id, in: window, size: size,
-                                onClose: { tofu.isPlanSheetPresented = false }) {
-            TofuPlanSheet(tofu: tofu)
+                                onClose: { tofu.isPlanPopupPresented = false }) {
+            TofuPlanPopupContent(tofu: tofu)
         }
     }
 }
 
-/// The popup's content: the window's current plan session, which a new
-/// Plan… replaces while the popup is open.
-struct TofuPlanSheet: View {
+/// The popup's content: the plan being configured, which a new Plan…
+/// replaces while the popup is open.
+private struct TofuPlanPopupContent: View {
     let tofu: TofuStore
 
     var body: some View {
-        if let session = tofu.planSession {
-            if session.phase == .configuring {
-                TofuPlanOptionsForm(session: session, tofu: tofu)
-            } else {
-                TofuPlanOutputView(session: session, tofu: tofu)
-            }
+        if let draft = tofu.planDraft {
+            TofuPlanOptionsForm(session: draft, tofu: tofu)
         }
     }
 }
@@ -172,9 +165,9 @@ private struct TofuPlanOptionsForm: View {
                     Text(problem).foregroundStyle(Color(nsColor: Ayu.error.color)).lineLimit(2)
                 }
                 Spacer()
-                Button("Cancel") { tofu.isPlanSheetPresented = false }
+                Button("Cancel") { tofu.isPlanPopupPresented = false }
                     .buttonStyle(PopupButtonStyle())
-                Button(session.destroy ? "Plan Destroy" : "Plan") { session.run() }
+                Button(session.destroy ? "Plan Destroy" : "Plan") { tofu.runPlanDraft() }
                     .buttonStyle(PopupButtonStyle(isProminent: true))
                     .keyboardShortcut(.defaultAction)
                     .disabled(session.draft.problem != nil)
@@ -226,165 +219,16 @@ private struct TofuPlanOptionsForm: View {
 }
 
 /// The popup's title row: the OpenTofu glyph and what is being planned.
-private struct TofuPlanHeader<Trailing: View>: View {
+private struct TofuPlanHeader: View {
     let title: String
-    @ViewBuilder var trailing: () -> Trailing
 
     var body: some View {
         HStack(spacing: 8) {
             ModeGlyph.tofu.icon(size: 12).foregroundStyle(.secondary)
             Text(title).lineLimit(1)
-            trailing()
             Spacer()
         }
         .padding(.horizontal, 14)
         .frame(height: 30)
-    }
-}
-
-extension TofuPlanHeader where Trailing == EmptyView {
-    init(title: String) {
-        self.init(title: title) { EmptyView() }
-    }
-}
-
-/// tofu's output while the plan runs, and how it ended.
-private struct TofuPlanOutputView: View {
-    let session: TofuPlanSession
-    let tofu: TofuStore
-
-    var body: some View {
-        VStack(spacing: 0) {
-            header
-            Hairline(color: PaneStyle.divider)
-            TofuPlanOutputLines(session: session)
-            Hairline(color: PaneStyle.divider)
-            footer
-        }
-    }
-
-    private var header: some View {
-        TofuPlanHeader(title: "Plan · \(session.root.displayName) · \(session.workspace)") {
-            if !session.request.description.isEmpty {
-                Text(session.request.description)
-                    .foregroundStyle(session.request.destroy ? Color(nsColor: Ayu.error.color) : .secondary)
-                    .lineLimit(1)
-            }
-        }
-    }
-
-    private var footer: some View {
-        HStack(spacing: 10) {
-            status
-            Spacer()
-            if session.needsInit {
-                Button("Run tofu init…") {
-                    tofu.isPlanSheetPresented = false
-                    tofu.confirmInit(session.root)
-                }
-            }
-            if session.isRunning {
-                Button("Run in Background") { tofu.isPlanSheetPresented = false }
-                    .help("Hide this popup; the OpenTofu pane shows the plan, and a notification says when it ends.")
-                Button("Cancel") { session.cancel() }
-                    .disabled(session.isStopping)
-                    .help("Stops tofu plan as Control-C would")
-            } else {
-                Button("Copy Output") {
-                    NSPasteboard.general.clearContents()
-                    NSPasteboard.general.setString(session.plainOutput, forType: .string)
-                }
-                Button("Edit Options") { session.edit() }
-                if session.phase == .ready {
-                    Button("Show Plan") {
-                        tofu.isPlanSheetPresented = false
-                        tofu.showPlanView()
-                    }
-                    .buttonStyle(PopupButtonStyle(isProminent: true))
-                    .keyboardShortcut(.defaultAction)
-                } else {
-                    Button("Plan Again") { session.run() }
-                }
-                Button("Close") { tofu.isPlanSheetPresented = false }
-            }
-        }
-        .buttonStyle(PopupButtonStyle())
-        .padding(.horizontal, 10)
-        .frame(height: 38)
-    }
-
-    @ViewBuilder private var status: some View {
-        switch session.phase {
-        case .running(let since):
-            HStack(spacing: 8) {
-                ProgressView().controlSize(.mini)
-                TimelineView(.periodic(from: since, by: 1)) { context in
-                    Text("\(session.isStopping ? "Stopping" : "Running") tofu plan · "
-                         + "\(Int(context.date.timeIntervalSince(since)))s")
-                        .monospacedDigit()
-                }
-            }
-            .foregroundStyle(.secondary)
-        case .reading:
-            HStack(spacing: 8) {
-                ProgressView().controlSize(.mini)
-                Text("Reading the plan…")
-            }
-            .foregroundStyle(.secondary)
-        case .failed(let message):
-            Label(message, systemImage: "xmark.circle.fill")
-                .foregroundStyle(Color(nsColor: Ayu.error.color))
-                .lineLimit(2)
-        case .cancelled:
-            Label("Cancelled", systemImage: "stop.circle").foregroundStyle(.secondary)
-        case .ready:
-            Label(session.statusText, systemImage: "checkmark.circle.fill").foregroundStyle(.secondary)
-        case .configuring:
-            EmptyView()
-        }
-    }
-}
-
-/// The output, scrolled to its end as lines arrive.
-private struct TofuPlanOutputLines: View {
-    let session: TofuPlanSession
-
-    var body: some View {
-        ScrollViewReader { proxy in
-            ScrollView([.vertical, .horizontal]) {
-                LazyVStack(alignment: .leading, spacing: 0) {
-                    ForEach(session.lines) { line in
-                        Text(Self.attributed(line))
-                            .font(.system(size: 12, design: .monospaced))
-                            .fixedSize(horizontal: true, vertical: false)
-                            .id(line.id)
-                    }
-                }
-                .textSelection(.enabled)
-                .padding(12)
-                .frame(maxWidth: .infinity, alignment: .leading)
-            }
-            .onChange(of: session.lines.last?.id) { _, last in
-                if let last { proxy.scrollTo(last, anchor: .bottom) }
-            }
-        }
-    }
-
-    static func attributed(_ line: TofuPlanSession.Line) -> AttributedString {
-        guard !line.runs.isEmpty else { return AttributedString(" ") }
-        var text = AttributedString()
-        for run in line.runs {
-            var part = AttributedString(run.text)
-            if let index = run.style.foreground {
-                part.foregroundColor = TofuPlanStyle.color(ansi: index)
-            } else if line.isError {
-                part.foregroundColor = Color(nsColor: Ayu.error.color)
-            }
-            if run.style.bold { part.inlinePresentationIntent = .stronglyEmphasized }
-            if run.style.dim { part.foregroundColor = .secondary }
-            if run.style.underline { part.underlineStyle = .single }
-            text += part
-        }
-        return text
     }
 }

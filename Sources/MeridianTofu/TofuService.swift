@@ -94,18 +94,8 @@ public actor TofuService {
         throw .failed(result)
     }
 
-    /// `tofu fmt -check -diff -recursive` in `root`: what formatting would
-    /// change, without changing it. tofu exits 3 when files need it.
-    public func fmtCheck(in root: URL, context: ExecutionContext) async throws(ExecError) -> TofuFmtCheck {
-        let result = try await run(["fmt", "-check", "-diff", "-recursive"], in: root, context: context,
-                                   options: ExecOptions(throwsOnFailure: false))
-        let check = TofuFmtCheck(output: result.output)
-        if result.succeeded || (result.exitCode == 3 && !check.isFormatted) { return check }
-        throw .failed(result)
-    }
-
-    /// `tofu fmt -recursive` in `root`: formats the files `fmtCheck`
-    /// listed. The app asks first. Returns the paths tofu rewrote.
+    /// `tofu fmt -recursive` in `root`. Returns the paths tofu rewrote,
+    /// relative to the root; none when everything was formatted.
     @discardableResult
     public func fmt(in root: URL, context: ExecutionContext) async throws(ExecError) -> [String] {
         let result = try await run(["fmt", "-recursive"], in: root, context: context)

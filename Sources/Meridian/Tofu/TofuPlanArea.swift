@@ -3,9 +3,11 @@ import MeridianCore
 import MeridianTofu
 import SwiftUI
 
-/// The structured plan in the editor area (Phase 11, ADR 0029), where a
-/// diff or a resource shows: a summary bar (`+3 ~2 ±1 −1`, colour and
-/// sign), the changes grouped by module or by action with outputs and
+/// A plan in the editor area (Phase 11, ADR 0029), where a diff or a
+/// resource shows. While `tofu plan` runs, and when it fails, it shows
+/// tofu's output (`TofuPlanOutput`, ADR 0046); once the plan is ready, the
+/// structured plan takes its place: a summary bar (`+3 ~2 ±1 −1`, colour
+/// and sign), the changes grouped by module or by action with outputs and
 /// drift in their own sections, and the chosen change's attributes as
 /// before → after. Destroys and replacements are tinted, labelled and
 /// listed first in each group, so they can't be missed. Sensitive values
@@ -17,32 +19,49 @@ struct TofuPlanArea: View {
 
     @State private var grouping = TofuPlan.Grouping.module
     @State private var selection: TofuPlanItem?
+    @Environment(\.editorInsets) private var insets
+
+    /// The list's width, without the area's leading inset.
+    private static let listWidth: CGFloat = 318
+
+    /// The plan to show, unless its output shows instead.
+    private var shownPlan: TofuPlan? {
+        session.phase == .ready && !session.showsOutput ? session.plan : nil
+    }
 
     var body: some View {
-        if let plan = session.plan {
-            VStack(spacing: 0) {
-                header
-                Hairline(color: PaneStyle.divider)
-                TofuPlanSummaryBar(plan: plan, request: session.request)
-                Hairline(color: PaneStyle.divider)
-                if plan.hasChanges {
-                    HStack(spacing: 0) {
-                        TofuPlanList(plan: plan, grouping: $grouping, selection: $selection)
-                            .frame(width: 330)
-                        Rectangle().fill(PaneStyle.divider).frame(width: 1)
-                        detail(plan)
-                    }
-                } else {
-                    ContentUnavailableView {
-                        Label("No Changes", systemImage: "checkmark.circle")
-                    } description: {
-                        Text("The infrastructure matches the configuration in “\(session.workspace)”.")
-                    }
+        VStack(spacing: 0) {
+            header
+            Hairline(color: PaneStyle.divider).editorInset()
+            if let plan = shownPlan {
+                changes(plan)
+            } else {
+                TofuPlanOutput(session: session, tofu: tofu)
+            }
+        }
+        .background(PaneStyle.background)
+    }
+
+    private func changes(_ plan: TofuPlan) -> some View {
+        VStack(spacing: 0) {
+            TofuPlanSummaryBar(plan: plan, request: session.request)
+            Hairline(color: PaneStyle.divider).editorInset()
+            if plan.hasChanges {
+                HStack(spacing: 0) {
+                    TofuPlanList(plan: plan, grouping: $grouping, selection: $selection)
+                        .frame(width: Self.listWidth + insets.leading)
+                    Rectangle().fill(PaneStyle.divider).frame(width: 1)
+                    detail(plan)
+                }
+            } else {
+                ContentUnavailableView {
+                    Label("No Changes", systemImage: "checkmark.circle")
+                } description: {
+                    Text("The infrastructure matches the configuration in “\(session.workspace)”.")
                 }
             }
-            .background(PaneStyle.background)
-            .onAppear { if selection == nil { selection = Self.firstItem(plan, grouping) } }
         }
+        .onAppear { if selection == nil { selection = Self.firstItem(plan, grouping) } }
     }
 
     private var header: some View {
@@ -55,30 +74,53 @@ struct TofuPlanArea: View {
                 .lineLimit(1)
                 .truncationMode(.head)
             Spacer(minLength: 8)
-            if let saved = session.savedURL {
-                Text(saved.lastPathComponent)
-                    .font(PaneStyle.chromeFont(size: 11))
-                    .foregroundStyle(.tertiary)
-                    .lineLimit(1)
-                    .help(saved.path)
+            if session.isRunning {
+                Button("Cancel Plan") { session.cancel() }
+                    .disabled(session.isStopping)
+                    .help("Stops tofu plan as Control-C would")
+            } else {
+                if shownPlan != nil { handOff } else { outputActions }
+                Button { tofu.beginPlan(session.root) } label: { Image(systemName: "arrow.clockwise") }
+                    .help("Plan Again…")
             }
-            Button("Save Plan…") { session.save(in: tofu.window) }
-                .help("Copy the plan file to a folder you choose")
-            Button("Copy Apply Command") { session.copyApplyCommand() }
-                .disabled(session.applyCommand == nil)
-                .help(session.applyCommand.map { "Copies: \($0)" }
-                      ?? "Save the plan first: the command applies the saved file")
-            Button { tofu.isPlanSheetPresented = true } label: { Image(systemName: "text.alignleft") }
-                .help("Show tofu’s Output")
-            Button { tofu.beginPlan(session.root) } label: { Image(systemName: "arrow.clockwise") }
-                .help("Plan Again…")
             Button { tofu.closePlanView() } label: { Image(systemName: "xmark") }
-                .help("Close Plan")
+                .help(session.isRunning ? "Close; the plan keeps running, and the OpenTofu pane shows it" : "Close Plan")
                 .keyboardShortcut(.cancelAction)
         }
         .buttonStyle(.borderless)
-        .padding(.horizontal, 12)
+        .editorInset()
         .frame(height: 30)
+    }
+
+    /// The finished plan's buttons.
+    @ViewBuilder private var handOff: some View {
+        if let saved = session.savedURL {
+            Text(saved.lastPathComponent)
+                .font(PaneStyle.chromeFont(size: 11))
+                .foregroundStyle(.tertiary)
+                .lineLimit(1)
+                .help(saved.path)
+        }
+        Button("Save Plan…") { session.save(in: tofu.window) }
+            .help("Copy the plan file to a folder you choose")
+        Button("Copy Apply Command") { session.copyApplyCommand() }
+            .disabled(session.applyCommand == nil)
+            .help(session.applyCommand.map { "Copies: \($0)" }
+                  ?? "Save the plan first: the command applies the saved file")
+        Button { session.showsOutput = true } label: { Image(systemName: "text.alignleft") }
+            .help("Show tofu’s Output")
+    }
+
+    /// The output's buttons, once tofu has ended.
+    @ViewBuilder private var outputActions: some View {
+        Button("Copy Output") { tofu.copy(session.plainOutput) }
+        if session.phase == .ready {
+            Button("Show Changes") { session.showsOutput = false }
+                .help("Back to the plan’s changes")
+        } else {
+            Button("Retry") { session.run() }
+                .help("Run tofu plan again with the same options")
+        }
     }
 
     @ViewBuilder private func detail(_ plan: TofuPlan) -> some View {
@@ -187,7 +229,7 @@ private struct TofuPlanSummaryBar: View {
         }
         .font(PaneStyle.chromeFont(size: 12))
         .lineLimit(1)
-        .padding(.horizontal, 12)
+        .editorInset()
         .frame(height: 30)
         .background(summary[.delete] + summary[.replace] > 0 && !plan.errored
                     ? Color(nsColor: Ayu.error.color).opacity(0.07) : .clear)
@@ -223,9 +265,10 @@ private struct TofuPlanList: View {
             .pickerStyle(.segmented)
             .labelsHidden()
             .controlSize(.small)
-            .padding(.horizontal, 10)
+            .padding(.trailing, 10)
+            .editorInset(.leading)
             .frame(height: 30)
-            Hairline(color: PaneStyle.divider)
+            Hairline(color: PaneStyle.divider).editorInset(.leading)
             ScrollViewReader { proxy in
                 ScrollView {
                     LazyVStack(alignment: .leading, spacing: 0) {
@@ -300,7 +343,8 @@ private struct SectionHeader: View {
             Spacer()
         }
         .font(PaneStyle.chromeFont(size: 11))
-        .padding(.horizontal, 12)
+        .padding(.trailing, 12)
+        .editorInset(.leading)
         .padding(.top, 8)
         .frame(height: 26, alignment: .bottom)
     }
@@ -315,6 +359,7 @@ private struct TofuPlanRow: View {
     let choose: () -> Void
 
     @State private var hovering = false
+    @Environment(\.editorInsets) private var insets
 
     var body: some View {
         Button(action: choose) {
@@ -335,7 +380,8 @@ private struct TofuPlanRow: View {
                 }
             }
             .font(PaneStyle.chromeFont(size: 11.5))
-            .padding(.horizontal, 12)
+            .padding(.trailing, 12)
+            .editorInset(.leading)
             .frame(height: 22)
             .background(background)
             .contentShape(Rectangle())
@@ -347,7 +393,9 @@ private struct TofuPlanRow: View {
     private var background: some View {
         Group {
             if isSelected {
-                RoundedRectangle(cornerRadius: 3).fill(PaneStyle.selectedTab).padding(.horizontal, 4)
+                RoundedRectangle(cornerRadius: 3).fill(PaneStyle.selectedTab)
+                    .padding(.leading, max(0, insets.leading - 8))
+                    .padding(.trailing, 4)
             } else if action.isDestructive {
                 TofuPlanStyle.color(for: action).opacity(hovering ? 0.14 : 0.08)
             } else if hovering {
@@ -381,7 +429,7 @@ private struct TofuChangeDetail: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 0) {
                 heading
-                Hairline(color: PaneStyle.divider)
+                Hairline(color: PaneStyle.divider).editorInset(.trailing)
                 let rows = showsUnchanged ? diff.rows : diff.changed
                 if rows.isEmpty {
                     Text(action == .delete ? "Every attribute is removed with the object."
@@ -436,7 +484,9 @@ private struct TofuChangeDetail: View {
                     .fixedSize(horizontal: false, vertical: true)
             }
         }
-        .padding(12)
+        .padding(.leading, 12)
+        .padding(.vertical, 12)
+        .editorInset(.trailing)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(action.isDestructive && !isDrift ? TofuPlanStyle.color(for: action).opacity(0.08) : .clear)
     }
@@ -475,8 +525,9 @@ private struct TofuAttributeRow: View {
             Spacer(minLength: 0)
         }
         .font(.system(size: 12, design: .monospaced))
-        .padding(.horizontal, 8)
+        .padding(.leading, 8)
         .padding(.vertical, 4)
+        .editorInset(.trailing)
         .background(wash)
         .textSelection(.enabled)
     }

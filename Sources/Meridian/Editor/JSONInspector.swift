@@ -181,7 +181,7 @@ struct JSONInspectorView: View {
     var body: some View {
         VStack(spacing: 0) {
             header
-            PaneStyle.divider.frame(height: 1)
+            PaneStyle.divider.frame(height: 1).editorInset()
             switch model.state {
             case .loading:
                 ProgressView("Reading JSON…").frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -195,9 +195,9 @@ struct JSONInspectorView: View {
                 }
             case .ready:
                 if let matches = model.matches {
-                    MatchList(model: model, matches: matches)
+                    MatchList(model: model, matches: matches).editorInset()
                 } else {
-                    JSONOutlineTable(model: model, showInEditor: showInEditor)
+                    JSONOutlineTable(model: model, showInEditor: showInEditor).editorInset()
                 }
             }
         }
@@ -223,7 +223,7 @@ struct JSONInspectorView: View {
             }
         }
         .font(PaneStyle.chromeFont(size: 12))
-        .padding(.horizontal, 12)
+        .editorInset()
         .frame(height: 30)
     }
 }

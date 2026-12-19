@@ -5,7 +5,7 @@ import MeridianGit
 import MeridianTofu
 import SwiftUI
 
-/// The thin bar along the bottom of the window, laid out as VS Code's
+/// The bar along the bottom of the window, laid out as VS Code's
 /// (ADR 0007). On the left the Git branch, how it stands against its
 /// upstream ("↑ 2 ↓ 0") and the focused file's error and warning counts, the
 /// first two opening Git popups (ADR 0024); they always show, with the
@@ -19,10 +19,17 @@ import SwiftUI
 struct StatusBar: View {
     let project: ProjectModel
     let app: AppModel
+    @Environment(\.windowEdgeInset) private var edgeInset
 
-    static let height: CGFloat = 28
+    /// The items are centred in it on one line (ADR 0045).
+    static let height: CGFloat = 36
     /// Every item's text is this size: labels, counts, buttons and menus.
     static let fontSize: CGFloat = 11
+    /// The empty space beside the branch and pane icons in their squares,
+    /// taken off the bar's inset so the icons themselves, not the squares,
+    /// start and end with the line above (ADR 0042).
+    private static let branchIconMargin: CGFloat = 3.3
+    private static let paneIconMargin: CGFloat = 2.7
 
     private var context: ActionContext { ActionContext(app: app, project: project) }
     private var textBuffer: Buffer? {
@@ -47,7 +54,8 @@ struct StatusBar: View {
         .font(PaneStyle.chromeFont(size: Self.fontSize))
         .foregroundStyle(.secondary)
         .buttonStyle(.plain)
-        .padding(.horizontal, 10)
+        .padding(.leading, edgeInset - Self.branchIconMargin)
+        .padding(.trailing, edgeInset - Self.paneIconMargin)
         .frame(height: Self.height)
         .background(PaneStyle.background)
     }

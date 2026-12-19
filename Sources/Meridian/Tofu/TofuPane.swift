@@ -251,10 +251,11 @@ private struct AWSProfileLine: View {
     }
 }
 
-/// The root's last validate and the window's plan, when there is either:
-/// `✓ Valid` or `2 errors` (opens the Problems popup), and `Plan +3 ~2 −1`
-/// or the running plan's time (opens the plan or its sheet). Nothing shows
-/// before the first of them runs (Phase 11).
+/// The root's last validate and format and the window's plan, when there
+/// is any: `✓ Valid` or `2 errors` (opens the Problems popup),
+/// `✓ Formatted`, and `Plan +3 ~2 −1` or the running plan's time (opens
+/// the plan or its output). Nothing shows before the first of them runs
+/// (Phase 11).
 private struct ChecksLine: View {
     let tofu: TofuStore
     let root: TofuRoot
@@ -262,8 +263,10 @@ private struct ChecksLine: View {
     var body: some View {
         let validation = tofu.validations[root.path]
         let isValidating = tofu.validating.contains(root.path)
-        let session = tofu.planSession.flatMap { $0.root == root && $0.phase != .configuring ? $0 : nil }
-        if validation != nil || isValidating || session != nil {
+        let formatted = tofu.formatted[root.path]
+        let isFormatting = tofu.formatting.contains(root.path)
+        let session = tofu.planSession.flatMap { $0.root == root ? $0 : nil }
+        if validation != nil || isValidating || formatted != nil || isFormatting || session != nil {
             HStack(spacing: 12) {
                 if isValidating {
                     HStack(spacing: 5) {
@@ -279,14 +282,25 @@ private struct ChecksLine: View {
                     }
                     .help("tofu validate, \(validation.date.formatted(.relative(presentation: .named)))")
                 }
+                if isFormatting {
+                    HStack(spacing: 5) {
+                        ProgressView().controlSize(.mini)
+                        Text("Formatting…").foregroundStyle(.secondary)
+                    }
+                } else if let formatted {
+                    Label("Formatted", systemImage: "checkmark.circle")
+                        .foregroundStyle(.secondary)
+                        .help(formatted.help)
+                }
                 if let session {
-                    Button { tofu.showPlanSession() } label: { PlanStatus(session: session) }
+                    Button { tofu.showPlanView() } label: { PlanStatus(session: session) }
                         .help(session.isRunning ? "Show tofu plan’s output" : "Show the plan")
                 }
                 Spacer(minLength: 0)
             }
             .buttonStyle(.plain)
             .labelStyle(.titleAndIcon)
+            .lineLimit(1)
             .font(PaneStyle.chromeFont(size: 11))
             .padding(.horizontal, PaneText.inset)
             .frame(height: PaneText.lineHeight)

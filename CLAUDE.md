@@ -90,7 +90,7 @@ Sources/
     AWS/                 AWSStore (profiles for the OpenTofu pane's profile switcher)
     Lint/                LintStore (runs the installed linters on open files, ADR 0031)
     Tofu/                TofuStore, OpenTofu pane, state tree (resources and outputs), resource inspector,
-                         validate/fmt (TofuStore+Checks, fmt preview), plan sheet, session and plan view
+                         validate/fmt (TofuStore+Checks), plan popup (options), session, output and plan view
     Debug/               file tree, editor, terminal and budget benchmarks
   mrd/                   CLI launcher
   MeridianCore/          Exec, CommandGuard (no tofu apply), CommandPalette (prefixes, ShellWords), ANSIText, ExecutionContext, SearchPath, AppSettings, ProjectConfig,

@@ -50,7 +50,7 @@ struct MeridianApp: App {
                 .registeringWindowActions(with: model)
         }
         .defaultSize(width: 1100, height: 720)
-        // The window draws its own title bar: the editor's tabs (ADR 0007).
+        // The window draws its own title bar, left empty (ADR 0045).
         .windowStyle(.hiddenTitleBar)
         .handlesExternalEvents(matching: [])
         .commands { MeridianMenus(app: model) }

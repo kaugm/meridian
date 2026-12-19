@@ -15,8 +15,8 @@ import os
 /// *views* through `TF_WORKSPACE` for its own commands only (ADR 0004).
 /// States load on first use through `TofuService` and stay cached per root
 /// and workspace in memory until Reload State or the window closes. Nothing
-/// here ever applies: workspace selection, creation, deletion, `tofu init`
-/// and `tofu fmt` each ask first, and a plan's hand-off is a command the
+/// here ever applies: workspace selection, creation, deletion, and `tofu
+/// init` each ask first, and a plan's hand-off is a command the
 /// user copies.
 @MainActor @Observable final class TofuStore {
     private static let log = Logger(subsystem: "dev.meridian.app", category: "tofu")
@@ -140,14 +140,20 @@ import os
     var validating: Set<String> = []
     /// Each root's last validation, for the pane's line.
     var validations: [String: TofuValidationSummary] = [:]
-    /// The fmt preview shown in the editor area.
-    var fmtPreview: TofuFmtPreview?
-    /// The latest plan: configured in, running in and shown by the sheet,
-    /// then shown in the editor area. One at a time per window.
+    /// Roots whose `tofu fmt` is running.
+    var formatting: Set<String> = []
+    /// Each root's last format, for the pane's line.
+    var formatted: [String: TofuFormatSummary] = [:]
+    /// The plan being configured in the Plan popup. It becomes
+    /// `planSession` when it runs, so opening the popup and closing it
+    /// again leaves the last plan as it was.
+    var planDraft: TofuPlanSession?
+    /// The latest plan that ran, or is running: its output, then its
+    /// changes, show in the editor area. One at a time per window.
     var planSession: TofuPlanSession?
-    /// The Plan sheet is up.
-    var isPlanSheetPresented = false
-    /// The plan view fills the editor area.
+    /// The Plan popup (the options) is up.
+    var isPlanPopupPresented = false
+    /// The plan, or its output, fills the editor area.
     var showsPlan = false
 
     // MARK: Search (the Power Menu's `%`)
@@ -175,10 +181,9 @@ import os
     @ObservationIgnored var validated: (TofuRoot, [URL: [Diagnostic]]) -> Void = { _, _ in }
     /// Opens the Problems popup (after a validate the user asked for).
     @ObservationIgnored var showProblems: () -> Void = {}
-    /// Open buffers of these files with unsaved changes; `saveFiles` saves
-    /// them and says whether all saved.
-    @ObservationIgnored var unsavedFiles: ([URL]) -> [String] = { _ in [] }
-    @ObservationIgnored var saveFiles: ([URL]) -> Bool = { _ in true }
+    /// Saves the unsaved changes to files `tofu fmt` would format in this
+    /// root, and says whether all saved.
+    @ObservationIgnored var saveUnsavedFiles: (TofuRoot) -> Bool = { _ in true }
     /// Reads these files' open buffers again from disk (after `tofu fmt`).
     @ObservationIgnored var reloadFiles: ([URL]) -> Void = { _ in }
     /// Shows the OpenTofu pane, where failures read.
@@ -634,7 +639,6 @@ import os
     func showResource(_ resource: TofuStateResource, in root: TofuRoot) {
         guard case .loaded(let state, _) = states[key(for: root)] else { return }
         showsDetail()
-        fmtPreview = nil
         showsPlan = false
         detail = TofuResourceDetail(resource: resource, root: root, workspace: workspace(of: root),
                                     state: state, store: self)

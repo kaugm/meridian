@@ -30,8 +30,8 @@ final class FilesStore {
     // MARK: Power Menu
 
     /// The Power Menu's text (ADR 0032), prefix included; changing it
-    /// searches again after a short pause. Only the text mode (no prefix)
-    /// and `/` search here; the other modes are run by `CommandPalette`,
+    /// searches again after a short pause. Only the text mode (no prefix),
+    /// `@` and `/` search here; the other modes are run by `CommandPalette`,
     /// with their searches in `GitStore` and `TofuStore`.
     var query = "" {
         didSet {
@@ -101,6 +101,9 @@ final class FilesStore {
     /// Incremented when the menu's line should take the caret: on opening,
     /// and when a shortcut switches the mode of an open menu.
     private(set) var searchFocusRequest = 0
+    /// The mode a shortcut asked for when it opened the menu empty: its row
+    /// starts chosen in the list of prefixes, so Return fills it in.
+    private(set) var suggestedMode: PaletteMode?
     /// The tree should take the keyboard, at once or when it is next
     /// shown; the table clears it.
     var wantsTreeFocus = false
@@ -393,27 +396,42 @@ final class FilesStore {
     /// Opens the Power Menu empty, listing the prefixes; nothing typed
     /// before comes back.
     func openPowerMenu() {
-        query = ""
-        isSearchOpen = true
-        searchFocusRequest += 1
+        show("", suggesting: nil)
     }
 
-    /// Opens the Power Menu on `mode`'s prefix (Command-P on `/`, Command-F
-    /// on text). One that is already open switches to it, keeping what was
-    /// typed after the old prefix.
+    /// Opens the Power Menu for `mode` (Command-P for `@`, Command-F for
+    /// text), still empty: the line never holds anything the user didn't
+    /// type, so the mode's prefix is only the chosen row. A menu that is
+    /// already open with something typed switches to the mode, keeping what
+    /// follows the old prefix.
     func openSearch(_ mode: PaletteMode) {
-        if !isSearchOpen {
-            query = PaletteInput.text(mode, argument: "")
-        } else if mode != paletteMode {
-            let argument = replacement == nil ? palette.argument : PaletteReplacement(palette.argument).find
-            query = PaletteInput.text(mode, argument: argument)
+        var text = ""
+        if isSearchOpen, palette.hasArgument {
+            text = query
+            if mode != paletteMode {
+                let argument = replacement == nil ? palette.argument : PaletteReplacement(palette.argument).find
+                text = PaletteInput.text(mode, argument: argument)
+            }
         }
+        show(text, suggesting: mode)
+    }
+
+    /// `:` or `/` pressed in the tree, the Git page or the state tree: the
+    /// menu with that character typed.
+    func openSearch(typing mode: PaletteMode) {
+        show(PaletteInput.text(mode, argument: ""), suggesting: nil)
+    }
+
+    private func show(_ text: String, suggesting mode: PaletteMode?) {
+        query = text
+        suggestedMode = mode
         isSearchOpen = true
         searchFocusRequest += 1
     }
 
-    /// Edit › Find › Search and Replace (Option-Command-F): the menu on
-    /// `/`, or on `/text => ` when it is already open with text to find.
+    /// Edit › Find › Search and Replace (Option-Command-F): the menu empty
+    /// with `/` chosen, or on `/text => ` when it is already open with text
+    /// to find.
     func openReplace() {
         let input = palette
         var find = ""
@@ -422,9 +440,7 @@ final class FilesStore {
         } else if input.mode == .files {
             find = PaletteReplacement(input.argument).find
         }
-        query = find.isEmpty ? "/" : "/\(find) => "
-        isSearchOpen = true
-        searchFocusRequest += 1
+        show(find.isEmpty ? "" : "/\(find) => ", suggesting: .files)
     }
 
     /// The menu closed: its searches stop, and its text and results go.
@@ -443,18 +459,21 @@ final class FilesStore {
         wantsTreeFocus = true
     }
 
-    /// Whether the query searches files.
+    /// Whether the query searches files. `@` does before anything is typed
+    /// after it, listing every file.
     private var isSearching: Bool {
         let input = palette
-        return (input.mode == .files || input.mode == .text) && input.hasArgument
+        return input.mode == .findFile || (input.mode == .files || input.mode == .text) && input.hasArgument
     }
 
     /// The text search for the current query. Types (`.tf`) narrow the
     /// files only when there is text to find in them; a query of types
     /// alone is searched as text (ADR 0023), except in `/`, where it lists
-    /// the files of that type and there is nothing to read them for.
+    /// the files of that type and there is nothing to read them for. `@`
+    /// never reads files.
     private func textQuery() -> (query: TextSearch.Query, types: FileTypeQuery)? {
         let input = palette
+        guard input.mode != .findFile else { return nil }
         let replace = PaletteReplacement(input.argument)
         let text = input.mode == .files ? replace.find : input.argument
         let parsed = FileTypeQuery(text)
@@ -465,11 +484,11 @@ final class FilesStore {
     }
 
     /// Runs the searches for the current query after a short pause (none
-    /// when `immediately`), replacing any still running: in `/`, names
-    /// first and then the text in the files; with no prefix, or with a
-    /// replacement, the text only. A change that leaves the text to find
-    /// as it was, such as typing the replacement, keeps its results unless
-    /// `again`.
+    /// when `immediately`), replacing any still running: in `@`, file names
+    /// only; in `/`, names first and then the text in the files; with no
+    /// prefix, or with a replacement, the text only. A change that leaves
+    /// the text to find as it was, such as typing the replacement, keeps
+    /// its results unless `again`.
     private func scheduleSearch(immediately: Bool = false, again: Bool = false) {
         guard isSearching else {
             searchTask?.cancel()
@@ -478,7 +497,8 @@ final class FilesStore {
             clearTextSearch()
             return
         }
-        let names = paletteMode == .files && replacement == nil
+        let findsFile = paletteMode == .findFile
+        let names = findsFile || (paletteMode == .files && replacement == nil)
             ? FileTypeQuery(palette.argument.trimmingCharacters(in: .whitespaces)) : nil
         let text = textQuery()
         if !again, names == nil, !isSearchingText, let text, let last = lastTextSearch,
@@ -500,7 +520,7 @@ final class FilesStore {
             var found: [NameMatch] = []
             if let names {
                 found = await Task.detached(priority: .userInitiated) {
-                    Self.matchNames(in: index, query: names, visibility: visibility)
+                    Self.matchNames(in: index, query: names, visibility: visibility, includesFolders: !findsFile)
                 }.value
                 guard !Task.isCancelled else { return }
             }
@@ -591,9 +611,10 @@ final class FilesStore {
     /// Loose git-ignored files match too. With file types (ADR 0023) only
     /// files of those types match; with types alone every such file does,
     /// its type highlighted. Text with a `/` in it (`envs/prod/main`) is
-    /// matched against the whole path, not only the name (ADR 0032).
+    /// matched against the whole path, not only the name (ADR 0032). With
+    /// no query at all every file is listed, by path.
     nonisolated private static func matchNames(in index: FileIndex, query: FileTypeQuery,
-                                               visibility: FileVisibility) -> [NameMatch] {
+                                               visibility: FileVisibility, includesFolders: Bool) -> [NameMatch] {
         var scored: [(match: NameMatch, score: Int)] = []
         let ignored = ignoredFiles(of: query, visibility)
         let matchesPaths = query.text.contains("/")
@@ -621,7 +642,7 @@ final class FilesStore {
         }
         index.files.forEach { consider($0, isFile: true) }
         ignored.forEach { consider($0, isFile: true) }
-        if !query.hasTypes { index.folders.forEach { consider($0, isFile: false) } }
+        if includesFolders && !query.hasTypes { index.folders.forEach { consider($0, isFile: false) } }
         scored.sort { $0.score != $1.score ? $0.score > $1.score : $0.match.path < $1.match.path }
         return scored.prefix(nameMatchLimit).map(\.match)
     }

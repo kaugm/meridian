@@ -7,8 +7,8 @@ import MeridianCore
 /// `-chdir=…`) is a command; anything else (`aws_vpc.main`, `aws_vpc`,
 /// `cidr_block=10.0.0.0/16`) searches the state (ADR 0028). Resource addresses and types never collide with
 /// subcommand names. The commands Meridian has a view for, typed bare,
-/// open that view: `plan` the Plan sheet, `validate` the Problems, `fmt`
-/// the formatting preview, `init` its confirmation. Everything else runs
+/// open that view: `plan` the Plan popup, `validate` the Problems, `fmt`
+/// the pane, where it reports, `init` its confirmation. Everything else runs
 /// as typed in a terminal tab in the root's folder, with the window's
 /// context. `CommandGuard` still refuses the changing commands there.
 public enum TofuCommandLine: Equatable, Sendable {

@@ -64,6 +64,9 @@ struct FileTreeTable: NSViewRepresentable {
     var gitBadges = GitBadges.empty
     /// Set when the table should take the keyboard; it clears it.
     @Binding var wantsFocus: Bool
+    /// Space right of the git dots, from the tree's right edge, that makes
+    /// them end where the window's inset lines do (ADR 0042).
+    let trailingInset: CGFloat
     let actions: FileTreeActions
 
     func makeCoordinator() -> Coordinator {
@@ -138,6 +141,8 @@ struct FileTreeTable: NSViewRepresentable {
         private var rows: [FileRow] = []
         private var favorites: Set<String> = []
         private var gitBadges = GitBadges.empty
+        /// `FileTreeTable.trailingInset` as last passed in.
+        private var trailingInset: CGFloat = 0
         private var actions: FileTreeActions?
         private var selectionBinding: Binding<String?>?
         /// Set while the table's selection is changed from code, so the
@@ -158,6 +163,8 @@ struct FileTreeTable: NSViewRepresentable {
                 stickyContents = nil
             }
             guard let table else { return }
+            trailingInset = view.trailingInset
+            updateTrailingInsets()
 
             let old = rows
             let new = view.rows
@@ -240,7 +247,24 @@ struct FileTreeTable: NSViewRepresentable {
         }
 
         @objc private func clipViewChanged(_ notification: Notification) {
+            updateTrailingInsets()
             updateSticky()
+        }
+
+        /// The inset for the rows' right-hand columns: the one asked for,
+        /// less what a scroller that is always shown already takes.
+        private var cellTrailingInset: CGFloat {
+            guard let scroll else { return trailingInset }
+            return max(0, trailingInset - (scroll.bounds.width - scroll.contentView.frame.maxX))
+        }
+
+        /// Moves the rows in view to the current inset, as it changes with
+        /// the window's width; rows made later get it as they are made.
+        private func updateTrailingInsets() {
+            let inset = cellTrailingInset
+            table?.enumerateAvailableRowViews { rowView, _ in
+                for case let cell as FileCellView in rowView.subviews { cell.trailingInset = inset }
+            }
         }
 
         /// Works out which folders stick at the current scroll position and
@@ -268,6 +292,8 @@ struct FileTreeTable: NSViewRepresentable {
             header.isHidden = false
             let views = header.layOut(count: sticky.rows.count, rowHeight: Self.rowHeight,
                                       offset: CGFloat(sticky.offset))
+            let trailing = cellTrailingInset
+            for view in views { view.cell.trailingInset = trailing }
 
             let pinned = sticky.rows.map { rows[$0] }
             let selected = table.selectedRow
@@ -344,6 +370,7 @@ struct FileTreeTable: NSViewRepresentable {
                 return cell
             }()
             let item = rows[row]
+            cell.trailingInset = cellTrailingInset
             cell.configure(item, isFavorite: favorites.contains(item.path),
                            git: gitBadges.status(for: item.path)) { [weak self] in
                 self?.actions?.toggle(item.path)
@@ -647,6 +674,7 @@ final class FileCellView: NSTableCellView {
     private var gitStatus: GitFileStatus?
     private let spinner = NSProgressIndicator()
     private var leading: NSLayoutConstraint!
+    private var trailing: NSLayoutConstraint!
     /// The name's leading edge: after the folder icon for a folder, where
     /// the icon would be for a file.
     private var labelAfterIcon: NSLayoutConstraint!
@@ -659,6 +687,23 @@ final class FileCellView: NSTableCellView {
     /// The chevron's distance from the cell's leading edge at depth 0.
     static let inset: CGFloat = 10
     static let chevronWidth: CGFloat = 14
+    /// The git column's width and font.
+    private static let gitWidth: CGFloat = 10
+    private static let gitFont = PaneStyle.chromeNSFont(size: 10.5)
+    /// The empty space right of a folder's dot, centred in the git column,
+    /// taken off the inset so the dot itself ends at it.
+    private static let dotMargin: CGFloat = {
+        let character = Array("•".utf16)
+        var glyph = CGGlyph()
+        guard CTFontGetGlyphsForCharacters(gitFont as CTFont, character, &glyph, 1) else { return 0 }
+        return (gitWidth - gitFont.boundingRect(forCGGlyph: glyph).width) / 2
+    }()
+
+    /// Space between a folder's git dot and the cell's right edge. The
+    /// letters are centred in the same column, and sizes end before it.
+    var trailingInset: CGFloat = 0 {
+        didSet { if trailingInset != oldValue { trailing.constant = Self.dotMargin - trailingInset } }
+    }
 
     /// The row the tree shows as current (its selected row, which follows
     /// the editor's tab): its name is in the full text colour, every
@@ -695,7 +740,7 @@ final class FileCellView: NSTableCellView {
         sizeLabel.alignment = .right
         sizeLabel.setContentCompressionResistancePriority(.required, for: .horizontal)
         sizeLabel.setContentHuggingPriority(.required, for: .horizontal)
-        gitLabel.font = PaneStyle.chromeNSFont(size: 10.5)
+        gitLabel.font = Self.gitFont
         gitLabel.alignment = .center
         gitLabel.setContentCompressionResistancePriority(.required, for: .horizontal)
         gitLabel.setContentHuggingPriority(.required, for: .horizontal)
@@ -705,6 +750,7 @@ final class FileCellView: NSTableCellView {
             addSubview(view)
         }
         leading = chevron.leadingAnchor.constraint(equalTo: leadingAnchor, constant: Self.inset)
+        trailing = gitLabel.trailingAnchor.constraint(equalTo: trailingAnchor, constant: Self.dotMargin)
         labelAfterIcon = label.leadingAnchor.constraint(equalTo: icon.trailingAnchor, constant: 4)
         labelAfterChevron = label.leadingAnchor.constraint(equalTo: chevron.trailingAnchor, constant: 3)
         label.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
@@ -725,8 +771,8 @@ final class FileCellView: NSTableCellView {
             sizeLabel.trailingAnchor.constraint(equalTo: gitLabel.leadingAnchor, constant: -6),
             sizeLabel.firstBaselineAnchor.constraint(equalTo: label.firstBaselineAnchor),
             // A fixed column, so the letters line up whether a row has one.
-            gitLabel.widthAnchor.constraint(equalToConstant: 10),
-            gitLabel.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -10),
+            gitLabel.widthAnchor.constraint(equalToConstant: Self.gitWidth),
+            trailing,
             gitLabel.firstBaselineAnchor.constraint(equalTo: label.firstBaselineAnchor),
         ])
     }

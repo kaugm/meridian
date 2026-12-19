@@ -11,6 +11,9 @@ import Foundation
 public enum PaletteMode: String, CaseIterable, Sendable {
     /// No prefix: text in the files.
     case text
+    /// `@`: the project's files, all of them until a name (or a path, when
+    /// the query has a `/`) narrows them, to open one in a tab.
+    case findFile
     /// `>`: the app's actions (New Folder, Push, Plan…).
     case commands
     /// `#`: a git command line (`add .`, `commit -m …`, `push`), or a
@@ -34,6 +37,7 @@ public enum PaletteMode: String, CaseIterable, Sendable {
     public var prefix: Character? {
         switch self {
         case .text: nil
+        case .findFile: "@"
         case .commands: ">"
         case .git: "#"
         case .files: "/"
@@ -48,6 +52,7 @@ public enum PaletteMode: String, CaseIterable, Sendable {
     public var title: String {
         switch self {
         case .text: "Search Text"
+        case .findFile: "Find File"
         case .commands: "Commands"
         case .git: "Git"
         case .files: "Search and Replace"
@@ -61,7 +66,8 @@ public enum PaletteMode: String, CaseIterable, Sendable {
     /// What the field says while the mode's argument is empty.
     public var placeholder: String {
         switch self {
-        case .text: "Search text, or start with / : > # $ ~ %"
+        case .text: "Search text, or start with @ / : > # $ ~ %"
+        case .findFile: "File name or path; Return opens it in a tab"
         case .commands: "Run a command"
         case .git: "add .  commit -m message  push, or a commit message or hash"
         case .files: "File name or text; old => new replaces"
@@ -108,7 +114,7 @@ public struct PaletteInput: Equatable, Sendable {
     }
 
     /// The text that selects `mode` with `argument`: the field's text when
-    /// a shortcut switches the mode (Command-P turns `vpc` into `/vpc`).
+    /// a shortcut switches the mode (Command-P turns `vpc` into `@vpc`).
     /// A text argument that starts with a prefix character gets the
     /// escaping space.
     public static func text(_ mode: PaletteMode, argument: String) -> String {

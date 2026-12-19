@@ -1,24 +1,21 @@
 import SwiftUI
 
 /// A title row in the side pane (ADR 0040): the view's name over the view,
-/// TERMINAL over the terminal. Both are as high as the title bar, in the
+/// TERMINAL over the terminal. Both are as high as the tab bar, in the
 /// same font and with the same leading edge, and have no line under them.
 struct PaneTitleRow<Content: View>: View {
     @ViewBuilder let content: Content
-
-    /// Centres a `menuIconSize` icon at the row's right end under the
-    /// + button at the title bar's, which is a larger square.
-    private static var trailing: CGFloat {
-        TitleBar.controlsPadding + (TitleBar.iconSize - PaneText.menuIconSize) / 2
-    }
+    /// The row ends where the window's inset lines do, under the tab
+    /// bar's + (ADR 0042).
+    @Environment(\.windowEdgeInset) private var edgeInset
 
     var body: some View {
         HStack(spacing: 8) { content }
             .font(PaneStyle.chromeFont(size: 11.5))
             .padding(.leading, PaneText.titleLeading)
-            .padding(.trailing, Self.trailing)
+            .padding(.trailing, edgeInset)
             .frame(maxWidth: .infinity)
-            .frame(height: TitleBar.height)
+            .frame(height: TabBar.height)
             .background(PaneStyle.background)
     }
 }

@@ -1,6 +1,5 @@
 import AppKit
 import MeridianCore
-import MeridianGit
 import MeridianTofu
 import Observation
 
@@ -19,6 +18,22 @@ struct TofuValidationSummary: Equatable {
     }
 }
 
+/// A root's last `tofu fmt`, for the OpenTofu pane.
+struct TofuFormatSummary: Equatable {
+    /// How many files tofu rewrote; none when all were formatted already.
+    let fileCount: Int
+    let date: Date
+
+    var help: String {
+        let files = switch fileCount {
+        case 0: "every file was already formatted"
+        case 1: "1 file rewritten"
+        default: "\(fileCount) files rewritten"
+        }
+        return "tofu fmt, \(date.formatted(.relative(presentation: .named))): \(files)"
+    }
+}
+
 // MARK: - Validate and fmt
 
 /// `tofu validate` and `tofu fmt` for a root (Phase 11, ADR 0029).
@@ -26,8 +41,8 @@ struct TofuValidationSummary: Equatable {
 /// Validate's diagnostics go through the same pipeline as YAML and JSON
 /// problems (ADR 0026): `validated` hands them to `ProjectModel`, which
 /// files them in `ProblemsStore` under the `.tofu` origin and marks open
-/// buffers. Fmt is previewed first (`tofu fmt -check -diff`) in the diff
-/// view, and only applied after an alert whose default is Cancel.
+/// buffers. Fmt runs at once and reports in the same line of the pane
+/// (ADR 0046).
 extension TofuStore {
     /// Runs `tofu validate -json` in `root`. With `showsResult`, the
     /// Problems popup opens when it finishes (Validate from a menu);
@@ -95,113 +110,28 @@ extension TofuStore {
 
     // MARK: Fmt
 
-    /// Format…: `tofu fmt -check -diff -recursive` in `root`, shown in the
-    /// editor area as a diff per file, with Apply Formatting.
-    func previewFormatting(_ root: TofuRoot) {
-        let preview = TofuFmtPreview(root: root)
-        showsDetail()
-        closeDetail()
-        showsPlan = false
-        fmtPreview = preview
-        refresh(preview)
-    }
-
-    /// Runs the check again for `preview`.
-    func refresh(_ preview: TofuFmtPreview) {
-        preview.isLoading = true
-        let context = context(for: preview.root)
+    /// Format: `tofu fmt -recursive` in `root`, reported as validate is:
+    /// a check mark and "Formatted" in the pane. tofu formats what is on
+    /// disk, so unsaved changes to the root's files are saved first, and
+    /// the open buffers of the files it rewrote are read again. A failure
+    /// (a syntax error, tofu missing) shows in the pane.
+    func format(_ root: TofuRoot) {
+        guard !formatting.contains(root.path), saveUnsavedFiles(root) else { return }
+        showPane()
+        formatting.insert(root.path)
+        formatted[root.path] = nil
+        lastError = nil
+        let context = context(for: root)
         Task {
+            defer { formatting.remove(root.path) }
             do throws(ExecError) {
-                preview.show(try await service.fmtCheck(in: preview.root.url, context: context))
+                let paths = try await service.fmt(in: root.url, context: context)
+                reloadFiles(paths.map { root.url.appendingPathComponent($0) })
+                formatted[root.path] = TofuFormatSummary(fileCount: paths.count, date: .now)
             } catch {
-                preview.error = error
+                if case .cancelled = error { return }
+                lastError = error
             }
-            preview.isLoading = false
         }
-    }
-
-    func closeFmtPreview() {
-        fmtPreview = nil
-    }
-
-    /// Apply Formatting: asks (Cancel is the default, ARCHITECTURE §3),
-    /// saves unsaved changes to the files first so formatting doesn't
-    /// start a conflict, runs `tofu fmt -recursive`, reloads the open
-    /// buffers and checks again.
-    func confirmFormatting(_ preview: TofuFmtPreview) {
-        let files = preview.files.map { preview.root.url.appendingPathComponent($0.path) }
-        guard !files.isEmpty else { return }
-        let unsaved = unsavedFiles(files)
-        let alert = NSAlert()
-        alert.messageText = files.count == 1
-            ? "Format “\(preview.files[0].path)” with tofu fmt?"
-            : "Format \(files.count) files in \(preview.root.displayName) with tofu fmt?"
-        alert.informativeText = "This runs tofu fmt -recursive, which rewrites the files as the preview shows."
-            + (unsaved.isEmpty ? "" : " Unsaved changes to \(unsaved.joined(separator: ", ")) are saved first.")
-        alert.addButton(withTitle: "Cancel")
-        alert.addButton(withTitle: unsaved.isEmpty ? "Format Files" : "Save and Format")
-        present(alert) { [weak self] response in
-            guard let self, response == .alertSecondButtonReturn else { return }
-            guard unsaved.isEmpty || self.saveFiles(files) else { return }
-            Task { await self.applyFormatting(preview, files: files) }
-        }
-    }
-
-    private func applyFormatting(_ preview: TofuFmtPreview, files: [URL]) async {
-        preview.isLoading = true
-        do throws(ExecError) {
-            try await service.fmt(in: preview.root.url, context: context(for: preview.root))
-            reloadFiles(files)
-            preview.formattedCount = files.count
-        } catch {
-            preview.error = error
-        }
-        refresh(preview)
-    }
-}
-
-// MARK: - Fmt preview model
-
-/// The fmt preview in the editor area: the files `tofu fmt` would change
-/// and, for the chosen one, the change as a diff.
-@MainActor @Observable final class TofuFmtPreview: Identifiable {
-    let id = UUID()
-    let root: TofuRoot
-    private(set) var files: [TofuFmtCheck.File] = []
-    /// The diff of the chosen file, parsed for `DiffTextRepresentable`.
-    private(set) var diff: GitDiff.File?
-    var selectedPath: String? {
-        didSet { if selectedPath != oldValue { updateDiff() } }
-    }
-    var isLoading = true
-    var error: ExecError?
-    /// How many files the last Apply Formatting rewrote.
-    var formattedCount: Int?
-    /// Bumped to step to the next or previous change.
-    private(set) var stepRequest: (id: Int, direction: Int) = (0, 0)
-
-    init(root: TofuRoot) {
-        self.root = root
-    }
-
-    func show(_ check: TofuFmtCheck) {
-        files = check.files
-        error = nil
-        if selectedPath == nil || !files.contains(where: { $0.path == selectedPath }) {
-            selectedPath = files.first?.path
-        }
-        updateDiff()
-    }
-
-    func step(_ direction: Int) {
-        stepRequest = (stepRequest.id + 1, direction)
-    }
-
-    private func updateDiff() {
-        guard let file = files.first(where: { $0.path == selectedPath }) else {
-            diff = nil
-            return
-        }
-        diff = GitDiff.parse(file.diff).files.first
     }
 }

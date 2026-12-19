@@ -5,7 +5,9 @@ a glance. Meridian never applies anything.
 
 **Depends on:** 10
 
-> Decisions are in [ADR 0029](../decisions/0029-opentofu-validate-fmt-plan.md).
+> Decisions are in [ADR 0029](../decisions/0029-opentofu-validate-fmt-plan.md);
+> [ADR 0046](../decisions/0046-direct-fmt-and-plan-output-in-the-editor-area.md)
+> later dropped the fmt preview and moved the plan's output into the editor area.
 > There is no Tofu menu (ADR 0017): the actions are in the OpenTofu pane's
 > context menu, and Format › Validate / Format Document reach tofu for an
 > open `.tf` file. ⌥⌘V and ⌥⌘P were dropped, since a context menu can't

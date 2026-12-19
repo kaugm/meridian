@@ -4,6 +4,8 @@
 [ADR 0026](0026-yaml-json-tools.md) (the diagnostics pipeline) and
 [ADR 0028](0028-opentofu-workspaces-and-state.md) (roots and viewed
 workspaces). Keeps ADR 0017: there is no Tofu menu.
+[ADR 0046](0046-direct-fmt-and-plan-output-in-the-editor-area.md) replaces
+the fmt preview and moves the plan's output out of the popup.
 
 ## Context
 

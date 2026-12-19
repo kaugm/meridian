@@ -1,6 +1,6 @@
 import Foundation
 
-/// The options of one plan run, from the Plan sheet, and the `tofu plan`
+/// The options of one plan run, from the Plan popup, and the `tofu plan`
 /// arguments they make (Phase 11).
 ///
 /// The plan always goes to a file (`-out`), so the view, Save Plan… and
@@ -39,7 +39,7 @@ public struct TofuPlanRequest: Hashable, Sendable {
     }
 
     /// `plan -input=false -out=<file>` and the options. Never `-no-color`:
-    /// the sheet shows tofu's colours.
+    /// the output view shows tofu's colours.
     public func arguments(planFile: URL) -> [String] {
         var arguments = ["plan", "-input=false", "-out=" + planFile.path]
         if refreshOnly { arguments.append("-refresh-only") }

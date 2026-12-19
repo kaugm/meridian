@@ -5,6 +5,9 @@ import Testing
     @Test func prefixesPickTheMode() {
         let cases: [(String, PaletteMode, String)] = [
             ("aws_vpc", .text, "aws_vpc"),
+            ("@main.tf", .findFile, "main.tf"),
+            ("@ envs/prod/main", .findFile, "envs/prod/main"),
+            ("@", .findFile, ""),
             ("> new folder", .commands, "new folder"),
             (">new", .commands, "new"),
             ("# add .", .git, "add ."),
@@ -30,7 +33,7 @@ import Testing
         #expect(PaletteInput(" vpc").argument == " vpc")
     }
 
-    /// The menu opens on `>`, so any other prefix can be typed after it.
+    /// Any other prefix can be typed after `>`.
     @Test func aPrefixAfterCommandsTakesOver() {
         #expect(PaletteInput(">:git") == PaletteInput(":git"))
         #expect(PaletteInput(">/vpc => net") == PaletteInput("/vpc => net"))
@@ -68,6 +71,7 @@ import Testing
 
     @Test func textForAModeKeepsTheArgument() {
         #expect(PaletteInput.text(.files, argument: "vpc") == "/vpc")
+        #expect(PaletteInput.text(.findFile, argument: "vpc") == "@vpc")
         #expect(PaletteInput.text(.text, argument: "vpc") == "vpc")
         #expect(PaletteInput.text(.text, argument: "#include") == " #include")
         for mode in PaletteMode.allCases {

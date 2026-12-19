@@ -200,13 +200,13 @@ enum MeridianCommands {
         shortcut: .init("p", modifiers: [.command, .shift]),
         isEnabled: { $0.project != nil }
     ) { $0.project?.files.openPowerMenu() }
-    /// The Power Menu on `/`: Command-P, as Quick Open in VS Code
-    /// (Meridian has no Print).
+    /// The Power Menu, empty with `@` (find a file) chosen: Command-P, as
+    /// Quick Open in VS Code (Meridian has no Print).
     static let searchFiles = MeridianAction(
-        "view.searchFiles", "Search Files",
+        "view.searchFiles", "Find File",
         shortcut: .init("p"),
         isEnabled: { $0.project != nil }
-    ) { $0.project?.files.openSearch(.files) }
+    ) { $0.project?.files.openSearch(.findFile) }
     /// The Power Menu searching text (no prefix): Shift-Command-F, as in
     /// VS Code.
     static let searchText = MeridianAction(
@@ -214,7 +214,7 @@ enum MeridianCommands {
         shortcut: .init("f", modifiers: [.command, .shift]),
         isEnabled: { $0.project != nil }
     ) { $0.project?.files.openSearch(.text) }
-    /// The Power Menu on `#`, where text that isn't a git command finds
+    /// The Power Menu, empty with `#` chosen, where text that isn't a git command finds
     /// commits by message or hash.
     static let searchCommits = MeridianAction(
         "view.searchCommits", "Search Commits",
@@ -228,7 +228,7 @@ enum MeridianCommands {
         isEnabled: { $0.project != nil }
     ) { $0.project?.files.openSearch(.text) }
     /// Edit › Find › Search and Replace (Option-Command-F): the Power Menu
-    /// on `/`, or `/text => ` with text typed in it already (ADR 0041).
+    /// empty with `/` chosen, or `/text => ` with text typed in it already (ADR 0041).
     static let searchAndReplace = MeridianAction(
         "view.searchAndReplace", "Search and Replace",
         shortcut: .init("f", modifiers: [.command, .option]),
@@ -442,7 +442,7 @@ enum MeridianCommands {
         guard let tofu = context.project?.tofu, let root = tofu.selectedRoot else { return }
         tofu.confirmInit(root)
     }
-    /// The Power Menu on OpenTofu (`%`), where text that isn't a tofu
+    /// The Power Menu, empty with OpenTofu (`%`) chosen, where text that isn't a tofu
     /// command searches the state's resources and outputs (ADR 0028,
     /// 0041), in OpenTofu projects.
     static let searchState = MeridianAction(
@@ -464,15 +464,21 @@ enum MeridianCommands {
         guard let tofu = context.project?.tofu, let root = tofu.selectedRoot else { return }
         tofu.validate(root)
     }
-    /// Previews `tofu fmt` in the editor area, with Apply Formatting.
+    /// `tofu fmt` of the shown root, reported in the pane as validate is
+    /// (ADR 0046).
     static let format = MeridianAction(
-        "tofu.fmt", "Format…",
-        isEnabled: { $0.project?.tofu.selectedRoot != nil }
+        "tofu.fmt", title: { context in
+            context.project?.tofu.selectedRoot.map { "Format \($0.displayName)" } ?? "Format"
+        },
+        isEnabled: { context in
+            guard let tofu = context.project?.tofu, let root = tofu.selectedRoot else { return false }
+            return !tofu.formatting.contains(root.path)
+        }
     ) { context in
         guard let tofu = context.project?.tofu, let root = tofu.selectedRoot else { return }
-        tofu.previewFormatting(root)
+        tofu.format(root)
     }
-    /// The Plan sheet for the shown root (ADR 0029). There is no apply.
+    /// The Plan popup for the shown root (ADR 0029). There is no apply.
     static let plan = MeridianAction(
         "tofu.plan", "Plan…",
         isEnabled: { $0.project?.tofu.selectedRoot != nil }
@@ -483,8 +489,8 @@ enum MeridianCommands {
     ) { $0.project?.tofu.planSession?.cancel() }
     static let showPlan = MeridianAction(
         "tofu.showPlan", "Show Last Plan",
-        isEnabled: { $0.project?.tofu.planSession.map { $0.phase != .configuring } ?? false }
-    ) { $0.project?.tofu.showPlanSession() }
+        isEnabled: { $0.project?.tofu.planSession != nil }
+    ) { $0.project?.tofu.showPlanView() }
 
     // MARK: AWS
 

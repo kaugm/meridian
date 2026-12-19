@@ -2,134 +2,36 @@ import AppKit
 import SwiftUI
 
 /// The window's title bar, drawn by the window itself (the scene hides the
-/// system's): the editor's tabs after the traffic lights, on the same flat
-/// background as everything else (ADR 0007). It spans the whole window;
-/// the editor and the side pane both start under it (ADR 0037). A faint
-/// line runs under the tabs, and the focused tab's stretch of it is
-/// coloured. Empty space drags the window, and a double-click there zooms
-/// or minimizes it as the system setting says. At its right end is the +
-/// that makes a new file; the side pane's toggle is in the status bar (ADR
-/// 0042).
+/// system's): an empty strip behind the traffic lights, on the same flat
+/// background as everything else (ADR 0007). The editor's tabs are in the
+/// `TabBar` under it (ADR 0045). It drags the window, and a double-click
+/// zooms or minimizes it as the system setting says.
 struct TitleBar: View {
-    let project: ProjectModel
-    let app: AppModel
+    let window: NSWindow?
     /// The system title bar's height, from the safe area; zero in full
     /// screen, where the close, minimize and zoom buttons aren't shown, so
-    /// the tabs need no room for them.
+    /// the strip has nothing to hold and goes away.
     let systemHeight: CGFloat
-    // Sizes measured from Claude Code's title bar (ADR 0018): 44 points
-    // high, every control centred 22 points down, the close button 17
-    // points from the window's left edge and the last control 14 from the
-    // right edge. The first tab stands further from the zoom button than
-    // Claude Code's first control does (ADR 0037).
 
-    /// The title bar's height, in and out of full screen. `TrafficLights`
-    /// makes AppKit's title bar the same height, so the window's buttons
-    /// are centred on the same line as everything drawn here.
-    static let height: CGFloat = 44
-    /// Where the first tab starts: the window buttons end 77 points in,
-    /// and the rest keeps the tabs clear of them.
-    private static let trafficLightsWidth: CGFloat = 104
-    /// Space before the first tab in full screen.
-    static let horizontalPadding: CGFloat = 14
-    /// The height of everything that sits in the title bar on a wash: the
-    /// editor's tabs, the pane's mode and OpenTofu chips and the terminal
-    /// switcher, so they line up across the editor and the pane. Claude
-    /// Code's hover washes and segmented control are this high.
-    static let itemHeight: CGFloat = 28
-    /// The font size of those items' names.
-    static let itemFontSize: CGFloat = 12.5
-    /// Every icon-only control in the title bar fits this square, so SF Symbols and drawn glyphs
-    /// match in size. Two points over Claude Code's 16 (ADR 0019): at 16
-    /// they read faint and small beside the tabs' names.
-    static let iconSize: CGFloat = 18
-    /// The colour of the icon-only buttons: darker than `.secondary`, which left them faint against
-    /// the tabs' text.
-    static let iconColor = Color.primary.opacity(0.75)
-
-    private var editor: EditorStore { project.editor }
-
-    /// Space between the tabs and the + button.
-    private static let controlSpacing: CGFloat = 10
+    /// The height of AppKit's title bar, Claude Code's (ADR 0018), which
+    /// `TrafficLights` sets and centres the window's buttons in.
+    private static let buttonsHeight: CGFloat = 44
+    /// How far the tab bar reaches up into that height, so the tabs sit
+    /// closer to the window's buttons (ADR 0045). Less than the space above
+    /// a tab in its row (8 points), so AppKit's title bar never covers a tab.
+    private static let tabBarOverlap: CGFloat = 6
 
     var body: some View {
-        let context = ActionContext(app: app, project: project)
-        HStack(spacing: Self.controlSpacing) {
-            tabs
-                .layoutPriority(1)
-            // The tabs take only their own width and leave this much at
-            // least, so there is always empty space to drag the window
-            // by: a scroll view across the bar would take the drags
-            // from the background.
-            Spacer(minLength: Self.minDragWidth)
-            // Smaller in its square: a plus filling all 18 points
-            // outweighs the tabs' names.
-            ActionButton(MeridianCommands.newFile, context, iconSize: Self.iconSize, iconScale: 0.72,
-                         systemImage: "plus")
-                .buttonStyle(.borderless)
-                .foregroundStyle(Self.iconColor)
-        }
-        .padding(.trailing, Self.controlsPadding)
-        .padding(.leading, systemHeight > 0 ? Self.trafficLightsWidth : Self.horizontalPadding)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .frame(height: Self.height)
-        // Behind the tabs, so the focused tab's underline covers its stretch.
-        .background(alignment: .bottom) { separator }
-        .background { TitleBarBackground(window: project.window) }
-        .background { TrafficLights(titleHeight: Self.height) }
-    }
-
-    /// Space after the last button: Claude Code's 14.
-    static let controlsPadding: CGFloat = 14
-
-    /// The line under the title bar, one point high in `PaneStyle.divider`,
-    /// over the editor and the side pane (ADR 0037), stopping just short of
-    /// the window's edges (ADR 0042).
-    private var separator: some View {
-        Hairline(color: PaneStyle.divider, widthFraction: PaneStyle.windowSeparatorFraction)
-            .allowsHitTesting(false)
-    }
-
-    /// The empty space kept for dragging the window when the tabs overflow.
-    private static let minDragWidth: CGFloat = 40
-
-    /// The tabs' full width, measured, which the scroll view grows to.
-    @State private var tabsWidth: CGFloat = 0
-
-    /// Space between tabs.
-    private static let tabSpacing: CGFloat = 12
-
-    /// The tabs, scrolling sideways when they don't fit.
-    private var tabs: some View {
-        ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: Self.tabSpacing) {
-                ForEach(editor.tabs) { buffer in
-                    EditorTab(buffer: buffer, isSelected: buffer.id == editor.selectedID,
-                              select: { editor.select(buffer) },
-                              keep: { buffer.isPreview = false },
-                              close: { editor.requestClose(buffer) })
-                        .draggable(buffer.id.uuidString)
-                        .dropDestination(for: String.self) { items, _ in
-                            guard let id = items.first.flatMap(UUID.init(uuidString:)) else { return false }
-                            editor.move(id, before: buffer.id)
-                            return true
-                        }
-                }
-            }
-            .frame(maxHeight: .infinity)
-            .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { tabsWidth = $0 }
-        }
-        // Bounce (and so any sideways movement) only once the tabs overflow;
-        // the modifier's default axis is vertical, which left this one free.
-        .scrollBounceBehavior(.basedOnSize, axes: .horizontal)
-        .frame(maxWidth: tabsWidth, alignment: .leading)
+        TitleBarBackground(window: window)
+            .frame(maxWidth: .infinity)
+            .frame(height: systemHeight > 0 ? Self.buttonsHeight - Self.tabBarOverlap : 0)
+            .background { TrafficLights(titleHeight: Self.buttonsHeight) }
     }
 }
 
 /// Makes AppKit's title bar `titleHeight` high and centres the close,
 /// minimize and zoom buttons in it, `leadingInset` from the window's left
-/// edge, so they sit on the same line as the tabs and icons drawn in the
-/// title bar (ADR 0018).
+/// edge, as Claude Code's are (ADR 0018).
 ///
 /// Moving the buttons alone failed on macOS 26: the zoom button goes back
 /// to where AppKit lays it out in its title bar view. So, as Electron does
@@ -253,85 +155,5 @@ struct TitleBarBackground: View {
         case "None": break
         default: window.performZoom(nil)
         }
-    }
-}
-
-/// One editor tab: the file's type icon, name and close button. The
-/// selected tab is underlined in `PaneStyle.tabHighlight` along the line
-/// under the title bar; the others are plain text (ADR 0035). Preview
-/// tabs are italic; a coloured dot in place of the close button marks
-/// unsaved changes and turns back into it under the pointer.
-private struct EditorTab: View {
-    let buffer: Buffer
-    let isSelected: Bool
-    let select: () -> Void
-    let keep: () -> Void
-    let close: () -> Void
-
-    /// Whether the pointer is on the close button.
-    @State private var hoveringClose = false
-
-    private static let shape = RoundedRectangle(cornerRadius: 6, style: .continuous)
-
-    var body: some View {
-        HStack(spacing: 5) {
-            FileIconView(name: buffer.name, size: FileIcon.size - 1)
-            Text(buffer.name)
-                .italic(buffer.isPreview)
-                .lineLimit(1)
-                .foregroundStyle(isSelected ? .primary : .secondary)
-            closeButton
-        }
-        .font(PaneStyle.chromeFont(size: TitleBar.itemFontSize))
-        .padding(.leading, 8)
-        .padding(.trailing, 4)
-        .frame(height: TitleBar.itemHeight)
-        .contentShape(Self.shape)
-        .modifier(TabUnderline(isSelected: isSelected))
-        .onTapGesture(count: 2, perform: keep)
-        .onTapGesture(perform: select)
-        .help(buffer.path)
-        .accessibilityElement(children: .contain)
-        .accessibilityAddTraits(isSelected ? [.isSelected, .isButton] : .isButton)
-    }
-
-    /// The close button, always shown; a dot in the underline's colour
-    /// while there are unsaved changes. Only the pointer on the button
-    /// itself brings the cross back, so a tab that was just clicked keeps
-    /// its dot (ADR 0037).
-    private var closeButton: some View {
-        Button(action: close) {
-            Group {
-                if buffer.isDirty && !hoveringClose {
-                    Circle().fill(PaneStyle.tabHighlight).frame(width: 8, height: 8)
-                } else {
-                    Image(systemName: "xmark").font(.system(size: 8, weight: .bold))
-                }
-            }
-            .frame(width: 14, height: 14)
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.borderless)
-        .foregroundStyle(.secondary)
-        .onHover { hoveringClose = $0 }
-        .help(buffer.isDirty ? "Unsaved changes. Close Tab" : "Close Tab")
-        .accessibilityLabel(buffer.isDirty ? "Close \(buffer.name), unsaved changes" : "Close \(buffer.name)")
-    }
-}
-
-/// Stretches a tab to the title bar's full height and, while it is the
-/// selected one, draws its one-point underline at the bottom, where it
-/// lies over the line under the title bar as a coloured stretch of it.
-private struct TabUnderline: ViewModifier {
-    let isSelected: Bool
-
-    func body(content: Content) -> some View {
-        content
-            .frame(maxHeight: .infinity)
-            .overlay(alignment: .bottom) {
-                if isSelected {
-                    PaneStyle.tabHighlight.frame(height: 1)
-                }
-            }
     }
 }

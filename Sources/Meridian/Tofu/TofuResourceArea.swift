@@ -17,19 +17,23 @@ struct TofuResourceArea: View {
     var body: some View {
         VStack(spacing: 0) {
             header
-            Hairline(color: PaneStyle.divider)
+            Hairline(color: PaneStyle.divider).editorInset()
             facts
-            Hairline(color: PaneStyle.divider)
+            Hairline(color: PaneStyle.divider).editorInset()
             if let text = detail.text {
                 ScrollView([.vertical, .horizontal]) {
                     Text(text)
                         .font(.system(size: 12, design: .monospaced))
                         .textSelection(.enabled)
-                        .padding(12)
+                        .padding(.vertical, 12)
+                        .editorInset()
                         .frame(maxWidth: .infinity, alignment: .leading)
                 }
             } else if let error = detail.textError {
-                CommandFailureView(error: error).padding(16).frame(maxHeight: .infinity, alignment: .top)
+                CommandFailureView(error: error)
+                    .padding(.vertical, 16)
+                    .editorInset()
+                    .frame(maxHeight: .infinity, alignment: .top)
             } else if detail.inspector.document == nil {
                 ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
@@ -63,7 +67,7 @@ struct TofuResourceArea: View {
                 .keyboardShortcut(.cancelAction)
         }
         .buttonStyle(.borderless)
-        .padding(.horizontal, 12)
+        .editorInset()
         .frame(height: 30)
     }
 
@@ -91,7 +95,7 @@ struct TofuResourceArea: View {
         .lineLimit(1)
         .font(PaneStyle.chromeFont(size: 11))
         .foregroundStyle(.secondary)
-        .padding(.horizontal, 12)
+        .editorInset()
         .frame(height: 24)
     }
 }

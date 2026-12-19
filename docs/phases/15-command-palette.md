@@ -37,12 +37,15 @@ are actions, palette history, running a `$` line in a chosen tab.
 - [x] ADR 0032, REQUIREMENTS, ARCHITECTURE and README.
 - [x] The Power Menu (ADR 0041): the centred popup, `:tree` `:term` `:git`
       `:tofu`, `/old => new`, commit search in `#`, outputs in `%`.
+- [x] `@` finds a file; every shortcut opens the menu empty.
 
 ## Acceptance criteria
 
 - [x] `swift build` has no warnings and `./test.sh` passes.
 - [ ] Shift-Command-P always opens the menu empty; `> new folder` and Return
       asks for a folder name in the selected folder.
+- [ ] Command-P opens the menu empty with the `@` row chosen; `@main` lists
+      only files, and Return opens the chosen one in a tab.
 - [ ] The empty menu lists the prefixes; clicking one fills it in.
 - [ ] `# add .` stages everything; `# commit -m some message` commits it
       and the Source Control pane shows the commit; `# log --oneline -5`

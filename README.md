@@ -7,8 +7,8 @@ profiles, in one window per project. Built with SwiftUI and AppKit; no
 Electron.
 
 Meridian is being built in phases (`docs/phases/`). Right now (Phases 03
-and 05) a project window has its final shape: an editor with its tabs in
-the title bar, one side pane on the right (the Files, Git and Tofu modes
+and 05) a project window has its final shape: an editor with its tabs
+under an empty title bar, one side pane on the right (the Files, Git and Tofu modes
 or the terminal), a status bar, and the menu bar. The Files mode, the editor and the terminal
 work: a fast file tree with filter, favorites and file operations; editor
 tabs with syntax highlighting, saving, crash recovery and outside-change
@@ -19,7 +19,7 @@ history, branches, and fetch/pull/push with progress) and status bar
 popups for branches and sync. OpenTofu has its pane: root modules,
 workspaces (view in this window or switch the folder), `tofu init`, the
 resources and outputs, a resource inspector with sensitive values
-masked, `tofu validate` problems in the editor, a `tofu fmt` preview, and
+masked, `tofu validate` problems in the editor, `tofu fmt`, and
 plans in a structured view (never apply), and the AWS profile those
 commands use, switched under the workspace. Actions for later phases are
 shown but disabled. Layout is remembered per project, a
@@ -78,7 +78,8 @@ Settings › General › Theme picks Light (Ayu Light, the default) or Dark
 (Ayu Dark on a darker background) for every window, whatever the system's appearance; the switch
 applies at once, editor, terminal and popups included.
 
-The title bar spans the window and holds the editor's tabs, each the
+The title bar is empty. The row under it spans the window and holds the
+editor's tabs, each the
 file's type icon, name and close button, with the focused one underlined
 in orange. At its right end is a + that makes a
 new file (⌘N).
@@ -91,7 +92,7 @@ opened, and the row under the pointer is lightly highlighted. New files come fro
 new file button, the File menu or the tree's context menu, new folders
 from the menus, new terminal tabs from ⌘T.
 
-The thin status bar along the bottom holds the window's status, laid out
+The status bar along the bottom holds the window's status, laid out
 like VS Code's, and has no mode icons. On the left, always shown: the Git
 branch (*null* in a folder that isn't a repository yet; click it to
 initialize one), with
@@ -146,13 +147,15 @@ changes inside shows a dot.
   ⌘N and ⇧⌘N; they go in the selected folder.
 - **Power Menu** (⇧⌘P): a popup in the middle of the window with one line
   to type on. It always opens empty, listing the prefixes; the first
-  character picks what it does. The status line at its foot shows the mode, what was found and
+  character picks what it does. A shortcut for one mode (⌘P, ⌥⌘F) opens
+  it empty too, with that prefix's row chosen: Return fills it in. The status line at its foot shows the mode, what was found and
   what the keys do.
 
   | Prefix | Does | Example |
   |---|---|---|
   | (none) | Search text in files (⌘F, ⇧⌘F) | `aws_vpc .tf` |
-  | `/` | Find files by name, then text; `=>` replaces (⌘P, ⌥⌘F) | `/vpc`, `/authToken => sessionToken` |
+  | `@` | Find a file and open it in a tab (⌘P) | `@main.tf`, `@envs/prod/main` |
+  | `/` | Search names, then text; `=>` replaces (⌥⌘F) | `/vpc`, `/authToken => sessionToken` |
   | `:` | Go to a view, or a line in the open file | `:tree`, `:term`, `:git`, `:tofu`, `:42:7` |
   | `>` | Run a command | `> new folder` |
   | `#` | Git: a command, or commits by message or hash | `# add .`, `#fix the vpc`, `#3c176bf` |
@@ -165,7 +168,10 @@ changes inside shows a dot.
   a click outside closes. Start with a space to search text that begins
   with a prefix character (` #include`). Nothing typed is kept for
   the next time.
-  - *Files* (`/`, ⌘P): files whose names match, then lines that contain
+  - *Find File* (`@`, ⌘P): every file in the project, narrowed as you type
+    a name, a path or a type (`@.tf`), matched as in `/` below. Return
+    opens the chosen file in a tab and selects it in the tree.
+  - *Search* (`/`): files whose names match, then lines that contain
     the text. Letters of a name only need to appear in order (`vlyml`
     finds `values.yaml`). With a `/` in it, the whole path is matched
     (`/envs/prod/main`). It searches the whole project, not just the open
@@ -485,18 +491,19 @@ is a command you copy and run yourself.
   counts for the focused file, and are listed for the whole root in the
   Problems popup, where a row opens the file at the place. The pane shows *Valid* or the counts. Settings › General ›
   OpenTofu can validate after every save of a configuration file.
-- **Format**: *Format…* previews what `tofu fmt -recursive` would change,
-  file by file, in the diff view; *Apply Formatting…* asks (Cancel is the
-  default), saves unsaved changes to those files, runs it and reloads
-  open files. Format › Format Document (⇧⌘I) runs a `.tf`, `.tofu` or
+- **Format**: right-click the pane › *Format* runs `tofu fmt -recursive`
+  in the root and the pane shows *✓ Formatted*. Unsaved changes to the
+  root's files are saved first, and open files it rewrote are reloaded.
+  Format › Format Document (⇧⌘I) runs a `.tf`, `.tofu` or
   `.tfvars` file through `tofu fmt` as one undoable edit, and a setting
   formats `.tf` files on save (off by default).
-- **Plan**: *Plan…* opens a sheet with the root, the window's workspace,
+- **Plan**: *Plan…* opens a popup with the root, the window's workspace,
   *Refresh only*, *Destroy* (with a warning), `-target` addresses and the
-  root's `.tfvars` files. It runs `tofu plan -out=… -input=false` with
-  tofu's coloured output; *Cancel* stops it as Control-C would, and *Run
-  in Background* hides the sheet (the pane shows the plan's progress and a
-  notification says when it ends). The plan opens in the editor area: a
+  root's `.tfvars` files. It runs `tofu plan -out=… -input=false`, with
+  tofu's coloured output streaming into the editor area; *Cancel Plan*
+  stops it as Control-C would, and closing the view leaves it running (the
+  pane shows the plan's progress and a notification says when it ends).
+  The finished plan takes the output's place: a
   summary bar (`+3 ~2 ±1 −1`), changes grouped by module or by action with
   destroys and replacements tinted and listed first, outputs and drift in
   their own sections, and each change's attributes before → after, with
@@ -517,7 +524,7 @@ is a command you copy and run yourself.
 | ⌘F | Find: search text in files |
 | ⌥⌘F | Search and replace text in files |
 | ⇧⌘P | Power Menu |
-| ⌘P | Search files by name, then text |
+| ⌘P | Find a file by name and open it (`@`) |
 | `:` `/` | Power Menu on that prefix, from the file tree, Git page or state tree |
 | ⇧⌘F | Search text in files |
 | ⌘N ⇧⌘N | New file, new folder (in the selected folder) |

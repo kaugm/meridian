@@ -24,6 +24,7 @@ struct FilesSidebar: View {
     }
 
     @Environment(\.undoManager) private var undoManager
+    @Environment(\.windowEdgeInset) private var edgeInset
     @State private var operationError: String?
 
     private var context: ActionContext { ActionContext(app: app, project: project) }
@@ -126,6 +127,8 @@ struct FilesSidebar: View {
                     favorites: Set(project.state.favorites),
                     gitBadges: project.git.badges,
                     wantsFocus: $files.wantsTreeFocus,
+                    // The pane's own inset is already outside the tree.
+                    trailingInset: edgeInset - PaneStyle.paneInset,
                     actions: treeActions
                 )
             }
@@ -173,7 +176,7 @@ struct FilesSidebar: View {
             fileURL: { url($0) },
             selectParent: { files.selectParent() },
             trash: { files.requestTrash($0) },
-            openPowerMenu: { files.openSearch($0) },
+            openPowerMenu: { files.openSearch(typing: $0) },
             menu: { menu(for: $0) }
         )
     }
@@ -367,6 +370,10 @@ enum ExplorerMenu {
 struct ExplorerMenuButton: View {
     let context: ActionContext
 
+    /// The empty space right of the glyph's longer line in its square,
+    /// taken off so the line itself ends at the title row's edge.
+    private static let glyphMargin = PaneText.menuIconSize * 1.375 / 16
+
     var body: some View {
         StatusMenuButton(sections: { ExplorerMenu.more(context) }, dropsDown: true) {
             ModeGlyph.alignLeft.icon(size: PaneText.menuIconSize)
@@ -375,6 +382,7 @@ struct ExplorerMenuButton: View {
         }
         .buttonStyle(.borderless)
         .foregroundStyle(.primary)
+        .padding(.trailing, -Self.glyphMargin)
         .help("More Actions")
     }
 }

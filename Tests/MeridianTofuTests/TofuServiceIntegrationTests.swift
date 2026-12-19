@@ -9,8 +9,7 @@ let installedTofu: String? = ["/opt/homebrew/bin/tofu", "/usr/local/bin/tofu"]
 
 /// Runs the real `tofu` (when installed) through `TofuService` on a small
 /// root of `terraform_data` resources, which needs no provider downloads:
-/// validate's diagnostics, that the fmt preview is exactly what `tofu fmt`
-/// then writes, and a plan streamed to a file and read back as JSON.
+/// validate's diagnostics, that fmt lists the files it rewrites, and a plan streamed to a file and read back as JSON.
 @Suite(.enabled(if: installedTofu != nil, "tofu is not installed"))
 struct TofuServiceIntegrationTests {
     let exec = Exec(baseEnvironment: ["HOME": NSHomeDirectory()],
@@ -26,52 +25,19 @@ struct TofuServiceIntegrationTests {
         return root
     }
 
-    /// Applies a fmt diff's hunks to `old`, as the preview shows them.
-    private func applyPreview(_ diff: String, to old: String) -> String {
-        var lines = old.components(separatedBy: "\n")
-        var offset = 0
-        var index = 0
-        let diffLines = diff.components(separatedBy: "\n")
-        var i = 0
-        while i < diffLines.count {
-            let line = diffLines[i]
-            if line.hasPrefix("@@") {
-                let start = Int(line.split(separator: " ")[1].dropFirst().split(separator: ",")[0])!
-                index = start - 1 + offset
-            } else if line.hasPrefix("-"), !line.hasPrefix("---") {
-                lines.remove(at: index)
-                offset -= 1
-            } else if line.hasPrefix("+"), !line.hasPrefix("+++") {
-                lines.insert(String(line.dropFirst()), at: index)
-                index += 1
-                offset += 1
-            } else if line.hasPrefix(" ") {
-                index += 1
-            }
-            i += 1
-        }
-        return lines.joined(separator: "\n")
-    }
-
-    @Test func fmtPreviewMatchesWhatFmtWrites() async throws {
+    @Test func fmtReportsTheFilesItRewrote() async throws {
         let root = try makeRoot([
-            "main.tf": "variable \"env\" {\ndefault = \"dev\"\n}\nresource \"terraform_data\" \"a\" {\n  input=var.env\n}\n",
+            "main.tf": "variable \"env\" {\ndefault = \"dev\"\n}\n",
             "modules/net/main.tf": "variable \"x\" {\n  type=string\n}\n",
+            "outputs.tf": "locals {\n  a = 1\n}\n",
         ])
         defer { try? FileManager.default.removeItem(at: root) }
         let service = TofuService(exec: exec)
-        let check = try await service.fmtCheck(in: root, context: ExecutionContext())
-        #expect(check.files.map(\.path).sorted() == ["main.tf", "modules/net/main.tf"])
-        var predicted: [String: String] = [:]
-        for file in check.files {
-            let old = try String(contentsOf: root.appendingPathComponent(file.path), encoding: .utf8)
-            predicted[file.path] = applyPreview(file.diff, to: old)
-        }
-        try await service.fmt(in: root, context: ExecutionContext())
-        for (path, text) in predicted {
-            #expect(try String(contentsOf: root.appendingPathComponent(path), encoding: .utf8) == text)
-        }
-        #expect(try await service.fmtCheck(in: root, context: ExecutionContext()).isFormatted)
+        let rewritten = try await service.fmt(in: root, context: ExecutionContext())
+        #expect(rewritten.sorted() == ["main.tf", "modules/net/main.tf"])
+        #expect(try String(contentsOf: root.appendingPathComponent("main.tf"), encoding: .utf8)
+                == "variable \"env\" {\n  default = \"dev\"\n}\n")
+        #expect(try await service.fmt(in: root, context: ExecutionContext()).isEmpty)
 
         let formatted = try await service.fmt(text: "locals {\nfoo=\"bar\"\n}\n", in: root, context: ExecutionContext())
         #expect(formatted == "locals {\n  foo = \"bar\"\n}\n")

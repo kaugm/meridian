@@ -56,10 +56,14 @@ it disagrees with the brief, **this file wins**.
   [ADR 0039](decisions/0039-view-menu-and-always-on-terminal.md)).
 - **Flat**: one background, not a translucent split view ([ADR
   0006](decisions/0006-flat-pane-layout.md)). A faint line (sRGB 0.93
-  grey in light mode) runs under the title bar, with the focused tab's stretch in orange; a one-point line of the same colour between the
+  grey in light mode) runs under the tab bar, with the focused tab's stretch in orange; a one-point line of the same colour between the
   editor and the pane drags to resize it; a hairline sits above the
-  status bar. The lines under the title bar and above the status bar take
-  96% of the window's width, centred ([ADR
+  status bar. The lines under the tab bar and above the status bar take
+  95% of the window's width, centred, and the status bar's items, the
+  first tab, the tab bar's +, the pane titles' right-hand controls,
+  the tree's git dots and the editor's git change bars keep to the same
+  2.5% margins, with the line numbers just inside, and so do the views that
+  fill the editor area (diff, commit, plan, resource, JSON inspector) ([ADR
   0042](decisions/0042-inset-lines-and-status-bar-pane-icon.md), [ADR
   0012](decisions/0012-title-bar-height-and-dividers.md), [ADR
   0036](decisions/0036-flush-split-side-pane.md)).
@@ -73,17 +77,20 @@ it disagrees with the brief, **this file wins**.
   type icons (ADR 0036)
   ([ADR 0008](decisions/0008-theme-and-file-icons.md),
   [ADR 0009](decisions/0009-ayu-theme-and-folder-icons.md)).
-- **Title bar**: the editor's tabs across the whole window, then, at the very right, a + for New
+- **Title bar**: empty but for the traffic lights, 38 points high, and
+  gone in full screen ([ADR
+  0045](decisions/0045-tab-bar-under-an-empty-title-bar.md)).
+- **Tab bar**: a row under the title bar with the editor's tabs across the whole window, then, at the very right, a + for New
   File; the editor and the side pane start under it ([ADR
   0037](decisions/0037-full-width-tab-bar.md)). Each tab is the file's
   type icon, name and close button, which is a coloured dot while the
-  file has unsaved changes; the selected one is underlined. The title
-  bar matches Claude Code's: 44 points high, with the traffic lights,
-  the 28-point tabs (12.5-point names) and the 18-point (ADR 0019) icon
-  buttons all centred 22 points down, the close button 17 points from
-  the left edge, the first tab 104 and 14 points after the last control
+  file has unsaved changes; the selected one is underlined. The
+  row is 44 points high, with 28-point tabs (12.5-point names) and an
+  18-point (ADR 0019) + centred in it. The traffic lights are placed as
+  Claude Code's: centred 22 points down, the close button 17 points from
+  the left edge
   ([ADR 0018](decisions/0018-claude-code-title-bar.md)).
-- **View menu**: the pane's title row, under the title bar and 44 points
+- **View menu**: the pane's title row, under the tab bar and 44 points
   high like it, holds one label, the showing view's name in capitals with
   a caret (EXPLORER ▾, GIT ▾, OPENTOFU ▾); clicking it opens a menu of the
   three views right under it, the showing one checked, with the viewed
@@ -100,7 +107,7 @@ it disagrees with the brief, **this file wins**.
   ([ADR 0011](decisions/0011-terminal-tab-switcher.md), ADR 0040).
   The prompt is the user's own `PS1` (ADR 0039), without its fixed text
   colours in zsh ([ADR 0044](decisions/0044-fixed-prompt-colours.md)).
-- **Status bar**: a thin bar along the bottom holds the status, laid out
+- **Status bar**: a 36-point bar (ADR 0045) along the bottom holds the status, laid out
   as VS Code's, with no mode icons: the Git branch opens its pane; the
   OpenTofu workspace and AWS profile only report (left: Git branch,
   ahead/behind "↑ 2 ↓ 0" with click-to-sync, the focused file's error
@@ -132,7 +139,8 @@ it disagrees with the brief, **this file wins**.
   and a **Favorites** (bookmarks) section. **Search** is the
   Power Menu ([ADR 0041](decisions/0041-power-menu.md)), which lists every
   result itself and leaves the tree alone: with no prefix (Command-F) the
-  lines that contain the text, `/` (Command-P) file names and then lines,
+  lines that contain the text, `@` (Command-P) finds a file and opens it in
+  a tab, `/` file names and then lines,
   `/old => new` (Option-Command-F) replaces in a line, a file or the
   project, `#` finds commits by message or hash, and in OpenTofu projects
   `%` finds resources and outputs in every root's state
@@ -213,9 +221,10 @@ it disagrees with the brief, **this file wins**.
   expandable tree, and the outputs
   ([ADR 0040](decisions/0040-plain-text-panes.md)).
 - **Validate, fmt and plan** live in the OpenTofu pane's context menu (no
-  Tofu menu); validate's problems join the editor's, fmt is previewed as a
-  diff before it runs, and a plan opens in a structured view in the
-  editor area. Meridian refuses to run `tofu apply` or `destroy` at all;
+  Tofu menu); validate's problems join the editor's, fmt runs at once and
+  the pane says *Formatted*, and a plan streams its output into the editor
+  area, where the structured view then takes its place
+  ([ADR 0046](decisions/0046-direct-fmt-and-plan-output-in-the-editor-area.md)). Meridian refuses to run `tofu apply` or `destroy` at all;
   its hand-off is a copied command for a saved plan
   ([ADR 0029](decisions/0029-opentofu-validate-fmt-plan.md)).
 

@@ -6,18 +6,18 @@ import os
 
 /// One plan, from its options to its structured view (Phase 11, ADR 0029).
 ///
-/// The Plan sheet edits the options (root, refresh-only, destroy, targets,
+/// The Plan popup edits the options (root, refresh-only, destroy, targets,
 /// var files; the workspace is the window's, from `TofuStore`), then runs
 /// `tofu plan -out=<file> -input=false` through `Exec` with its output
-/// streamed into the sheet in tofu's colours. Cancel sends SIGINT, then
-/// SIGTERM. A finished plan is read with `tofu show -json` and shown in the
-/// editor area. The plan file lives in the window's private plan folder
-/// until the window closes; *Save Plan…* copies it out, and only then does
+/// streamed into the editor area in tofu's colours (ADR 0046). Cancel
+/// sends SIGINT, then SIGTERM. A finished plan is read with `tofu show
+/// -json` and its changes take the output's place. The plan file lives in
+/// the window's private plan folder until the window closes; *Save Plan…* copies it out, and only then does
 /// *Copy Apply Command* have a file to name. Nothing here applies.
 @MainActor @Observable final class TofuPlanSession: Identifiable {
     private static let log = Logger(subsystem: "dev.meridian.app", category: "tofu")
     /// Lines of output kept; a refresh of thousands of resources writes a
-    /// line each, and the sheet only needs the recent ones and the errors.
+    /// line each, and the view only needs the recent ones and the errors.
     static let outputLimit = 20_000
 
     enum Phase: Equatable {
@@ -39,7 +39,7 @@ import os
 
     let id = UUID()
     private(set) var phase: Phase = .configuring
-    // Options (the sheet's form).
+    // Options (the popup's form).
     var root: TofuRoot {
         didSet { if root != oldValue { rootChanged() } }
     }
@@ -66,6 +66,8 @@ import os
     private(set) var duration: Duration?
     /// Where *Save Plan…* put the file.
     private(set) var savedURL: URL?
+    /// Show tofu's output in place of a finished plan's changes.
+    var showsOutput = false
     /// tofu asked for `tofu init`.
     private(set) var needsInit = false
 
@@ -121,7 +123,8 @@ import os
 
     // MARK: Running
 
-    /// Plan: starts `tofu plan` with the form's options.
+    /// Starts `tofu plan` with the form's options: Plan in the popup
+    /// (`TofuStore.runPlanDraft`), or Retry after a failure.
     func run() {
         guard let store, !isRunning, draft.problem == nil else { return }
         let planFile: URL
@@ -142,6 +145,7 @@ import os
         error = nil
         savedURL = nil
         needsInit = false
+        showsOutput = false
         isStopping = false
         let started = Date.now
         phase = .running(since: started)
@@ -182,15 +186,9 @@ import os
         task?.cancel()
     }
 
-    /// Plan Again: back to the form, keeping the options.
-    func edit() {
-        guard !isRunning else { return }
-        phase = .configuring
-    }
-
     /// Adds a line of output. Lines are shown in batches, at most ten
     /// times a second, so a refresh writing thousands of lines doesn't
-    /// redraw the sheet for each.
+    /// redraw the view for each.
     private func append(_ line: OutputLine) {
         lineCount += 1
         let runs: [ANSIText.Run]
@@ -340,50 +338,52 @@ import os
 // MARK: - Store
 
 extension TofuStore {
-    /// Plan…: opens the sheet for `root` (the shown root by default),
-    /// keeping a running plan's sheet as it is.
+    /// Plan…: opens the options popup for `root` (the shown root by
+    /// default), starting from the options last used there. While a plan
+    /// runs, shows that one's output instead.
     func beginPlan(_ root: TofuRoot? = nil) {
         guard let root = root ?? selectedRoot else { return }
-        if let session = planSession, session.isRunning || session.root == root && session.phase == .configuring {
-            isPlanSheetPresented = true
+        if planSession?.isRunning == true {
+            showPlanView()
             return
         }
-        let session = TofuPlanSession(root: root, store: self)
-        if let previous = planSession, previous.root == root {
-            session.refreshOnly = previous.refreshOnly
-            session.destroy = previous.destroy
-            session.targetsText = previous.targetsText
-            session.chosenVarFiles = previous.chosenVarFiles
+        let draft = TofuPlanSession(root: root, store: self)
+        if let previous = [planDraft, planSession].compactMap({ $0 }).first(where: { $0.root == root }) {
+            draft.refreshOnly = previous.refreshOnly
+            draft.destroy = previous.destroy
+            draft.targetsText = previous.targetsText
+            draft.chosenVarFiles = previous.chosenVarFiles
         }
-        planSession = session
-        isPlanSheetPresented = true
+        planDraft = draft
+        isPlanPopupPresented = true
     }
 
-    /// The pane's plan line: the sheet while it runs or failed, the plan
-    /// view once ready.
-    func showPlanSession() {
-        guard let session = planSession else { return }
-        if session.phase == .ready {
-            showPlanView()
-        } else {
-            isPlanSheetPresented = true
-        }
+    /// Plan in the popup: closes it and runs the plan it configured, its
+    /// output streaming into the editor area.
+    func runPlanDraft() {
+        guard let draft = planDraft, draft.draft.problem == nil, planSession?.isRunning != true else { return }
+        isPlanPopupPresented = false
+        planSession = draft
+        draft.run()
+        showPlanView()
     }
 
-    /// The plan view in the editor area, in place of a diff or resource.
+    /// The last plan in the editor area, in place of a diff or resource:
+    /// its output while it runs or when it failed, its changes once ready.
     func showPlanView() {
-        guard planSession?.phase == .ready else { return }
+        guard planSession != nil else { return }
         showsDetail()
         closeDetail()
-        fmtPreview = nil
         showsPlan = true
     }
 
+    /// Closes the view; a plan still running carries on, and the pane's
+    /// line shows it.
     func closePlanView() {
         showsPlan = false
     }
 
-    /// A plan ended: a ready one replaces the sheet with the plan view;
+    /// A plan ended: a ready one shows its changes in the editor area;
     /// in the background, a notification says how it went.
     func planFinished(_ session: TofuPlanSession) {
         guard session === planSession else { return }
@@ -391,7 +391,6 @@ extension TofuStore {
                                                  : " (\(session.workspace))")
         switch session.phase {
         case .ready:
-            isPlanSheetPresented = false
             showPlanView()
             let summary = session.plan.map { $0.summary.isEmpty ? "No changes" : $0.summary.sentence } ?? ""
             notify("Plan finished", "\(name): \(summary)")

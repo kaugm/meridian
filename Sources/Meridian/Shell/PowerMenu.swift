@@ -65,7 +65,8 @@ final class PowerMenuModel {
     private let openSettings: @MainActor () -> Void
 
     /// The chosen row, by id, so it stays chosen while results come in
-    /// around it; nil for the first.
+    /// around it; nil for the first (or, in the empty menu, the prefix its
+    /// shortcut stands for).
     private var selectedID: String?
     /// Where it was, for when it goes (a replaced line).
     private var lastIndex = 0
@@ -92,7 +93,10 @@ final class PowerMenuModel {
     }
 
     func selectedIndex(in items: [PaletteItem]) -> Int {
-        guard let selectedID else { return 0 }
+        guard let selectedID else {
+            guard files.query.isEmpty, let mode = files.suggestedMode else { return 0 }
+            return items.firstIndex { $0.id == CommandPalette.modeID(mode) } ?? 0
+        }
         return items.firstIndex { $0.id == selectedID } ?? max(0, min(lastIndex, items.count - 1))
     }
 

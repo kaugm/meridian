@@ -43,7 +43,22 @@ public final class LineNumberGutter: NSView {
     public var numberColor: NSColor = .tertiaryLabelColor { didSet { needsDisplay = true } }
     public var currentNumberColor: NSColor = .labelColor { didSet { needsDisplay = true } }
 
+    /// Empty space at the left, before the git markers. The app sets it so
+    /// they start where its window's inset lines do, with the numbers a few
+    /// points further in.
+    public var leadingInset: CGFloat = 0 {
+        didSet {
+            guard leadingInset != oldValue else { return }
+            needsDisplay = true
+            // The editor sizes the gutter and places the text beside it.
+            superview?.needsLayout = true
+        }
+    }
+
     private static let markerWidth: CGFloat = 4
+    /// Space between the git markers and the widest line number.
+    private static let markerGap: CGFloat = 4
+    /// Space after the numbers.
     private static let padding: CGFloat = 8
     /// Extra room between the numbers and the text, so the first column
     /// doesn't read as part of the line number.
@@ -63,11 +78,12 @@ public final class LineNumberGutter: NSView {
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError("not used") }
 
-    /// Wide enough for the largest line number.
+    /// Wide enough for the largest line number, and for two digits at least.
     var requiredWidth: CGFloat {
-        let digits = max(3, String(lineIndex.lineCount).count)
+        let digits = max(2, String(lineIndex.lineCount).count)
         let digitWidth = ("0" as NSString).size(withAttributes: [.font: font]).width
-        return ceil(CGFloat(digits) * digitWidth + Self.padding * 2 + Self.textGap + Self.markerWidth)
+        return ceil(leadingInset + Self.markerWidth + Self.markerGap + CGFloat(digits) * digitWidth
+                    + Self.padding + Self.textGap)
     }
 
     override public func draw(_ dirtyRect: NSRect) {
@@ -103,7 +119,8 @@ public final class LineNumberGutter: NSView {
             label.draw(at: NSPoint(x: bounds.width - Self.padding - Self.textGap - size.width, y: y), withAttributes: attributes)
             if let marker = markersByLine[line] {
                 marker.color.setFill()
-                NSBezierPath(roundedRect: NSRect(x: 2, y: top + shift + 1, width: Self.markerWidth, height: height - 2),
+                NSBezierPath(roundedRect: NSRect(x: leadingInset, y: top + shift + 1,
+                                                 width: Self.markerWidth, height: height - 2),
                              xRadius: 1.5, yRadius: 1.5).fill()
             }
         }

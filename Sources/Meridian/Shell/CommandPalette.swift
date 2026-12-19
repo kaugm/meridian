@@ -169,7 +169,7 @@ enum CommandPalette {
     /// Whether the rows on show are still an earlier text's.
     static func isPending(_ input: PaletteInput, project: ProjectModel) -> Bool {
         switch input.mode {
-        case .files, .text: return project.files.isSearchPending
+        case .findFile, .files, .text: return project.files.isSearchPending
         case .git: return commitQuery(input).map { $0 != project.git.commitSearch?.query } ?? false
         case .tofu: return stateQuery(input).map { $0 != project.tofu.search?.query } ?? false
         default: return false
@@ -180,6 +180,11 @@ enum CommandPalette {
     static func status(_ input: PaletteInput, project: ProjectModel) -> String? {
         let files = project.files
         switch input.mode {
+        case .findFile:
+            if files.isIndexing { return "searching…" }
+            let count = files.nameMatches.count
+            if count == 0 { return nil }
+            return count == FilesStore.nameMatchLimit ? "first \(count) files" : counted(count, "file", "files")
         case .files, .text:
             if let notice = files.replaceNotice { return notice }
             guard input.hasArgument else { return nil }
@@ -221,6 +226,7 @@ enum CommandPalette {
         let context = ActionContext(app: app, project: project)
         switch input.mode {
         case .text where input.argument.isEmpty: return [PaletteSection(items: legend(project))]
+        case .findFile: return [PaletteSection(items: findFile(project))]
         case .text, .files: return search(input, project)
         case .commands: return [PaletteSection(items: commands(input.argument, context))]
         case .settings: return [PaletteSection(items: settings(input.argument, context, openSettings: openSettings))]
@@ -231,17 +237,40 @@ enum CommandPalette {
         }
     }
 
+    /// A prefix's row in the empty menu.
+    static func modeID(_ mode: PaletteMode) -> String { "mode.\(mode.rawValue)" }
+
     /// The empty menu: one row per prefix, which fills it in. The OpenTofu
     /// row only shows in OpenTofu projects.
     private static func legend(_ project: ProjectModel) -> [PaletteItem] {
-        let order: [PaletteMode] = [.files, .goTo, .commands, .git, .tofu, .terminal, .settings]
+        let order: [PaletteMode] = [.findFile, .files, .goTo, .commands, .git, .tofu, .terminal, .settings]
         return order.compactMap { mode in
             guard let prefix = mode.prefix else { return nil }
             if mode == .tofu && !project.tofu.hasConfiguration { return nil }
-            return PaletteItem(id: "mode.\(mode.rawValue)", title: mode.title,
+            return PaletteItem(id: modeID(mode), title: mode.title,
                                lead: .init(text: String(prefix), width: 12, isAccented: true),
                                detail: mode.placeholder, effect: .complete(String(prefix)))
         }
+    }
+
+    // MARK: Files
+
+    /// `@`: the project's files, narrowed by what is typed.
+    private static func findFile(_ project: ProjectModel) -> [PaletteItem] {
+        let files = project.files
+        if files.nameMatches.isEmpty {
+            return [note(files.isSearchPending ? "Searching…" : "No matching file", isResult: true)]
+        }
+        return files.nameMatches.map { nameItem($0, project) }
+    }
+
+    /// A file or folder found by name: a file opens in a tab, and either is
+    /// selected in the tree.
+    private static func nameItem(_ match: FilesStore.NameMatch, _ project: ProjectModel) -> PaletteItem {
+        PaletteItem(id: "name.\(match.path)", title: match.path + (match.isDirectory ? "/" : ""),
+                    highlights: match.positions, isResult: true, verb: "open", copy: match.path,
+                    truncatesMiddle: true,
+                    effect: .run { project.revealAndOpen(match.path, isDirectory: match.isDirectory) })
     }
 
     // MARK: Search and replace
@@ -260,11 +289,7 @@ enum CommandPalette {
             ])]
         }
         if let error = files.textSearchError, files.nameMatches.isEmpty { return [PaletteSection(items: [note(error)])] }
-        let names = files.nameMatches.map { match in
-            PaletteItem(id: "name.\(match.path)", title: match.path + (match.isDirectory ? "/" : ""),
-                        highlights: match.positions, isResult: true, verb: "open", copy: match.path,
-                        truncatesMiddle: true, effect: .run { project.revealAndOpen(match.path, isDirectory: match.isDirectory) })
-        }
+        let names = files.nameMatches.map { nameItem($0, project) }
         var replacing: PaletteMatchLine.Replacing?
         // Not while the lines are still an earlier text's: they would show
         // a replace that won't happen.
@@ -508,9 +533,9 @@ enum CommandPalette {
 
     /// Typed-in examples for an empty `%`.
     private static let tofuExamples: [(text: String, detail: String)] = [
-        ("plan", "Open the Plan sheet"),
+        ("plan", "Choose the plan’s options and run it"),
         ("validate", "Validate the root module"),
-        ("fmt", "Preview tofu fmt"),
+        ("fmt", "Format the root module"),
         ("init", "Run tofu init, after asking"),
         ("state list", "List the state, in a terminal"),
         ("output", "Show the outputs, in a terminal"),

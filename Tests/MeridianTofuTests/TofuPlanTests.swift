@@ -281,7 +281,7 @@ func fixtureData(_ name: String) throws -> Data {
     }
 }
 
-// MARK: - Validate and fmt
+// MARK: - Validate
 
 @Suite struct TofuValidationTests {
     @Test func parsesValidateJSON() throws {
@@ -325,23 +325,5 @@ func fixtureData(_ name: String) throws -> Data {
         #expect(TofuValidation.utf16Column(5, in: nil) == 5)
         // Past the end of the line: counted on.
         #expect(TofuValidation.utf16Column(6, in: "ab") == 6)
-    }
-
-    @Test func readsFmtDiffs() throws {
-        let check = TofuFmtCheck(output: String(decoding: try fixtureData("fmt-diff.txt"), as: UTF8.self))
-        #expect(check.files.map(\.path) == ["main.tf", "modules/net/main.tf"])
-        let first = check.files[0].diff
-        #expect(first.hasPrefix("diff --git a/main.tf b/main.tf\n--- a/main.tf\n+++ b/main.tf\n@@ -3,7 +3,7 @@\n"))
-        #expect(first.contains("+  default = \"dev\"\n"))
-        #expect(!first.contains("modules/net"))
-        #expect(check.files[1].diff.contains("+  type = string\n"))
-        #expect(TofuFmtCheck(output: "").isFormatted)
-        // `-check` without `-diff` lists names only.
-        #expect(TofuFmtCheck(output: "a.tf\nb.tf\n").files.map(\.path) == ["a.tf", "b.tf"])
-    }
-
-    @Test func readsHunkCounts() {
-        #expect(TofuFmtCheck.hunkCounts("@@ -3,7 +3,7 @@") ?? (0, 0) == (7, 7))
-        #expect(TofuFmtCheck.hunkCounts("@@ -1 +1,2 @@") ?? (0, 0) == (1, 2))
     }
 }

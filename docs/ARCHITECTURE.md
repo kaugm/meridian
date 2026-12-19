@@ -10,7 +10,8 @@ Read with [REQUIREMENTS.md](REQUIREMENTS.md) and the ADRs in
                           │  application(_:open:) → openWindow(value: ProjectRef)
                           ▼
  ┌─ Project window ───────────────────────────────────────────────────────┐
- │ ● ● ●   main.tf ×  values.yaml ●                                  ‹ + │
+ │ ● ● ●                                                                  │
+ │  main.tf ×  values.yaml ●                                           +  │
  ├────────────────────────────────────────────────┬───────────────────────┤
  │ main.tf                                        │ files  git  tofu    ▯ │
  │  12 │ …                                        │ ▸ modules             │
@@ -19,7 +20,7 @@ Read with [REQUIREMENTS.md](REQUIREMENTS.md) and the ADRs in
  ├────────────────────────────────────────────────┴───────────────────────┤
  │ ⎇ main ☁ dev  envs/dev/main.tf  12:4              HCL  LF  ▤ ⎇ ◇ ☁ ▭ │
  └────────────────────────────────────────────────────────────────────────┘
-   editor tabs span the title bar (ADR 0037); under it one side pane
+   editor tabs span a row under the empty title bar (ADR 0045); under it one side pane
    (a view over the terminal, ADR 0039); controls in the status bar;
    1 pt draggable separators (ADR 0006, ADR 0007)
 ```
@@ -51,7 +52,7 @@ meridian/
 │   ├── Meridian/                 app target: @main App, scenes
 │   │   ├── Commands/             MeridianAction + MeridianCommands (every action, the menu bar)
 │   │   ├── Settings/             the Settings window over AppSettings
-│   │   ├── Shell/                ProjectModel, window, side pane, separators, TitleBar, StatusBar, CommandFailure
+│   │   ├── Shell/                ProjectModel, window, side pane, separators, TitleBar, TabBar, StatusBar, CommandFailure
 │   │   ├── Files/  Editor/  Git/  Tofu/  AWS/  Terminal/   feature UI (SwiftUI + representables)
 │   │   ├── Lint/                 LintStore: runs the linters on open files (ADR 0031)
 │   │   ├── Debug/                benchmarks
@@ -114,8 +115,8 @@ General actions live in the **menu bar**, with
 their shortcuts, in `File/Edit/View/Go/Window` menus. Git, OpenTofu and
 AWS have no menus (ADR 0017): each feature pane's context menu lists its
 actions (`MeridianCommands.actions(for:)`). Actions are also reachable
-from **context menus** and **inline buttons** in each view; the title
-bar carries the editor's tabs, the side pane's title
+from **context menus** and **inline buttons** in each view; the tab
+bar under the empty title bar carries the editor's tabs (ADR 0045), the side pane's title
 row opens a menu of its views (Explorer, Git, OpenTofu), and the status
 bar reports, with the side pane's toggle as its last item (ADR 0007, ADR
 0016, ADR 0039, ADR 0042). Icon-only buttons pass `iconSize` to
@@ -137,7 +138,7 @@ the `project` focused value. Help › Search finds any menu item for free.
 ### Confirmations
 
 - **Alert with Cancel as default** for discarding a file, deleting a
-  branch, `tofu fmt` (after its diff preview), switching a workspace for a folder, and `tofu init`.
+  branch, switching a workspace for a folder, and `tofu init`.
 - **Typed confirmation sheet** (type the branch or file name) for discard
   all and deleting an unmerged branch.
 
@@ -196,8 +197,8 @@ to dirty buffers.
 - Search is the Power Menu's (ADR 0041), which lists the results and leaves
   the tree alone; `FilesStore` runs it over one index (built on first use
   from `git ls-files -co --exclude-standard`, or a walk outside a repo).
-  `/` (Command-P) fuzzy-matches names, or whole paths when the query has a
-  `/`, then searches text as no prefix (Command-F) does: with
+  `@` (Command-P) fuzzy-matches file names, or whole paths when the query
+  has a `/`; `/` matches names the same way, folders included, then searches text as no prefix (Command-F) does: with
   `MeridianCore.TextSearch` off the main actor (files over 2 MB and binary
   files skipped, 1,000 matches at most). `MeridianCore.FileTypeQuery`
   splits type words (`.tf`) out of either query and narrows the files to
@@ -413,11 +414,11 @@ Tools turns each one on or off.
   `Diagnostic`s filed in `ProblemsStore` under the `.tofu` origin (kept
   apart from the editor's live checks), shown in the gutter of open
   buffers and the Problems popup, which opens the file at the range.
-  `tofu fmt -check -diff -recursive` is previewed file by file in the
-  inline diff view before a confirmed `tofu fmt -recursive`; Format
+  `tofu fmt -recursive` runs at once, after saving the root's unsaved
+  files, and shows as a check mark in the pane (ADR 0046); Format
   Document runs a `.tf` buffer through `tofu fmt -`.
 - **Plan** (ADR 0029): `tofu plan -out=<window's plan folder> -input=false`
-  streamed into a sheet in tofu's colours (`ANSIText`), Cancel as SIGINT
+  streamed into the editor area in tofu's colours (`ANSIText`, ADR 0046), Cancel as SIGINT
   then SIGTERM; then `tofu show -json plan` (`TofuPlan`, `TofuAttributeDiff`)
   drives a structured view grouped by module or by replace / destroy /
   update / create / read (`± − ~ + ≤`). It has a summary bar,
