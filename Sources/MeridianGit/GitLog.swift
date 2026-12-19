@@ -99,6 +99,31 @@ public enum GitLog {
         return arguments + [revision, "--"] + paths
     }
 
+    /// What the Power Menu's commit search reads: `HEAD` and every branch
+    /// and tag, so a commit is found whatever is checked out. Stashes are
+    /// left out.
+    static let everywhere = ["HEAD", "--branches", "--tags", "--remotes"]
+
+    /// `git log` arguments for the commits whose message contains `text`,
+    /// in any case, on any branch.
+    public static func searchArguments(message text: String, limit: Int) -> [String] {
+        let one = arguments(limit: limit, filter: Filter(.message, text))
+        // Everything but the revision and the `--` after it.
+        return Array(one.dropLast(2)) + everywhere + ["--"]
+    }
+
+    /// `git log` arguments for the one commit whose hash starts with
+    /// `hash`. git fails when there is none, or more than one.
+    public static func searchArguments(hash: String) -> [String] {
+        arguments(revision: hash + "^{commit}", limit: 1)
+    }
+
+    /// Whether `text` can be a commit's hash or the start of one: four
+    /// characters, git's shortest, up to a SHA-256's 64.
+    public static func looksLikeHash(_ text: String) -> Bool {
+        (4...64).contains(text.count) && text.allSatisfy { $0.isASCII && $0.isHexDigit }
+    }
+
     /// Parses `arguments` output: eight NUL-terminated fields per commit,
     /// with the newline `tformat` adds before each following commit. An
     /// incomplete last record (output cut short) is dropped.

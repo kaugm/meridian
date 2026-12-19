@@ -1,4 +1,4 @@
-/// A search field query split into file-type filters and the text to look
+/// A Power Menu search split into file-type filters and the text to look
 /// for (ADR 0023).
 ///
 /// Infrastructure repos mix `.tf`, `.tfvars`, YAML and scripts, and the
@@ -10,7 +10,7 @@
 /// name ends with one of the types, ignoring case, so `.gitignore` still
 /// finds the file called `.gitignore`.
 ///
-/// Both scopes of the search field use it: Files narrows the tree to those
+/// Both searches use it: the name search lists only files of those
 /// types (all of them when there is no other text), Text searches only
 /// those files. In Text a query that is nothing but types is searched as
 /// text instead, since filtering files with nothing to find in them would

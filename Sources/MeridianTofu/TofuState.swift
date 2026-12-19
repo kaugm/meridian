@@ -41,6 +41,27 @@ public struct TofuStateModule: Hashable, Sendable {
     }
 }
 
+/// One of the root module's outputs, as the state holds it.
+public struct TofuStateOutput: Hashable, Sendable {
+    public let name: String
+    /// A string as it is, anything else as tofu prints it (`["a", "b"]`);
+    /// nil when the output is sensitive, so its value is never even read
+    /// (ADR 0004).
+    public let value: String?
+
+    public var isSensitive: Bool { value == nil }
+
+    /// What the state search calls outputs, as configurations refer to a
+    /// module's: `output.vpc_id`.
+    public static let addressPrefix = "output."
+    public var address: String { Self.addressPrefix + name }
+
+    public init(name: String, value: String?) {
+        self.name = name
+        self.value = value
+    }
+}
+
 /// A state, indexed for the tree: resources grouped by module (Phase 10).
 ///
 /// From `tofu show -json` it keeps the lazy `JSONDocument` and only each
@@ -62,8 +83,15 @@ public final class TofuState: Sendable {
     /// The root module first; every module's children follow it in the
     /// order the tree lists them.
     public let modules: [TofuStateModule]
+    /// The root module's outputs by name; empty from `tofu state list`,
+    /// which doesn't have them.
+    public let outputs: [TofuStateOutput]
     /// The tofu version that wrote the JSON.
     public let tofuVersion: String?
+
+    /// How many resources tofu manages, leaving out data sources, which it
+    /// only reads.
+    public var managedCount: Int { resources.count(where: { $0.parts.mode == .managed }) }
 
     public var root: TofuStateModule { modules[0] }
     public var isEmpty: Bool { resources.isEmpty }
@@ -76,16 +104,19 @@ public final class TofuState: Sendable {
         var resources: [TofuStateResource] = []
         var tofuVersion: String?
         var rootModule: JSONNode?
+        var outputs: [TofuStateOutput] = []
         root.forEachChild { child in
             switch child.key {
             case "terraform_version": tofuVersion = child.node.stringValue
-            case "values": rootModule = child.node.node(atPath: ["root_module"])
+            case "values":
+                rootModule = child.node.node(atPath: ["root_module"])
+                outputs = Self.outputs(child.node.node(atPath: ["outputs"]))
             default: break
             }
             return true
         }
         if let rootModule { Self.collect(rootModule, into: &resources) }
-        self.init(source: .json, document: document, resources: resources, tofuVersion: tofuVersion)
+        self.init(source: .json, document: document, resources: resources, outputs: outputs, tofuVersion: tofuVersion)
     }
 
     /// Builds the tree from `tofu state list` output.
@@ -97,10 +128,12 @@ public final class TofuState: Sendable {
         self.init(source: .addresses, document: nil, resources: resources, tofuVersion: nil)
     }
 
-    init(source: Source, document: JSONDocument?, resources: [TofuStateResource], tofuVersion: String?) {
+    init(source: Source, document: JSONDocument?, resources: [TofuStateResource],
+         outputs: [TofuStateOutput] = [], tofuVersion: String?) {
         self.source = source
         self.document = document
         self.resources = resources
+        self.outputs = outputs
         self.tofuVersion = tofuVersion
         modules = Self.group(resources)
     }
@@ -118,6 +151,26 @@ public final class TofuState: Sendable {
     }
 
     // MARK: Building
+
+    /// Reads `values.outputs`: `{"name": {"sensitive": false, "value": …}}`.
+    private static func outputs(_ node: JSONNode?) -> [TofuStateOutput] {
+        var outputs: [TofuStateOutput] = []
+        node?.forEachChild { child in
+            guard let name = child.key else { return true }
+            let isSensitive = child.node.node(atPath: ["sensitive"])?.literal == "true"
+            let value = isSensitive ? nil : child.node.node(atPath: ["value"]).map(display) ?? "null"
+            outputs.append(TofuStateOutput(name: name, value: value))
+            return true
+        }
+        return outputs.sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
+    }
+
+    /// A scalar as a person reads it, a list or object as tofu prints it.
+    private static func display(_ node: JSONNode) -> String {
+        if let scalar = node.displayValue { return scalar }
+        let literal = node.literal
+        return (try? TofuValue(data: Data(literal.utf8)))?.display ?? literal
+    }
 
     /// A module object's `resources` and, recursively, its `child_modules`.
     private static func collect(_ module: JSONNode, into resources: inout [TofuStateResource]) {

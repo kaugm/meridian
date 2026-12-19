@@ -231,11 +231,12 @@ public final class CodeEditorView: NSView, NSTextViewDelegate, @MainActor NSText
     // MARK: Header
 
     /// A view above the first line that scrolls with the text, as if it
-    /// were part of the document: the app's file path and blame line.
+    /// were part of the document: the app's file path.
     ///
     /// It is a subview of the text view, at the top of the document and
     /// lined up with the code's first column, and the text container's
-    /// top inset grows by its height so the first line starts below it.
+    /// top inset grows by its height so the first line starts below it,
+    /// plus a blank line's space, in which the header is centred.
     /// The gutter places its numbers from the container's origin, so they
     /// move down with the text. Its height is its `fittingSize`, taken on
     /// each layout (a font change changes it).
@@ -248,17 +249,29 @@ public final class CodeEditorView: NSView, NSTextViewDelegate, @MainActor NSText
         }
     }
 
-    /// Sizes and places `headerView` and makes room for it above the text.
+    /// The height of one line of code, left empty above the first line and
+    /// below the last as if a hidden line were there. It is part of the
+    /// document, so it scrolls away with the text.
+    private var blankLineHeight: CGFloat {
+        let font = configuration.font
+        return ceil(font.ascender - font.descender + font.leading)
+    }
+
+    /// Sizes and places `headerView` and makes room above the text for it
+    /// and a blank line, with the header centred in it. The text view has one inset for both ends, so the
+    /// same room is left below the last line.
     private func layoutHeader() {
         let height = headerView.map { ceil($0.fittingSize.height) } ?? 0
-        let inset = NSSize(width: baseInset.width, height: baseInset.height + height)
+        let inset = NSSize(width: baseInset.width, height: baseInset.height + height + blankLineHeight)
         if textView.textContainerInset != inset {
             textView.textContainerInset = inset
             gutter.needsDisplay = true
         }
         guard let headerView else { return }
         let x = inset.width + (textView.textContainer?.lineFragmentPadding ?? 0)
-        let frame = NSRect(x: x, y: 0, width: max(0, scrollView.contentSize.width - x), height: height)
+        // Centred between the top of the document and the first line.
+        let y = ((inset.height - height) / 2).rounded()
+        let frame = NSRect(x: x, y: y, width: max(0, scrollView.contentSize.width - x), height: height)
         if headerView.frame != frame { headerView.frame = frame }
     }
 

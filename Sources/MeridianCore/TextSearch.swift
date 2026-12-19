@@ -1,10 +1,10 @@
 import Foundation
 
-/// Searching the text of the project's files, for the Text scope of the
-/// title bar's search field (ADR 0015).
+/// Searching the text of the project's files, for the Power
+/// Menu's `/` and text searches (ADR 0041).
 ///
-/// The app hands it the files the Files filter already knows (`FileIndex`,
-/// with the window's hidden and exclude rules applied), so both scopes see
+/// The app hands it the files the name search already knows (`FileIndex`,
+/// with the window's hidden and exclude rules applied), so both searches see
 /// the same project. Each file is read off the main actor, skipped when it
 /// is large or binary, and matched line by line. Plain text and regular
 /// expressions both go through `NSRegularExpression`, so the two behave
@@ -199,7 +199,7 @@ public enum TextSearch {
         return (result as String, found.count)
     }
 
-    /// A result row's text while the replace row is open: the preview cut
+    /// A result row's text while replacing: the preview cut
     /// into plain runs and matches, each match with what it would become,
     /// so the list shows the change before it is made. Matches are found
     /// again in the preview, so one cut off by `previewLength` shows as

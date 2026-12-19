@@ -1,7 +1,7 @@
 /// Namespace for the MeridianLint library: external linters (ruff, ESLint,
-/// yamllint, SwiftLint, TFLint) run through `Exec`, their reports turned
+/// yamllint, SwiftLint, TFLint) and syntax checks (swiftc, Node, bash) run through `Exec`, their reports turned
 /// into Core's `Diagnostic` so the editor underlines them like any other
-/// problem (ADR 0031).
+/// problem (ADR 0031, ADR 0038).
 public enum MeridianLint {
     /// The module's name, which the stub test checks so the target is linked and tested.
     public static let moduleName = "MeridianLint"
@@ -16,4 +16,5 @@ public enum LintLanguage: String, CaseIterable, Sendable {
     case yaml
     case swift
     case hcl
+    case shell
 }

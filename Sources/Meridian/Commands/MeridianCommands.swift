@@ -121,9 +121,9 @@ enum MeridianCommands {
     static let shiftLeft = editorAction("edit.shiftLeft", "Shift Left", shortcut: .init("["),
                                         #selector(CodeTextView.outdentLines(_:)))
 
-    /// Edit › Find: Command-F opens the title bar's search field on Text
-    /// (ADR 0027), which replaces the native find bar; Option-Command-F
-    /// opens it with the replace row too. Find Next and Previous still step
+    /// Edit › Find: Command-F opens the Power Menu searching text (ADR
+    /// 0027), which replaces the native find bar; Option-Command-F opens it
+    /// on `/` for a replace. Find Next and Previous still step
     /// through the selected editor with `NSTextFinder`, which reads the
     /// find pasteboard the Text search fills.
     static let find: [MeridianAction] = [
@@ -151,10 +151,10 @@ enum MeridianCommands {
 
     // MARK: View
 
-    /// The side pane's modes, Command-1…3 in mode order. Choosing the mode
-    /// that is showing hides it. The status bar has no mode icons (ADR
-    /// 0015): the Git branch opens its pane, and the pane's title row
-    /// switches to Files and, as its own tab, OpenTofu (ADR 0016).
+    /// The side pane's views, Command-1…3 in mode order, also in the menu
+    /// under the pane's title (ADR 0039) and the Power Menu's `:`. Choosing
+    /// one shows the pane if it is hidden and gives it the keyboard. The status bar has no mode icons (ADR 0015); the Git
+    /// branch there opens its pane.
     static let sidebarModes: [MeridianAction] = ProjectState.SidebarMode.allCases.enumerated().map { index, mode in
         var action = MeridianAction(
             "view.mode.\(mode.rawValue)", mode.title,
@@ -162,83 +162,75 @@ enum MeridianCommands {
             shortcut: .init(KeyEquivalent(Character(String(index + 1)))),
             isChecked: { $0.project?.state.sidebarMode == mode },
             isEnabled: { $0.project != nil }
-        ) { $0.project?.toggle(mode) }
+        ) { $0.project?.go(to: mode) }
         action.glyph = mode.glyph
         return action
     }
-    /// The whole side pane, whatever it shows; the panel button (drawn
-    /// like Claude Code's, `ModeGlyph.panelRight`) at the top right of the
-    /// pane, or of the title bar while it is hidden.
-    static let togglePane: MeridianAction = {
-        var action = MeridianAction(
-            "view.sidePane",
-            title: { ($0.project?.isSidePaneVisible ?? true) ? "Hide Side Pane" : "Show Side Pane" },
-            systemImage: "sidebar.right",
-            shortcut: .init("s", modifiers: [.command, .control]),
-            isEnabled: { $0.project != nil }
-        ) { $0.project?.togglePane() }
-        action.glyph = .panelRight
-        return action
-    }()
-    static let toggleTerminalPane = MeridianAction(
-        "view.terminalPane",
-        title: { ($0.project?.state.terminalVisible ?? false) ? "Hide Terminal" : "Show Terminal" },
-        systemImage: "apple.terminal",
-        shortcut: .init("j"),
+    static func sidebarMode(_ mode: ProjectState.SidebarMode) -> MeridianAction {
+        sidebarModes[ProjectState.SidebarMode.allCases.firstIndex(of: mode)!]
+    }
+    /// Command-4, after the views: the terminal under them (`:term`).
+    /// Unlike Toggle Terminal Focus it never leaves the terminal.
+    static let focusTerminal = MeridianAction(
+        "view.terminal", "Terminal", shortcut: .init("4"),
         isEnabled: { $0.project != nil }
-    ) { $0.project?.toggleTerminalPane() }
+    ) { $0.project?.goToTerminal() }
+    /// The whole side pane, whatever it shows; its button is the status
+    /// bar's last item, with an icon that follows the pane's state
+    /// (`ModeGlyph.paneShown`, `.paneHidden`).
+    static let togglePane = MeridianAction(
+        "view.sidePane",
+        title: { ($0.project?.isSidePaneVisible ?? true) ? "Hide Side Pane" : "Show Side Pane" },
+        systemImage: "sidebar.right",
+        shortcut: .init("s", modifiers: [.command, .control]),
+        isEnabled: { $0.project != nil }
+    ) { $0.project?.togglePane() }
     /// Dotfiles always show; files git ignores are hidden until this is on.
     static let showIgnoredFiles = MeridianAction(
         "view.ignoredFiles",
         title: { $0.project?.state.showIgnored == true ? "Hide Ignored Files" : "Show Ignored Files" },
         isEnabled: { $0.project != nil }
     ) { $0.project?.state.showIgnored.toggle() }
-    /// The command palette (ADR 0032) on Commands (`>`): Shift-Command-P,
-    /// as in VS Code. Free in macOS without a Page Setup, and the terminal
-    /// leaves Command combinations to the app.
-    static let commandPalette = MeridianAction(
-        "view.commandPalette", "Command Palette",
-        systemImage: "chevron.left",
+    /// The Power Menu (ADR 0041), always empty with its prefixes listed:
+    /// Shift-Command-P, as VS Code's palette. Free
+    /// in macOS without a Page Setup, and the terminal leaves Command
+    /// combinations to the app.
+    static let powerMenu = MeridianAction(
+        "view.powerMenu", "Power Menu",
         shortcut: .init("p", modifiers: [.command, .shift]),
         isEnabled: { $0.project != nil }
-    ) { $0.project?.files.openSearch(.commands) }
-    /// The palette on Files (`/`): Command-P, as Quick Open in VS Code
+    ) { $0.project?.files.openPowerMenu() }
+    /// The Power Menu on `/`: Command-P, as Quick Open in VS Code
     /// (Meridian has no Print).
     static let searchFiles = MeridianAction(
         "view.searchFiles", "Search Files",
-        systemImage: "magnifyingglass",
         shortcut: .init("p"),
         isEnabled: { $0.project != nil }
     ) { $0.project?.files.openSearch(.files) }
-    /// The palette searching text (no prefix): Shift-Command-F, as in VS Code.
+    /// The Power Menu searching text (no prefix): Shift-Command-F, as in
+    /// VS Code.
     static let searchText = MeridianAction(
         "view.searchText", "Search Text in Files",
-        systemImage: "text.magnifyingglass",
         shortcut: .init("f", modifiers: [.command, .shift]),
         isEnabled: { $0.project != nil }
     ) { $0.project?.files.openSearch(.text) }
-    /// The caret button at the right of the title bar: opens the palette
-    /// as it was left (empty after a close, so it lists the prefixes). A
-    /// plain left caret (`chevron.left`) in place of the magnifying glass,
-    /// since the field now runs commands as well as searching (ADR 0032).
-    static let search = MeridianAction(
-        "view.search", "Command Palette",
-        systemImage: "chevron.left",
-        isEnabled: { $0.project != nil }
-    ) { $0.project?.files.openSearch(nil) }
-    /// Edit › Find › Find (Command-F): the palette searching text, whatever
-    /// mode it was in, as Find is for text (ADR 0027).
+    /// The Power Menu on `#`, where text that isn't a git command finds
+    /// commits by message or hash.
+    static let searchCommits = MeridianAction(
+        "view.searchCommits", "Search Commits",
+        isEnabled: { $0.project?.git.isRepository == true }
+    ) { $0.project?.files.openSearch(.git) }
+    /// Edit › Find › Find (Command-F): the Power Menu searching text,
+    /// whatever mode it was in, as Find is for text (ADR 0027).
     static let findText = MeridianAction(
         "edit.find", "Find",
-        systemImage: "text.magnifyingglass",
         shortcut: .init("f"),
         isEnabled: { $0.project != nil }
     ) { $0.project?.files.openSearch(.text) }
-    /// Edit › Find › Search and Replace (Option-Command-F): the field on
-    /// Text with its replace row open (ADR 0027).
+    /// Edit › Find › Search and Replace (Option-Command-F): the Power Menu
+    /// on `/`, or `/text => ` with text typed in it already (ADR 0041).
     static let searchAndReplace = MeridianAction(
         "view.searchAndReplace", "Search and Replace",
-        systemImage: "arrow.2.squarepath",
         shortcut: .init("f", modifiers: [.command, .option]),
         isEnabled: { $0.project != nil }
     ) { $0.project?.files.openReplace() }
@@ -265,7 +257,7 @@ enum MeridianCommands {
     /// Control-` as in VS Code. It never reaches the terminal (where it
     /// would send NUL, which Control-Space also sends).
     static let toggleTerminal = MeridianAction(
-        "view.toggleTerminal", "Toggle Terminal", shortcut: .init("`", modifiers: [.control]),
+        "view.toggleTerminal", "Toggle Terminal Focus", shortcut: .init("`", modifiers: [.control]),
         isEnabled: { $0.project != nil }
     ) { $0.project?.toggleTerminalFocus() }
     /// Command-K, as in Terminal.app; acts on the focused terminal only.
@@ -354,11 +346,11 @@ enum MeridianCommands {
 
     // MARK: Git
 
-    /// Shows the Git pane and focuses the commit message.
+    /// Shows the Git pane and opens the commit popup.
     static let commit = MeridianAction(
         "git.commit", "Commit…", shortcut: .init("c", modifiers: [.command, .option]),
         isEnabled: { $0.project?.git.isRepository == true }
-    ) { $0.project?.git.focusCommitMessage() }
+    ) { $0.project?.git.promptCommit() }
     static let stageAll = MeridianAction(
         "git.stageAll", "Stage All Changes",
         isEnabled: { ($0.project?.git.unstagedCount ?? 0) > 0 }
@@ -450,11 +442,11 @@ enum MeridianCommands {
         guard let tofu = context.project?.tofu, let root = tofu.selectedRoot else { return }
         tofu.confirmInit(root)
     }
-    /// The palette on OpenTofu (`%`), where text that isn't a tofu command
-    /// searches the state (ADR 0028, 0032), in OpenTofu projects.
+    /// The Power Menu on OpenTofu (`%`), where text that isn't a tofu
+    /// command searches the state's resources and outputs (ADR 0028,
+    /// 0041), in OpenTofu projects.
     static let searchState = MeridianAction(
         "view.searchState", "Search OpenTofu State",
-        systemImage: "cube",
         isEnabled: { $0.project?.tofu.hasConfiguration == true }
     ) { $0.project?.files.openSearch(.tofu) }
     /// `tofu validate` of the shown root; its problems open in the
@@ -538,18 +530,18 @@ enum MeridianCommands {
                                         shortcut: .init("1", modifiers: [.command, .shift])) { $0.app.showWelcome() }
     static let help = MeridianAction("help.help", "Meridian Help", phase: 13)
 
-    // MARK: Palette
+    // MARK: Power Menu
 
-    /// What the command palette's `>` mode lists (ADR 0032): every action
+    /// What the Power Menu's `>` mode lists (ADR 0032): every action
     /// that acts on the window or app by itself. Left out are the ones that
-    /// open the palette, and Edit's editor commands, which act on the first
-    /// responder (the palette's own field while it is open).
+    /// open the menu on a mode, and Edit's editor commands, which act on the first
+    /// responder (the menu's own line while it is open).
     static var paletteActions: [MeridianAction] {
         [newFile, newFolder, renameFile, trashFile, openFolder, save, saveAs, saveAll, revert, closeTab,
          reopenClosedTab, revealInFinder, copyPath, reloadConfig]
             + sidebarModes
-            + [togglePane, toggleTerminalPane, toggleTerminal, newTerminal, openInTerminalHere,
-               showIgnoredFiles, wrapLines, showLineNumbers, searchAndReplace,
+            + [focusTerminal, togglePane, toggleTerminal, newTerminal, openInTerminalHere,
+               showIgnoredFiles, wrapLines, showLineNumbers,
                goToLine, goToKey, nextProblem, previousProblem, nextChange, previousChange,
                validateFile, formatDocument, minifyJSON, reindentYAML, inspectJSON,
                commit, stageAll, unstageAll, discardAll, fetch, pull, push, cancelRemote,
@@ -563,18 +555,11 @@ enum MeridianCommands {
     static var paletteSettings: [MeridianAction] {
         [wrapLines, showLineNumbers, showIgnoredFiles]
     }
-
-    // MARK: Debug
-
-    static let postTestNotification = MeridianAction("debug.notification", "Post Test Notification") { _ in
-        Task { await SmokeTest.postNotification() }
-    }
-    static let runGitVersion = MeridianAction("debug.gitVersion", "Run git --version") { $0.app.runExecCheck() }
 }
 
 // MARK: - Menu bar
 
-/// The menu bar: File, Edit, View, Format, Go, Window, Help, plus Debug, all built
+/// The menu bar: File, Edit, View, Format, Go, Window and Help, all built
 /// from `MeridianCommands`. Git, OpenTofu and AWS have no menus of their
 /// own (ADR 0017): their actions live in their panes. Split into groups because a
 /// `Commands` body takes at most ten parts.
@@ -653,16 +638,17 @@ private struct StandardMenus: Commands {
         // Show Sidebar (`SidebarCommands`) would find no split view to act on.
         CommandGroup(before: .sidebar) {
             ForEach(MeridianCommands.sidebarModes) { ActionMenuItem($0, context) }
+            ActionMenuItem(MeridianCommands.focusTerminal, context)
             Divider()
             ActionMenuItem(MeridianCommands.togglePane, context)
-            ActionMenuItem(MeridianCommands.toggleTerminalPane, context)
             ActionMenuItem(MeridianCommands.toggleTerminal, context)
             ActionMenuItem(MeridianCommands.newTerminal, context)
             ActionMenuItem(MeridianCommands.clearTerminal, context)
             Divider()
-            ActionMenuItem(MeridianCommands.commandPalette, context)
+            ActionMenuItem(MeridianCommands.powerMenu, context)
             ActionMenuItem(MeridianCommands.searchFiles, context)
             ActionMenuItem(MeridianCommands.searchText, context)
+            ActionMenuItem(MeridianCommands.searchCommits, context)
             ActionMenuItem(MeridianCommands.searchState, context)
             ActionMenuItem(MeridianCommands.showIgnoredFiles, context)
             Divider()
@@ -685,7 +671,7 @@ private struct StandardMenus: Commands {
     }
 }
 
-/// Format, Go and Debug: Meridian's own menus.
+/// Format and Go: Meridian's own menus.
 private struct FeatureMenus: Commands {
     let app: AppModel
     @FocusedValue(\.project) private var project
@@ -718,11 +704,6 @@ private struct FeatureMenus: Commands {
             ActionMenuItem(MeridianCommands.nextChange, context)
             ActionMenuItem(MeridianCommands.previousChange, context)
         }
-
-        CommandMenu("Debug") {
-            ActionMenuItem(MeridianCommands.postTestNotification, context)
-            ActionMenuItem(MeridianCommands.runGitVersion, context)
-        }
     }
 }
 
@@ -738,11 +719,12 @@ extension ProjectState.SidebarMode {
         }
     }
 
-    /// The bold title at the top of the side pane while the mode shows.
+    /// The view's name in the side pane's title (in capitals there) and
+    /// the menu under it.
     var paneTitle: String {
         switch self {
         case .files: "Explorer"
-        case .git: "Source Control"
+        case .git: "Git"
         case .tofu: "OpenTofu"
         }
     }

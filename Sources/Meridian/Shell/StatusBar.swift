@@ -7,15 +7,15 @@ import SwiftUI
 
 /// The thin bar along the bottom of the window, laid out as VS Code's
 /// (ADR 0007). On the left the Git branch, how it stands against its
-/// upstream ("↑ 2 ↓ 0") and the project's error and warning counts, the
+/// upstream ("↑ 2 ↓ 0") and the focused file's error and warning counts, the
 /// first two opening Git popups (ADR 0024); they always show, with the
 /// branch reading "null" in a folder that isn't a Git repository yet. On
 /// the right the caret, which opens Go to Line, then the file's language
 /// and format menus. It shows no OpenTofu or AWS items: the OpenTofu tab
 /// appears in the pane's title row once `tofu init` has run. It has no
-/// mode icons (ADR 0015), and the search field and the pane's show/hide
-/// button are in the title bar. The file's path and who last edited the
-/// caret's line are above the editor's text (`BlameHeader`).
+/// mode icons (ADR 0015). Last on the right, always shown, is the small
+/// icon that says whether the side pane shows and toggles it (ADR 0042).
+/// The file's path is above the editor's text (`FilePathHeader`).
 struct StatusBar: View {
     let project: ProjectModel
     let app: AppModel
@@ -42,6 +42,7 @@ struct StatusBar: View {
                 CaretStatus(buffer: buffer, editor: project.editor)
                 FormatMenus(buffer: buffer, settings: app.settings)
             }
+            paneToggle
         }
         .font(PaneStyle.chromeFont(size: Self.fontSize))
         .foregroundStyle(.secondary)
@@ -49,6 +50,14 @@ struct StatusBar: View {
         .padding(.horizontal, 10)
         .frame(height: Self.height)
         .background(PaneStyle.background)
+    }
+
+    /// Shows and hides the side pane; filled on the right while it shows.
+    /// The icon is about 11 points, as high as the text beside it, in a
+    /// larger square that takes the click.
+    private var paneToggle: some View {
+        ActionButton(MeridianCommands.togglePane, context, iconSize: 16, iconScale: 0.7,
+                     glyph: project.isSidePaneVisible ? .paneShown : .paneHidden)
     }
 
     /// The checked-out branch, with VS Code's marks for local changes (`*`
@@ -156,35 +165,40 @@ struct StatusBar: View {
     }
 }
 
-/// The project's error and warning counts, VS Code's problems item. A
-/// click opens the Problems popup: each open file's problems, which jump
-/// to their place (ADR 0026). `ProblemsStore` holds them: open buffers'
-/// live checks, the background scan of every YAML and JSON file, and the
-/// last `tofu validate`.
+/// The focused file's error and warning counts (ADR 0038), 0 and 0 when
+/// no file is open. A click opens the Problems popup, whose rows jump to
+/// their place, or which says what checked the file when it has none.
 private struct ProblemCounts: View {
     let project: ProjectModel
 
     var body: some View {
         let problems = project.problems
+        let file = project.editor.selected
+        let counts = file.map { problems.counts(for: $0.path) } ?? (errors: 0, warnings: 0)
         StatusMenuButton(sections: { ProblemsPopup.sections(project) }, anchor: problems.anchor) {
             HStack(spacing: 8) {
                 HStack(spacing: 3) {
                     Image(systemName: "xmark.circle")
-                    Text("\(problems.errorCount)").monospacedDigit()
+                    Text("\(counts.errors)").monospacedDigit()
                 }
                 HStack(spacing: 3) {
                     Image(systemName: "exclamationmark.triangle")
-                    Text("\(problems.warningCount)").monospacedDigit()
+                    Text("\(counts.warnings)").monospacedDigit()
                 }
             }
         }
         .fixedSize()
         .lineLimit(1)
-        .help(problems.errorCount + problems.warningCount == 0
-              ? "No problems in the project's YAML and JSON files"
-              : "\(problems.errorCount) errors, \(problems.warningCount) warnings. Click to list them.")
+        .help(Self.help(file: file?.name, errors: counts.errors, warnings: counts.warnings))
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel("\(problems.errorCount) errors, \(problems.warningCount) warnings")
+        .accessibilityLabel("\(counts.errors) errors, \(counts.warnings) warnings")
+    }
+
+    private static func help(file: String?, errors: Int, warnings: Int) -> String {
+        guard let file else { return "Errors and warnings in the focused file" }
+        return errors + warnings == 0
+            ? "No problems found in \(file). Click to see what checked it."
+            : "\(errors) errors, \(warnings) warnings in \(file). Click to list them."
     }
 }
 
@@ -195,10 +209,27 @@ private struct ProblemCounts: View {
     /// Next Problem still reaches the rest.
     static let limit = 500
 
-    static func sections(_ project: ProjectModel) -> [StatusMenuSection] {
-        let files = project.problems.files
+    /// The focused file's problems, as the status bar counts them. With
+    /// `includesValidation`, the other files `tofu validate` found problems
+    /// in follow: it checks a whole root, and an error elsewhere in it
+    /// mustn't read as "No problems".
+    static func sections(_ project: ProjectModel, includesValidation: Bool = false) -> [StatusMenuSection] {
+        let problems = project.problems
+        let focused = project.editor.selected
+        var files: [ProblemsStore.FileProblems] = []
+        if let path = focused?.path {
+            let diagnostics = problems.diagnostics(for: path)
+            if !diagnostics.isEmpty { files.append(.init(path: path, diagnostics: diagnostics)) }
+        }
+        if includesValidation {
+            for path in problems.paths(from: .tofu).sorted() where path != focused?.path {
+                files.append(.init(path: path, diagnostics: problems.diagnostics(for: path, from: .tofu)))
+            }
+        }
         guard !files.isEmpty else {
-            return [StatusMenuSection(items: [.info("No problems", detail: "in YAML and JSON files, open files' linters and the last tofu validate")])]
+            let detail = includesValidation ? "from tofu validate"
+                : focused.map { project.lint.coverage(of: $0) } ?? "no file is open"
+            return [StatusMenuSection(items: [.info("No problems", detail: detail)])]
         }
         var sections: [StatusMenuSection] = []
         var shown = 0
@@ -257,7 +288,7 @@ private struct DocumentItem: View {
     }
 }
 
-/// Caret position and selection length, and the large-file notice. A
+/// Caret position ("24:12") and selection length, and the large-file notice. A
 /// click on the position opens Go to Line, a small popup above it that
 /// takes ":LINE:COLUMN" (or "LINE", "LINE:COLUMN") and moves the caret
 /// on Return; Command-L opens the same popup.
@@ -272,8 +303,9 @@ private struct CaretStatus: View {
             Button {
                 open()
             } label: {
-                Text("Ln \(buffer.cursor.line), Col \(buffer.cursor.column)")
+                Text(verbatim: "\(buffer.cursor.line):\(buffer.cursor.column)")
                     .monospacedDigit()
+                    .accessibilityLabel("Line \(buffer.cursor.line), column \(buffer.cursor.column)")
             }
             .background(StatusMenuAnchorView(anchor: anchor))
             .help("Go to Line and Column (Command-L)")

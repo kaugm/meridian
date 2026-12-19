@@ -3,10 +3,11 @@ import MeridianCore
 import MeridianGit
 import SwiftUI
 
-/// The side pane's Source Control mode: the branch line, a running fetch,
-/// pull or push, the last failure, and then Changes (the commit box and the
-/// changed files, as in VS Code), History or Branches (Phase 07, ADR 0025). Before that it checks
-/// that git is installed and that the project is in a repository, offering
+/// The side pane's Source Control mode, laid out as a page of plain text
+/// (ADR 0040): the branch, a running fetch, pull or push, the last failure,
+/// then the staged files, the changes and the recent commits. The whole
+/// History and the Branches list (Phase 07, ADR 0025) open in the page's
+/// place from the menus. Before that it checks that git is installed and that the project is in a repository, offering
 /// to create one if not. The pane's context menu lists every Git action
 /// (ADR 0017: there is no Git menu).
 struct GitPane: View {
@@ -62,8 +63,8 @@ struct GitPane: View {
 // MARK: - Repository
 
 /// The branch line, a fetch, pull or push in progress, the last failure
-/// (with Retry in Terminal when git needed credentials), the switcher, and
-/// the chosen view: the commit box and changed files, History or Branches.
+/// (with Retry in Terminal when git needed credentials), and the page, or
+/// History or Branches with a line that leads back to it.
 private struct GitRepositoryView: View {
     let git: GitStore
 
@@ -95,57 +96,40 @@ private struct GitRepositoryView: View {
                 .padding(10)
                 .background(.red.opacity(0.06))
             }
-            ViewSwitcher(git: git)
-            Hairline(color: PaneStyle.divider)
+            Color.clear.frame(height: PaneText.lineHeight)
             switch git.paneView {
             case .changes:
-                CommitBox(git: git)
-                Hairline(color: PaneStyle.divider)
-                ChangesList(git: git)
+                GitPage(git: git)
             case .history:
+                BackLine(git: git)
                 HistoryView(git: git)
             case .branches:
+                BackLine(git: git)
                 BranchesView(git: git)
             }
         }
     }
 }
 
-/// Changes · History · Branches, as small text tabs: the one showing on
-/// the selected-tab wash, like the pane's own title row.
-private struct ViewSwitcher: View {
+/// `‹ History`: what shows in the page's place; a click goes back to it.
+private struct BackLine: View {
     let git: GitStore
 
     var body: some View {
-        HStack(spacing: 2) {
-            ForEach(GitStore.PaneView.allCases, id: \.self) { view in
-                let selected = git.paneView == view
-                Button {
-                    git.paneView = view
-                } label: {
-                    HStack(spacing: 4) {
-                        Text(view.title)
-                        if view == .changes, git.stagedCount + git.unstagedCount + git.conflictCount > 0 {
-                            Text("\(git.stagedCount + git.unstagedCount + git.conflictCount)")
-                                .foregroundStyle(.tertiary)
-                                .monospacedDigit()
-                        }
-                    }
-                    .foregroundStyle(selected ? AnyShapeStyle(PaneStyle.text) : AnyShapeStyle(.secondary))
-                    .padding(.horizontal, 7)
-                    .frame(height: 20)
-                    .background(RoundedRectangle(cornerRadius: 5, style: .continuous)
-                        .fill(selected ? PaneStyle.selectedTab : .clear))
-                    .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .accessibilityAddTraits(selected ? .isSelected : [])
+        Button { git.paneView = .changes } label: {
+            HStack(spacing: 6) {
+                Text("‹").foregroundStyle(.secondary)
+                Text(git.paneView.title).fontWeight(.semibold)
+                Spacer(minLength: 0)
             }
-            Spacer(minLength: 0)
+            .font(PaneStyle.chromeFont(size: PaneText.fontSize))
+            .padding(.horizontal, PaneText.inset)
+            .frame(height: PaneText.lineHeight)
+            .contentShape(Rectangle())
         }
-        .font(PaneStyle.chromeFont(size: 11.5))
-        .padding(.horizontal, 6)
-        .frame(height: 26)
+        .buttonStyle(.plain)
+        .help("Back to Changes")
+        .accessibilityLabel("\(git.paneView.title), back to changes")
     }
 }
 
@@ -178,53 +162,78 @@ private struct RemoteProgressLine: View {
                 .truncationMode(.middle)
         }
         .font(PaneStyle.chromeFont(size: 11))
-        .padding(.horizontal, 12)
+        .padding(.horizontal, PaneText.inset)
         .padding(.vertical, 6)
         .accessibilityElement(children: .combine)
     }
 }
 
-/// The branch at the top of the pane with how it stands against its
-/// upstream (no toolbar items, ADR 0006). A click opens the status bar's
-/// branch popup, the one place to switch or create branches.
+/// `Branch: main 2 ahead ▾`: the checked-out branch and how it stands
+/// against its upstream as of the last fetch. A click opens a menu of the
+/// branches to switch to.
 private struct BranchLine: View {
     let git: GitStore
 
+    /// "2 ahead", and "1 behind" when there is something to pull.
+    private var standing: String? {
+        guard let branch = git.status?.branch else { return nil }
+        if branch.isUnborn { return "no commits yet" }
+        guard let ahead = branch.ahead else { return nil }
+        let behind = branch.behind ?? 0
+        return "\(ahead) ahead" + (behind > 0 ? ", \(behind) behind" : "")
+    }
+
     var body: some View {
-        Button {
-            Task {
-                await git.loadBranches()
-                StatusMenuPopup.toggle(from: git.branchAnchor.view, sections: GitPopups.branchSections(git))
-            }
-        } label: {
-            HStack(spacing: 6) {
-                ModeGlyph.git.icon(size: 11).foregroundStyle(.secondary)
-                Text(git.head?.displayName ?? "—")
-                    .lineLimit(1)
-                if let branch = git.status?.branch {
-                    if let upstream = branch.upstream {
-                        if let ahead = branch.ahead, let behind = branch.behind {
-                            Text("↑\(ahead) ↓\(behind)").monospacedDigit().foregroundStyle(.secondary)
-                        }
-                        Text(upstream).foregroundStyle(.tertiary).lineLimit(1).truncationMode(.middle)
-                    } else if branch.isUnborn {
-                        Text("no commits yet").foregroundStyle(.tertiary)
+        PaneField(label: "Branch") {
+            StatusMenuButton(sections: { GitPopups.switchSections(git) },
+                             prepare: { await git.loadBranches() },
+                             dropsDown: true) {
+                HStack(spacing: 8) {
+                    Text(git.head?.displayName ?? "—")
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                    if let standing {
+                        Text(standing)
+                            .foregroundStyle(.secondary)
+                            .fixedSize()
                     }
+                    PaneCaret()
                 }
-                Spacer(minLength: 0)
-                if git.isBusy || git.isSyncing { ProgressView().controlSize(.mini) }
+                .contentShape(Rectangle())
             }
-            .font(PaneStyle.chromeFont(size: 11.5))
-            .padding(.horizontal, 12)
-            .frame(height: 26)
-            .contentShape(Rectangle())
+            .buttonStyle(.plain)
+            .help(git.status?.branch.upstream.map { "Switch branch. Tracks \($0)" } ?? "Switch branch")
+            if git.isBusy || git.isSyncing { ProgressView().controlSize(.mini) }
         }
-        .buttonStyle(.plain)
-        .help("Branches, sync and new branch")
     }
 }
 
-// MARK: - Commit box
+// MARK: - Commit popup
+
+/// The commit message's popup (ADR 0040), in the status bar popups' look
+/// like the Plan popup: the page has no room for a form, and a message is
+/// only needed once something is staged. Closing it keeps the message.
+@MainActor
+enum CommitPopup {
+    static let id = "git-commit"
+    static let size = NSSize(width: 560, height: 210)
+
+    /// Opens or closes the popup to match `GitStore.isCommitPromptPresented`.
+    static func update(shown: Bool, git: GitStore) {
+        guard shown else {
+            StatusMenuPopup.dismiss(id: id)
+            return
+        }
+        guard let window = git.window else {
+            git.isCommitPromptPresented = false
+            return
+        }
+        StatusMenuPopup.present(id: id, in: window, size: size,
+                                onClose: { git.isCommitPromptPresented = false }) {
+            CommitBox(git: git)
+        }
+    }
+}
 
 /// The commit message (a summary line and an optional body), Amend and
 /// Commit. The summary counts to 50 characters and turns orange past it;
@@ -239,6 +248,12 @@ private struct CommitBox: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 8) {
+                Text(git.amend ? "Amend Commit" : "Commit")
+                Spacer(minLength: 0)
+                Text("\(git.stagedCount) staged").foregroundStyle(.secondary)
+            }
+            .frame(height: 22)
             HStack(spacing: 6) {
                 TextField(git.amend ? "Amend message" : "Message (⌘↩ to commit)", text: $git.commitSummary)
                     .textFieldStyle(.plain)
@@ -257,7 +272,7 @@ private struct CommitBox: View {
             ZStack(alignment: .topLeading) {
                 TextEditor(text: $git.commitBody)
                     .scrollContentBackground(.hidden)
-                    .frame(height: 54)
+                    .frame(height: 66)
                 if git.commitBody.isEmpty {
                     Text("Description (optional)")
                         .foregroundStyle(.tertiary)
@@ -266,7 +281,7 @@ private struct CommitBox: View {
                 }
                 // Column 72: body lines should wrap before it.
                 PaneStyle.divider
-                    .frame(width: 1, height: 54)
+                    .frame(width: 1, height: 66)
                     .offset(x: 5 + 72 * Self.characterWidth)
                     .allowsHitTesting(false)
             }
@@ -280,7 +295,10 @@ private struct CommitBox: View {
                     .toggleStyle(.checkbox)
                     .help("Replace the last commit, loading its message.")
                 Spacer()
+                Button("Cancel") { git.isCommitPromptPresented = false }
+                    .buttonStyle(PopupButtonStyle())
                 Button(git.amend ? "Amend Commit" : "Commit") { Task { await git.commit() } }
+                    .buttonStyle(PopupButtonStyle(isProminent: true))
                     .keyboardShortcut(.return, modifiers: .command)
                     .disabled(!git.canCommit)
                     .help(commitHelp)
@@ -289,7 +307,7 @@ private struct CommitBox: View {
         }
         .font(PaneStyle.chromeFont(size: 11.5))
         .padding(10)
-        .onChange(of: git.commitFocusRequest) { summaryFocused = true }
+        .onAppear { DispatchQueue.main.async { summaryFocused = true } }
     }
 
     private var commitHelp: String {
@@ -300,39 +318,78 @@ private struct CommitBox: View {
     }
 }
 
-// MARK: - Changes list
+// MARK: - Page
 
-/// The changed files by section. Click selects and shows the diff,
-/// Command-click and Shift-click select more, double-click opens the
-/// file. Hover buttons and the context menu stage, unstage, discard and
-/// open. With the list focused, the arrows move, Space stages or
-/// unstages, Return shows the diff and Delete discards, so the whole loop
-/// works from the keyboard.
-private struct ChangesList: View {
+/// A row of the page the keyboard can be on.
+private enum GitPageRow: Identifiable {
+    case change(GitChange)
+    case commit(GitCommit)
+    /// A file the open commit changed.
+    case file(GitCommitDetail.ChangedFile, GitCommit)
+
+    var id: String {
+        switch self {
+        case .change(let change): change.id
+        case .commit(let commit): Self.id(of: commit)
+        case .file(let file, let commit): Self.id(of: file, in: commit)
+        }
+    }
+
+    static func id(of commit: GitCommit) -> String { "commit:" + commit.hash }
+    static func id(of file: GitCommitDetail.ChangedFile, in commit: GitCommit) -> String {
+        "file:" + commit.hash + ":" + file.id
+    }
+}
+
+/// The pane's page (ADR 0040): Staged Changes, Changes (untracked files
+/// among them) and Recent Commits, as bulleted lists in one scroll, with
+/// Merge Conflicts above them when there are any.
+///
+/// Clicking a file shows its diff in the editor area. Clicking a commit
+/// opens it: the files it changed are listed under it, its detail shows in
+/// the editor area, and a click on one of the files shows that file's
+/// diff. The open commit is the one in the editor area, so closing either
+/// closes both.
+///
+/// The page takes Vim's keys: `j` and `k` (or the arrows) move, showing
+/// the diff of the file they reach, Return opens, `s` stages, `u`
+/// unstages, Space flips between them, Delete discards and `c` commits.
+private struct GitPage: View {
     let git: GitStore
     @FocusState private var focused: Bool
+    /// The commit or commit's file the keyboard is on. Changes have their
+    /// own selection in the store, since several can be selected.
+    @State private var cursor: String?
+    /// Where the keyboard last was, to go on from there when its row went
+    /// away (a file that was staged is a new row in another list).
+    @State private var lastIndex = 0
 
     var body: some View {
-        let rows = git.orderedChanges
+        let changes = git.orderedChanges
         ScrollViewReader { proxy in
             ScrollView {
-                LazyVStack(alignment: .leading, spacing: 0, pinnedViews: [.sectionHeaders]) {
-                    ForEach(GitChange.Section.allCases, id: \.self) { section in
-                        if let changes = git.changes[section], !changes.isEmpty {
-                            Section {
-                                ForEach(changes) { change in
-                                    ChangeRow(git: git, change: change, rows: rows)
-                                        .id(change.id)
+                LazyVStack(alignment: .leading, spacing: 0) {
+                    if git.status != nil {
+                        if git.conflictCount > 0 {
+                            section("Merge Conflicts", of: [.conflicts], all: changes) { EmptyView() }
+                        }
+                        section("Staged Changes", of: [.staged], all: changes) {
+                            if git.stagedCount > 0 {
+                                HoverButton(symbol: "minus", help: "Unstage All Changes") {
+                                    Task { await git.unstageAll() }
                                 }
-                            } header: {
-                                SectionHeader(git: git, section: section, count: changes.count)
+                                HoverButton(symbol: "checkmark", help: "Commit… (c)") { git.promptCommit() }
                             }
                         }
-                    }
-                    if rows.isEmpty, git.status != nil {
-                        Text("No changes.")
-                            .foregroundStyle(.secondary)
-                            .padding(12)
+                        section("Changes", of: [.unstaged, .untracked], all: changes) {
+                            if git.unstagedCount > 0 {
+                                HoverButton(symbol: "arrow.uturn.backward", help: "Discard All Changes…") {
+                                    git.confirmDiscardAll()
+                                }
+                                HoverButton(symbol: "plus", help: "Stage All Changes") { Task { await git.stageAll() } }
+                            }
+                        }
+                        recentCommits
                     }
                 }
                 .padding(.bottom, 8)
@@ -340,94 +397,333 @@ private struct ChangesList: View {
             .focusable()
             .focused($focused)
             .focusEffectDisabled()
-            // Showing the pane (Command-2) puts the keyboard in the list.
+            // Showing the pane (Command-2) puts the keyboard in the page,
+            // and so does a click in it.
             .onAppear { focused = true }
-            .onKeyPress(.downArrow) { move(1, rows: rows, proxy: proxy) }
-            .onKeyPress(.upArrow) { move(-1, rows: rows, proxy: proxy) }
-            .onKeyPress(.space) { act(rows) { await git.toggleStaged($0) } }
-            .onKeyPress(.return) {
-                guard let change = current(rows) else { return .ignored }
-                git.openDiff(change)
-                return .handled
+            .onChange(of: git.pageFocusRequest) { focused = true }
+            .simultaneousGesture(TapGesture().onEnded { focused = true })
+            .onKeyPress(phases: [.down, .repeat]) { handle($0, proxy) }
+        }
+        .font(PaneStyle.chromeFont(size: PaneText.fontSize))
+        .onChange(of: git.selection) {
+            guard let change = currentSelection else { return }
+            cursor = nil
+            lastIndex = git.orderedChanges.firstIndex(of: change) ?? lastIndex
+        }
+        .task(id: git.status?.branch) { await git.loadRecentCommits() }
+    }
+
+    // MARK: Lists
+
+    /// A heading with its count, the files of `sections`, and a blank line.
+    @ViewBuilder private func section(_ title: String, of sections: [GitChange.Section], all: [GitChange],
+                                      @ViewBuilder buttons: @escaping () -> some View) -> some View {
+        let changes = sections.flatMap { git.changes[$0] ?? [] }
+        PageHeading(title: title, count: changes.count, buttons: buttons)
+        ForEach(changes) { change in
+            ChangeRow(git: git, change: change, rows: all)
+                .id(change.id)
+        }
+        Color.clear.frame(height: PaneText.lineHeight)
+    }
+
+    @ViewBuilder private var recentCommits: some View {
+        PageHeading(title: "Recent Commits", count: nil) {
+            HoverButton(symbol: "ellipsis", help: "Show History") { git.showHistory() }
+        }
+        ForEach(git.recentCommits) { commit in
+            let id = GitPageRow.id(of: commit)
+            let model = git.commitDetail.flatMap { $0.commit.hash == commit.hash ? $0 : nil }
+            CommitRow(git: git, commit: commit, isOpen: model != nil, isSelected: cursor == id) {
+                select(.commit(commit))
+                git.toggleCommit(commit)
             }
-            .onKeyPress(keys: [.delete, .deleteForward]) { _ in
-                guard let change = current(rows) else { return .ignored }
-                git.confirmDiscard(git.targets(for: change))
-                return .handled
+            .id(id)
+            if let model { files(of: model, commit) }
+        }
+    }
+
+    /// The files the open commit changed, under it.
+    @ViewBuilder private func files(of model: CommitDetailModel, _ commit: GitCommit) -> some View {
+        if let files = model.detail?.files {
+            ForEach(files) { file in
+                let id = GitPageRow.id(of: file, in: commit)
+                CommitFileRow(file: file, isSelected: cursor == id) {
+                    select(.file(file, commit))
+                    git.openDiff(file, in: commit)
+                }
+                .id(id)
+            }
+            if files.isEmpty { note("No files changed.") }
+        } else if model.error != nil {
+            note("The commit couldn’t be read.")
+        } else {
+            note("Loading…")
+        }
+    }
+
+    private func note(_ text: String) -> some View {
+        Text(text)
+            .foregroundStyle(.tertiary)
+            .padding(.leading, CommitFileRow.leading)
+            .frame(height: PaneText.lineHeight)
+    }
+
+    // MARK: Keyboard
+
+    /// Every row in order, as shown.
+    private var rows: [GitPageRow] {
+        var rows = git.orderedChanges.map(GitPageRow.change)
+        for commit in git.recentCommits {
+            rows.append(.commit(commit))
+            if let model = git.commitDetail, model.commit.hash == commit.hash {
+                rows += (model.detail?.files ?? []).map { GitPageRow.file($0, commit) }
             }
         }
-        .font(PaneStyle.chromeFont(size: 12))
+        return rows
     }
 
-    private func current(_ rows: [GitChange]) -> GitChange? {
-        rows.first { git.selection.contains($0.id) }
+    private var currentSelection: GitChange? {
+        git.orderedChanges.first { git.selection.contains($0.id) }
     }
 
-    private func move(_ step: Int, rows: [GitChange], proxy: ScrollViewProxy) -> KeyPress.Result {
+    /// The change the keyboard is on, if it isn't on a commit.
+    private var currentChange: GitChange? { cursor == nil ? currentSelection : nil }
+
+    /// The page's keys. Ones held with Command, Control or Option belong
+    /// to the menus.
+    private func handle(_ press: KeyPress, _ proxy: ScrollViewProxy) -> KeyPress.Result {
+        guard press.modifiers.isDisjoint(with: [.command, .control, .option]) else { return .ignored }
+        if let mode = PowerMenu.mode(for: press.characters) {
+            git.openPowerMenu(mode)
+            return .handled
+        }
+        switch press.key {
+        case "j", .downArrow: return move(1, proxy)
+        case "k", .upArrow: return move(-1, proxy)
+        case .return, "o": return openCurrent()
+        case .space: return act(on: { _ in true }) { await git.toggleStaged($0) }
+        case "s": return act(on: { !$0.isStaged }) { await git.stage($0) }
+        case "u": return act(on: \.isStaged) { await git.unstage($0) }
+        case "c":
+            git.promptCommit()
+            return .handled
+        case .delete, .deleteForward:
+            guard let change = currentChange else { return .ignored }
+            git.confirmDiscard(git.targets(for: change))
+            return .handled
+        default: return .ignored
+        }
+    }
+
+    /// Puts the keyboard on `row`, without opening it.
+    private func select(_ row: GitPageRow) {
+        if case .change(let change) = row {
+            git.selection = [change.id]
+            git.selectionAnchor = change.id
+            cursor = nil
+        } else {
+            git.selection = []
+            cursor = row.id
+        }
+    }
+
+    /// Moves by one row. A file's diff shows at once; a commit waits for
+    /// Return, or moving past it would open and close it.
+    private func move(_ step: Int, _ proxy: ScrollViewProxy) -> KeyPress.Result {
+        let rows = rows
         guard !rows.isEmpty else { return .ignored }
-        let index = rows.firstIndex { git.selection.contains($0.id) }
-        let next = index.map { min(max($0 + step, 0), rows.count - 1) } ?? 0
-        let change = rows[next]
-        git.selection = [change.id]
-        git.selectionAnchor = change.id
-        git.openDiff(change)
-        proxy.scrollTo(change.id)
+        let current = cursor ?? currentChange?.id
+        let index = rows.firstIndex { $0.id == current }
+        let next = min(max(index.map { $0 + step } ?? lastIndex, 0), rows.count - 1)
+        let row = rows[next]
+        lastIndex = next
+        select(row)
+        if case .commit = row {} else { open(row) }
+        proxy.scrollTo(row.id)
         return .handled
     }
 
-    private func act(_ rows: [GitChange], _ work: @escaping ([GitChange]) async -> Void) -> KeyPress.Result {
-        guard let change = current(rows) else { return .ignored }
-        let targets = git.targets(for: change)
+    private func openCurrent() -> KeyPress.Result {
+        let current = cursor ?? currentChange?.id
+        guard let row = rows.first(where: { $0.id == current }) else { return .ignored }
+        open(row)
+        return .handled
+    }
+
+    private func open(_ row: GitPageRow) {
+        switch row {
+        case .change(let change): git.openDiff(change)
+        case .commit(let commit): git.toggleCommit(commit)
+        case .file(let file, let commit): git.openDiff(file, in: commit)
+        }
+    }
+
+    /// Runs `work` on the selected changes that `applies` accepts.
+    private func act(on applies: (GitChange) -> Bool,
+                     _ work: @escaping ([GitChange]) async -> Void) -> KeyPress.Result {
+        guard let change = currentChange else { return .ignored }
+        let targets = git.targets(for: change).filter(applies)
+        guard !targets.isEmpty else { return .handled }
+        // Staged files join the list above, which pushes the next one down.
+        lastIndex += targets.count(where: { !$0.isStaged })
         Task { await work(targets) }
         return .handled
     }
 }
 
-/// A section's title and count, with Stage All / Unstage All / Discard
-/// All on hover.
-private struct SectionHeader: View {
-    let git: GitStore
-    let section: GitChange.Section
-    let count: Int
+/// A list's title and count, `Staged Changes (2)`, with buttons for the
+/// whole list on hover.
+private struct PageHeading<Buttons: View>: View {
+    let title: String
+    let count: Int?
+    @ViewBuilder let buttons: () -> Buttons
     @State private var hovering = false
 
     var body: some View {
         HStack(spacing: 6) {
-            Text(section.title.uppercased())
-                .font(PaneStyle.chromeFont(size: 10.5, weight: .semibold))
-                .foregroundStyle(.secondary)
+            Text(title).fontWeight(.semibold)
+            if let count { Text("(\(count))").foregroundStyle(.secondary) }
             Spacer(minLength: 4)
-            if hovering {
-                switch section {
-                case .staged:
-                    HoverButton(symbol: "minus", help: "Unstage All Changes") { Task { await git.unstageAll() } }
-                case .unstaged, .untracked:
-                    HoverButton(symbol: "arrow.uturn.backward", help: "Discard All Changes…") { git.confirmDiscardAll() }
-                    HoverButton(symbol: "plus", help: "Stage All Changes") { Task { await git.stageAll() } }
-                case .conflicts:
-                    EmptyView()
-                }
-            }
-            Text("\(count)")
-                .monospacedDigit()
-                .font(PaneStyle.chromeFont(size: 10.5))
-                .padding(.horizontal, 5)
-                .background(Capsule().fill(PaneStyle.selectedTab))
+            if hovering { buttons() }
         }
-        .padding(.leading, 12)
-        .padding(.trailing, 10)
-        .frame(height: 24)
-        .background(PaneStyle.background)
+        .lineLimit(1)
+        .padding(.horizontal, PaneText.inset)
+        .frame(height: PaneText.lineHeight)
+        .contentShape(Rectangle())
         .onHover { hovering = $0 }
+        .accessibilityAddTraits(.isHeader)
     }
 }
 
-/// One changed file: its status letter in its colour, its name and
-/// folder, and on hover Open File, Discard and Stage (or Unstage).
+/// The background of a row in the page: the selection's rounded wash, or
+/// the lighter one under the pointer.
+private struct PageRowBackground: View {
+    let isSelected: Bool
+    let isHovered: Bool
+
+    var body: some View {
+        if isSelected {
+            RoundedRectangle(cornerRadius: 4).fill(PaneStyle.selectedTab).padding(.horizontal, 4)
+        } else if isHovered {
+            PaneStyle.hover
+        }
+    }
+}
+
+/// A recent commit, `• 3c176bf: Set the side pane…`, its hash in the
+/// accent colour as in `git log --oneline`. The bullet becomes a caret
+/// while the commit is open.
+private struct CommitRow: View {
+    let git: GitStore
+    let commit: GitCommit
+    let isOpen: Bool
+    let isSelected: Bool
+    let toggle: () -> Void
+    @State private var hovering = false
+
+    private var subject: String { commit.subject.isEmpty ? "(no message)" : commit.subject }
+
+    var body: some View {
+        HStack(spacing: 6) {
+            Text(isOpen ? "▾" : "•")
+                .foregroundStyle(.tertiary)
+                .frame(width: 8)
+            Text("\(Text(commit.shortHash).foregroundStyle(PaneStyle.accent)): \(subject)")
+                .lineLimit(1)
+                .truncationMode(.tail)
+            Spacer(minLength: 0)
+        }
+        .padding(.horizontal, PaneText.inset)
+        .frame(height: PaneText.lineHeight)
+        .background { PageRowBackground(isSelected: isSelected, isHovered: hovering) }
+        .contentShape(Rectangle())
+        .onHover { hovering = $0 }
+        .onTapGesture(perform: toggle)
+        .help("\(subject)\n\(commit.authorName), \(GitPopups.relative(commit.date))")
+        .popupContextMenu {
+            [
+                StatusMenuSection(items: [
+                    StatusMenuItem(title: "Show Commit") { git.openCommit(commit) },
+                    StatusMenuItem(title: "Copy Hash") { git.copyHash(commit) },
+                ]),
+                StatusMenuSection(items: [
+                    StatusMenuItem(title: "New Branch from Here…") {
+                        git.newBranch(from: commit.hash, label: commit.shortHash)
+                    },
+                    StatusMenuItem(title: "Show History") { git.showHistory() },
+                ]),
+            ]
+        }
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel("Commit \(commit.shortHash), \(subject)")
+        .accessibilityAddTraits(isSelected ? [.isButton, .isSelected] : .isButton)
+        .accessibilityAction { toggle() }
+    }
+}
+
+/// A file the open commit changed, indented under it: its name, folder and
+/// status letter, as in the lists of changes. A click shows its diff.
+private struct CommitFileRow: View {
+    /// Under the commit's hash, past its bullet.
+    static let leading = PaneText.inset + 8 + 6
+
+    let file: GitCommitDetail.ChangedFile
+    let isSelected: Bool
+    let open: () -> Void
+    @State private var hovering = false
+
+    var body: some View {
+        let path = file.path as NSString
+        HStack(spacing: 6) {
+            Text(path.lastPathComponent)
+                .lineLimit(1)
+                .strikethrough(file.status == .deleted)
+            if !path.deletingLastPathComponent.isEmpty {
+                Text(path.deletingLastPathComponent)
+                    .foregroundStyle(.tertiary)
+                    .lineLimit(1)
+                    .truncationMode(.head)
+            }
+            Spacer(minLength: 4)
+            StatusLetter(status: file.status, help: file.status.label)
+        }
+        .padding(.leading, Self.leading)
+        .padding(.trailing, PaneText.inset)
+        .frame(height: PaneText.lineHeight)
+        .background { PageRowBackground(isSelected: isSelected, isHovered: hovering) }
+        .contentShape(Rectangle())
+        .onHover { hovering = $0 }
+        .onTapGesture(perform: open)
+        .help(file.oldPath.map { "\($0) → \(file.path)" } ?? file.path)
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel("\(file.path), \(file.status.label)")
+        .accessibilityAddTraits(isSelected ? [.isButton, .isSelected] : .isButton)
+        .accessibilityAction { open() }
+    }
+}
+
+/// A file's status letter at the right edge of its row, in its colour.
+private struct StatusLetter: View {
+    let status: GitFileStatus
+    let help: String
+
+    var body: some View {
+        Text(status.letter)
+            .font(PaneStyle.chromeFont(size: 11, weight: .semibold))
+            .foregroundStyle(GitStyle.swiftUIColor(for: status))
+            .frame(width: 12)
+            .help(help)
+    }
+}
+
+/// One changed file: a bullet, its name and folder, its status letter at
+/// the right edge, and on hover Open File, Discard and Stage (or Unstage).
+/// Command-click and Shift-click select more, double-click opens the file.
 private struct ChangeRow: View {
     let git: GitStore
     let change: GitChange
-    /// Every row in order, for Shift-click ranges.
+    /// Every change in order, for Shift-click ranges.
     let rows: [GitChange]
     @State private var hovering = false
 
@@ -435,6 +731,9 @@ private struct ChangeRow: View {
 
     var body: some View {
         HStack(spacing: 6) {
+            Text("•")
+                .foregroundStyle(.tertiary)
+                .frame(width: 8)
             Text(change.name)
                 .lineLimit(1)
                 .strikethrough(change.status == .deleted)
@@ -446,22 +745,11 @@ private struct ChangeRow: View {
             }
             Spacer(minLength: 4)
             if hovering { hoverButtons }
-            Text(change.status.letter)
-                .font(PaneStyle.chromeFont(size: 11, weight: .semibold))
-                .foregroundStyle(GitStyle.swiftUIColor(for: change.status))
-                .frame(width: 12)
-                .help(change.status.label + (change.isStaged ? " (staged)" : ""))
+            StatusLetter(status: change.status, help: change.status.label + (change.isStaged ? " (staged)" : ""))
         }
-        .padding(.leading, 20)
-        .padding(.trailing, 10)
-        .frame(height: 22)
-        .background {
-            if isSelected {
-                RoundedRectangle(cornerRadius: 4).fill(PaneStyle.selectedTab).padding(.horizontal, 4)
-            } else if hovering {
-                PaneStyle.hover
-            }
-        }
+        .padding(.horizontal, PaneText.inset)
+        .frame(height: PaneText.lineHeight)
+        .background { PageRowBackground(isSelected: isSelected, isHovered: hovering) }
         .contentShape(Rectangle())
         .onHover { hovering = $0 }
         .gesture(TapGesture(count: 2).onEnded { git.open(change) })

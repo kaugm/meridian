@@ -81,17 +81,17 @@ Sources/
   Meridian/              @main App, scenes, AppDelegate, AppModel
     Commands/            MeridianAction, MeridianCommands (every action + the menu bar)
     Settings/            Settings window (General, Editor, Terminal, Tools)
-    Shell/               ProjectModel, project window, feature stores, CommandPalette, CommandFailure, welcome
-    Files/               FilesStore, Files sidebar, FileTreeTable (NSTableView), search field (the palette) and replace
+    Shell/               ProjectModel, project window, feature stores, PowerMenu (popup, keys) and CommandPalette (its rows), CommandFailure, welcome
+    Files/               FilesStore, Files sidebar, FileTreeTable (NSTableView), search and replace
     Editor/              EditorStore (tabs, saving, recovery), Buffer, editor area, format commands,
                          Go to Key (KeyFinder), JSON inspector
     Terminal/            TerminalStore, TerminalSession (SwiftTerm view), panel, TerminalProfile
-    Git/                 GitStore, Source Control pane, history, branches, diff view, status bar Git popups
+    Git/                 GitStore, Source Control pane (page, commit popup), history, branches, diff view, status bar Git popups
     AWS/                 AWSStore (profiles for the OpenTofu pane's profile switcher)
     Lint/                LintStore (runs the installed linters on open files, ADR 0031)
-    Tofu/                TofuStore, OpenTofu pane, state outline, resource inspector, State search results,
+    Tofu/                TofuStore, OpenTofu pane, state tree (resources and outputs), resource inspector,
                          validate/fmt (TofuStore+Checks, fmt preview), plan sheet, session and plan view
-    Debug/               notification smoke test, exec check, file tree, editor, terminal and budget benchmarks
+    Debug/               file tree, editor, terminal and budget benchmarks
   mrd/                   CLI launcher
   MeridianCore/          Exec, CommandGuard (no tofu apply), CommandPalette (prefixes, ShellWords), ANSIText, ExecutionContext, SearchPath, AppSettings, ProjectConfig,
                          ProjectState, ProjectRef, LaunchRequest, MrdArguments, RecentProjects, Diagnostic,
@@ -102,12 +102,12 @@ Sources/
   MeridianSyntax/
   MeridianFormats/       JSONParser, JSONDocument (lazy DOM), JSONFormatter, YAMLValidator (Yams),
                          YAMLReindent, outlines and Go to Key search
-  MeridianGit/           GitService (via Exec), GitCommandLine, status/diff/branch/log parsers, remote commands, word diff, badges, blame
-  MeridianTofu/          TofuCommandLine, root detection, init check, workspaces, TofuState index + search, SensitiveMask,
+  MeridianGit/           GitService (via Exec), GitCommandLine, status/diff/branch/log parsers, remote commands, word diff, badges
+  MeridianTofu/          TofuCommandLine, root detection, init check, workspaces, TofuState index + search, tree rows, SensitiveMask,
                          source locator, validate/fmt parsers, plan model + attribute diff, plan request,
                          TofuService (via Exec)
   MeridianAWS/           AWSProfiles (profile names from ~/.aws; the rest of Phase 09 was skipped)
-  MeridianLint/          Linter (ruff, ESLint, yamllint, SwiftLint, TFLint), report parsers, LintService (via Exec)
+  MeridianLint/          Linter (ruff, ESLint, yamllint, SwiftLint, TFLint; syntax: swiftc, node, bash), report parsers, LintService (via Exec)
 Tests/                   one target per library (Swift Testing)
 Resources/               AppIcon.svg (source) and AppIcon.icns (generated)
 docs/                    REQUIREMENTS, ARCHITECTURE, decisions/ (ADRs), phases/

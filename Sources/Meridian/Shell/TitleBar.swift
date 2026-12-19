@@ -1,17 +1,15 @@
 import AppKit
 import SwiftUI
 
-/// The editor's part of the window's title bar, drawn by the window itself
-/// (the scene hides the system's): the editor's tabs after the traffic
-/// lights, on the same flat background as everything else (ADR 0007). The
-/// side pane's title row continues it over the pane, at the same height
-/// and with the same line under it (ADR 0036). A faint line runs under the
-/// tabs, and the focused tab's stretch of it is coloured. Empty space
-/// drags the window, and a double-click there zooms or minimizes it as the
-/// system setting says. At its right end are the search control
-/// (`SearchField`, ADR 0015) and, while the side pane is hidden, the
-/// `sidebar.right` button that brings it back; with the pane showing, that
-/// button sits at the pane's top right instead.
+/// The window's title bar, drawn by the window itself (the scene hides the
+/// system's): the editor's tabs after the traffic lights, on the same flat
+/// background as everything else (ADR 0007). It spans the whole window;
+/// the editor and the side pane both start under it (ADR 0037). A faint
+/// line runs under the tabs, and the focused tab's stretch of it is
+/// coloured. Empty space drags the window, and a double-click there zooms
+/// or minimizes it as the system setting says. At its right end is the +
+/// that makes a new file; the side pane's toggle is in the status bar (ADR
+/// 0042).
 struct TitleBar: View {
     let project: ProjectModel
     let app: AppModel
@@ -19,19 +17,20 @@ struct TitleBar: View {
     /// screen, where the close, minimize and zoom buttons aren't shown, so
     /// the tabs need no room for them.
     let systemHeight: CGFloat
-
     // Sizes measured from Claude Code's title bar (ADR 0018): 44 points
     // high, every control centred 22 points down, the close button 17
-    // points from the window's left edge, the first control about 12
-    // points after the zoom button and the last 14 from the right edge.
+    // points from the window's left edge and the last control 14 from the
+    // right edge. The first tab stands further from the zoom button than
+    // Claude Code's first control does (ADR 0037).
 
     /// The title bar's height, in and out of full screen. `TrafficLights`
     /// makes AppKit's title bar the same height, so the window's buttons
     /// are centred on the same line as everything drawn here.
     static let height: CGFloat = 44
-    /// Where the first tab starts: the window buttons end 77 points in.
-    private static let trafficLightsWidth: CGFloat = 88
-    /// Space before the first tab in full screen, and after the last tab.
+    /// Where the first tab starts: the window buttons end 77 points in,
+    /// and the rest keeps the tabs clear of them.
+    private static let trafficLightsWidth: CGFloat = 104
+    /// Space before the first tab in full screen.
     static let horizontalPadding: CGFloat = 14
     /// The height of everything that sits in the title bar on a wash: the
     /// editor's tabs, the pane's mode and OpenTofu chips and the terminal
@@ -40,28 +39,35 @@ struct TitleBar: View {
     static let itemHeight: CGFloat = 28
     /// The font size of those items' names.
     static let itemFontSize: CGFloat = 12.5
-    /// Every icon-only control in the title bar (the search glass, the
-    /// panel button) fits this square, so SF Symbols and drawn glyphs
+    /// Every icon-only control in the title bar fits this square, so SF Symbols and drawn glyphs
     /// match in size. Two points over Claude Code's 16 (ADR 0019): at 16
     /// they read faint and small beside the tabs' names.
     static let iconSize: CGFloat = 18
-    /// The colour of the icon-only buttons (the palette's caret button and the panel
-    /// button): darker than `.secondary`, which left them faint against
+    /// The colour of the icon-only buttons: darker than `.secondary`, which left them faint against
     /// the tabs' text.
     static let iconColor = Color.primary.opacity(0.75)
 
     private var editor: EditorStore { project.editor }
 
+    /// Space between the tabs and the + button.
+    private static let controlSpacing: CGFloat = 10
+
     var body: some View {
-        HStack(spacing: 10) {
+        let context = ActionContext(app: app, project: project)
+        HStack(spacing: Self.controlSpacing) {
             tabs
-            SearchField(project: project, app: app)
-            if !project.isSidePaneVisible {
-                ActionButton(MeridianCommands.togglePane, ActionContext(app: app, project: project),
-                             iconSize: TitleBar.iconSize)
-                    .buttonStyle(.borderless)
-                    .foregroundStyle(TitleBar.iconColor)
-            }
+                .layoutPriority(1)
+            // The tabs take only their own width and leave this much at
+            // least, so there is always empty space to drag the window
+            // by: a scroll view across the bar would take the drags
+            // from the background.
+            Spacer(minLength: Self.minDragWidth)
+            // Smaller in its square: a plus filling all 18 points
+            // outweighs the tabs' names.
+            ActionButton(MeridianCommands.newFile, context, iconSize: Self.iconSize, iconScale: 0.72,
+                         systemImage: "plus")
+                .buttonStyle(.borderless)
+                .foregroundStyle(Self.iconColor)
         }
         .padding(.trailing, Self.controlsPadding)
         .padding(.leading, systemHeight > 0 ? Self.trafficLightsWidth : Self.horizontalPadding)
@@ -71,34 +77,34 @@ struct TitleBar: View {
         .background(alignment: .bottom) { separator }
         .background { TitleBarBackground(window: project.window) }
         .background { TrafficLights(titleHeight: Self.height) }
-        .animation(.easeOut(duration: 0.15), value: project.files.isSearchOpen)
     }
 
-    /// Space after the search control and pane button, as at the pane's
-    /// top right, so the two right-hand edges line up: Claude Code's 14.
+    /// Space after the last button: Claude Code's 14.
     static let controlsPadding: CGFloat = 14
 
     /// The line under the title bar, one point high in `PaneStyle.divider`,
-    /// edge to edge, so it meets the line under the side pane's title row
-    /// at the divider (ADR 0036).
+    /// over the editor and the side pane (ADR 0037), stopping just short of
+    /// the window's edges (ADR 0042).
     private var separator: some View {
-        Hairline(color: PaneStyle.divider)
+        Hairline(color: PaneStyle.divider, widthFraction: PaneStyle.windowSeparatorFraction)
             .allowsHitTesting(false)
     }
 
-    /// Space between tabs.
-    private static let tabSpacing: CGFloat = 2
+    /// The empty space kept for dragging the window when the tabs overflow.
+    private static let minDragWidth: CGFloat = 40
 
-    /// The tabs, scrolling sideways when they don't fit. While the search
-    /// field is open they shrink to their icons and take only the width
-    /// those need, so the field fills the rest of the title bar (ADR 0019).
+    /// The tabs' full width, measured, which the scroll view grows to.
+    @State private var tabsWidth: CGFloat = 0
+
+    /// Space between tabs.
+    private static let tabSpacing: CGFloat = 12
+
+    /// The tabs, scrolling sideways when they don't fit.
     private var tabs: some View {
-        let compact = project.files.isSearchOpen
-        let compactWidth = CGFloat(editor.tabs.count) * (TitleBar.itemHeight + Self.tabSpacing)
-        return ScrollView(.horizontal, showsIndicators: false) {
+        ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: Self.tabSpacing) {
                 ForEach(editor.tabs) { buffer in
-                    EditorTab(buffer: buffer, isSelected: buffer.id == editor.selectedID, isCompact: compact,
+                    EditorTab(buffer: buffer, isSelected: buffer.id == editor.selectedID,
                               select: { editor.select(buffer) },
                               keep: { buffer.isPreview = false },
                               close: { editor.requestClose(buffer) })
@@ -110,13 +116,13 @@ struct TitleBar: View {
                         }
                 }
             }
-            .padding(.trailing, compact ? 0 : Self.horizontalPadding)
             .frame(maxHeight: .infinity)
+            .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { tabsWidth = $0 }
         }
         // Bounce (and so any sideways movement) only once the tabs overflow;
         // the modifier's default axis is vertical, which left this one free.
         .scrollBounceBehavior(.basedOnSize, axes: .horizontal)
-        .frame(maxWidth: compact ? compactWidth : .infinity, alignment: .leading)
+        .frame(maxWidth: tabsWidth, alignment: .leading)
     }
 }
 
@@ -150,6 +156,7 @@ struct TrafficLights: NSViewRepresentable {
             didSet { if titleHeight != oldValue { place() } }
         }
         private var observers: [NSObjectProtocol] = []
+        private var isPlacementScheduled = false
 
         private static let kinds: [NSWindow.ButtonType] = [.closeButton, .miniaturizeButton, .zoomButton]
         /// The close button's left edge, from the window's: Claude Code's.
@@ -179,8 +186,22 @@ struct TrafficLights: NSViewRepresentable {
 
         private func observe(_ name: Notification.Name, _ object: AnyObject) {
             observers.append(NotificationCenter.default.addObserver(forName: name, object: object, queue: .main) {
-                [weak self] _ in MainActor.assumeIsolated { self?.place() }
+                [weak self] _ in MainActor.assumeIsolated { self?.placeNowAndAfterLayout() }
             })
+        }
+
+        /// Places the buttons at once, so they don't flicker, and again
+        /// once AppKit is done: marking the window edited (the dot in the
+        /// close button) lays the buttons out one by one, and the zoom
+        /// button was put back after its notification had been handled.
+        private func placeNowAndAfterLayout() {
+            place()
+            guard !isPlacementScheduled else { return }
+            isPlacementScheduled = true
+            DispatchQueue.main.async { [weak self] in
+                self?.isPlacementScheduled = false
+                self?.place()
+            }
         }
 
         /// Resizes the title bar container, then centres the buttons in
@@ -210,10 +231,9 @@ struct TrafficLights: NSViewRepresentable {
     }
 }
 
-/// The background of the drawn title bar (the editor's tabs and the side
-/// pane's title row): empty space there behaves like the system's title
-/// bar, dragging the window on a drag and zooming or minimizing it on a
-/// double-click.
+/// The background of the drawn title bar: empty space there behaves like
+/// the system's title bar, dragging the window on a drag and zooming or
+/// minimizing it on a double-click.
 struct TitleBarBackground: View {
     let window: NSWindow?
 
@@ -239,49 +259,21 @@ struct TitleBarBackground: View {
 /// One editor tab: the file's type icon, name and close button. The
 /// selected tab is underlined in `PaneStyle.tabHighlight` along the line
 /// under the title bar; the others are plain text (ADR 0035). Preview
-/// tabs are italic; a dot in place of the close button marks unsaved
-/// changes and turns back into it on hover. A compact tab (while the
-/// search field is open) is the icon alone in a square, with the unsaved
-/// dot in its corner; its tooltip still names the file.
+/// tabs are italic; a coloured dot in place of the close button marks
+/// unsaved changes and turns back into it under the pointer.
 private struct EditorTab: View {
     let buffer: Buffer
     let isSelected: Bool
-    var isCompact = false
     let select: () -> Void
     let keep: () -> Void
     let close: () -> Void
 
-    @State private var hovering = false
+    /// Whether the pointer is on the close button.
+    @State private var hoveringClose = false
 
     private static let shape = RoundedRectangle(cornerRadius: 6, style: .continuous)
 
     var body: some View {
-        if isCompact {
-            compactBody
-        } else {
-            fullBody
-        }
-    }
-
-    private var compactBody: some View {
-        FileIconView(name: buffer.name, size: FileIcon.size - 1)
-            .frame(width: TitleBar.itemHeight, height: TitleBar.itemHeight)
-            .overlay(alignment: .topTrailing) {
-                if buffer.isDirty {
-                    Circle().fill(.secondary).frame(width: 5, height: 5).offset(x: -4, y: 4)
-                }
-            }
-            .contentShape(Self.shape)
-            .modifier(TabUnderline(isSelected: isSelected))
-            .onTapGesture(count: 2, perform: keep)
-            .onTapGesture(perform: select)
-            .help(buffer.path)
-            .accessibilityElement(children: .ignore)
-            .accessibilityLabel(buffer.isDirty ? "\(buffer.name), unsaved changes" : buffer.name)
-            .accessibilityAddTraits(isSelected ? [.isSelected, .isButton] : .isButton)
-    }
-
-    private var fullBody: some View {
         HStack(spacing: 5) {
             FileIconView(name: buffer.name, size: FileIcon.size - 1)
             Text(buffer.name)
@@ -298,27 +290,30 @@ private struct EditorTab: View {
         .modifier(TabUnderline(isSelected: isSelected))
         .onTapGesture(count: 2, perform: keep)
         .onTapGesture(perform: select)
-        .onHover { hovering = $0 }
         .help(buffer.path)
         .accessibilityElement(children: .contain)
         .accessibilityAddTraits(isSelected ? [.isSelected, .isButton] : .isButton)
     }
 
-    /// The close button, always shown; a dot while there are unsaved
-    /// changes, back to the cross on hover.
+    /// The close button, always shown; a dot in the underline's colour
+    /// while there are unsaved changes. Only the pointer on the button
+    /// itself brings the cross back, so a tab that was just clicked keeps
+    /// its dot (ADR 0037).
     private var closeButton: some View {
         Button(action: close) {
             Group {
-                if buffer.isDirty && !hovering {
-                    Circle().frame(width: 6, height: 6)
+                if buffer.isDirty && !hoveringClose {
+                    Circle().fill(PaneStyle.tabHighlight).frame(width: 8, height: 8)
                 } else {
                     Image(systemName: "xmark").font(.system(size: 8, weight: .bold))
                 }
             }
             .frame(width: 14, height: 14)
+            .contentShape(Rectangle())
         }
         .buttonStyle(.borderless)
         .foregroundStyle(.secondary)
+        .onHover { hoveringClose = $0 }
         .help(buffer.isDirty ? "Unsaved changes. Close Tab" : "Close Tab")
         .accessibilityLabel(buffer.isDirty ? "Close \(buffer.name), unsaved changes" : "Close \(buffer.name)")
     }

@@ -33,8 +33,6 @@ final class AppModel {
     /// last ran `mrd`. They would override a chosen profile, so the toolbar
     /// warns about them; `Exec` strips them once a profile is chosen (ADR 0004).
     private(set) var environmentCredentialNames: [String] = []
-    /// The outcome of Debug › Run git --version, shown in its own window.
-    private(set) var execCheck: ExecCheck?
 
     @ObservationIgnored private var projectModels: [ProjectRef: ProjectModel] = [:]
     @ObservationIgnored private var openWindowAction: OpenWindowAction?
@@ -95,27 +93,6 @@ final class AppModel {
         Task {
             await Exec.shared.setOverrides(paths)
             await tools.invalidate()
-        }
-    }
-
-    /// Debug › Run git --version: runs git through `Exec` and shows the
-    /// outcome, which proves the login-shell `PATH` capture when the app was
-    /// started from Finder (Phase 01 acceptance).
-    func runExecCheck() {
-        execCheck = ExecCheck(state: .running, searchPath: [])
-        windowOpener?(id: WindowID.execCheck)
-        Task {
-            let state = await Self.gitVersionState()
-            execCheck = ExecCheck(state: state, searchPath: await Exec.shared.searchPath())
-        }
-    }
-
-    /// Runs `git --version` and wraps the outcome for `ExecCheckView`.
-    private nonisolated static func gitVersionState() async -> ExecCheck.State {
-        do {
-            return .succeeded(try await Exec.shared.run("git", ["--version"]))
-        } catch {
-            return .failed(error)
         }
     }
 

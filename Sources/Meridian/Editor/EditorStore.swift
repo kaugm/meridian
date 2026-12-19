@@ -104,6 +104,7 @@ final class EditorStore {
             let old = tabs[index]
             tabs[index] = buffer
             old.close()
+            didClose(old)
         } else {
             tabs.append(buffer)
         }

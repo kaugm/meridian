@@ -166,20 +166,27 @@ struct ActionMenuItems: View {
 /// that many points whether it is an SF Symbol or a drawn `ModeGlyph`, so a
 /// row of such buttons (the status bar's) has icons of one size.
 /// `iconScale` draws a symbol smaller inside that square, for one that
-/// fills it more than its neighbours do (the palette's caret, a thin
-/// shape that would otherwise stand the square's full height), while the
-/// button keeps the square as its click target.
+/// fills it more than its neighbours do (the title bar's +), while the
+/// button keeps the square as its click target. `systemImage` replaces the
+/// action's own symbol where a surface needs a plainer one (the title
+/// bar's + for New File), and `glyph` does the same with a drawn icon, for
+/// one that follows state (the status bar's pane icon).
 struct ActionButton: View {
     let action: MeridianAction
     let context: ActionContext
     let iconSize: CGFloat?
     let iconScale: CGFloat
+    let systemImage: String?
+    let glyph: ModeGlyph?
 
-    init(_ action: MeridianAction, _ context: ActionContext, iconSize: CGFloat? = nil, iconScale: CGFloat = 1) {
+    init(_ action: MeridianAction, _ context: ActionContext, iconSize: CGFloat? = nil, iconScale: CGFloat = 1,
+         systemImage: String? = nil, glyph: ModeGlyph? = nil) {
         self.action = action
         self.context = context
         self.iconSize = iconSize
         self.iconScale = iconScale
+        self.systemImage = systemImage ?? action.systemImage
+        self.glyph = glyph ?? action.glyph
     }
 
     var body: some View {
@@ -187,9 +194,9 @@ struct ActionButton: View {
         Button { action.perform(context) } label: {
             if let iconSize {
                 icon(size: iconSize).accessibilityLabel(title)
-            } else if let glyph = action.glyph {
+            } else if let glyph {
                 Label { Text(title) } icon: { glyph.view }
-            } else if let image = action.systemImage {
+            } else if let image = systemImage {
                 Label(title, systemImage: image)
             } else {
                 Text(title)
@@ -203,9 +210,9 @@ struct ActionButton: View {
     /// centred in the full square.
     @ViewBuilder private func icon(size: CGFloat) -> some View {
         Group {
-            if let glyph = action.glyph {
+            if let glyph {
                 glyph.icon(size: size * iconScale)
-            } else if let image = action.systemImage {
+            } else if let image = systemImage {
                 Image(systemName: image)
                     .resizable()
                     .scaledToFit()

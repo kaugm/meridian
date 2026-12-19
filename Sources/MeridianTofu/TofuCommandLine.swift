@@ -1,12 +1,11 @@
 import MeridianCore
 
-/// What the command palette's `%` mode (ADR 0032) does with its text: a
+/// What the Power Menu's `%` mode (ADR 0032) does with its text: a
 /// tofu command, or a search of the OpenTofu state.
 ///
 /// Text that starts with a tofu subcommand (or a global option such as
 /// `-chdir=…`) is a command; anything else (`aws_vpc.main`, `aws_vpc`,
-/// `cidr_block=10.0.0.0/16`) searches the state, as the State scope did
-/// (ADR 0028). Resource addresses and types never collide with
+/// `cidr_block=10.0.0.0/16`) searches the state (ADR 0028). Resource addresses and types never collide with
 /// subcommand names. The commands Meridian has a view for, typed bare,
 /// open that view: `plan` the Plan sheet, `validate` the Problems, `fmt`
 /// the formatting preview, `init` its confirmation. Everything else runs
@@ -21,6 +20,19 @@ public enum TofuCommandLine: Equatable, Sendable {
     case run([String])
     /// Text to find in the state (`TofuStateQuery`).
     case searchState(String)
+
+    /// What to find in the state while this is typed: a search's text, or
+    /// for `output` and `output name` the outputs of that name, which are
+    /// worth seeing without running anything. Nil for other commands.
+    public var stateQuery: String? {
+        switch self {
+        case .searchState(let query): query
+        case .run(["output"]): TofuStateOutput.addressPrefix
+        case .run(let words) where words.count == 2 && words[0] == "output" && !words[1].hasPrefix("-"):
+            TofuStateOutput.addressPrefix + words[1]
+        default: nil
+        }
+    }
 
     /// tofu's subcommands (`tofu -help`), plus Terraform's few extras, so
     /// they are read as commands rather than state searches. One string,

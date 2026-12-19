@@ -271,6 +271,25 @@ public actor GitService {
         return GitLog.parse(result.output)
     }
 
+    /// The commits the Power Menu finds for `text`: the one with that hash
+    /// first, if it can be one, then those whose message contains it, on
+    /// any branch. A hash nothing has, or that is ambiguous, is no error:
+    /// the same characters may still be in a message.
+    public func searchCommits(_ text: String, limit: Int = GitLog.pageSize,
+                              context: ExecutionContext) async throws(ExecError) -> [GitCommit] {
+        let text = text.trimmingCharacters(in: .whitespaces)
+        guard !text.isEmpty else { return [] }
+        var commits: [GitCommit] = []
+        if GitLog.looksLikeHash(text),
+           let result = try? await run(GitLog.searchArguments(hash: text), context: context, background: true) {
+            commits = GitLog.parse(result.output)
+        }
+        let result = try await run(GitLog.searchArguments(message: text, limit: limit), context: context,
+                                   background: true, timeout: .seconds(60))
+        let known = Set(commits.map(\.hash))
+        return commits + GitLog.parse(result.output).filter { !known.contains($0.hash) }
+    }
+
     /// Commits on the branch that its upstream lacks (to push), and the
     /// upstream's commits the branch lacks (to pull), as of the last fetch.
     public func outgoingAndIncoming(limit: Int = 100, context: ExecutionContext)

@@ -17,15 +17,12 @@ public struct FileRow: Identifiable, Hashable, Sendable {
     public let isIgnored: Bool
     /// A folder whose listing is in flight.
     public let isLoading: Bool
-    /// Character offsets of the filter's match in `name`, for highlighting.
-    public let matches: [Int]
     /// A file's size in bytes, from its folder's listing (`FileEntry.size`).
-    /// Nil for folders and for search results, which come from the file
-    /// index rather than listings.
+    /// Nil for folders.
     public let size: Int64?
 
     public init(path: String, name: String, depth: Int, isDirectory: Bool, isSymlink: Bool = false,
-                isExpanded: Bool = false, isIgnored: Bool = false, isLoading: Bool = false, matches: [Int] = [],
+                isExpanded: Bool = false, isIgnored: Bool = false, isLoading: Bool = false,
                 size: Int64? = nil) {
         self.path = path
         self.name = name
@@ -35,7 +32,6 @@ public struct FileRow: Identifiable, Hashable, Sendable {
         self.isExpanded = isExpanded
         self.isIgnored = isIgnored
         self.isLoading = isLoading
-        self.matches = matches
         self.size = size
     }
 }
@@ -197,60 +193,5 @@ public struct FileTree: Sendable {
                 appendRows(of: childPath, depth: depth + 1, parentIgnored: ignored, into: &rows)
             }
         }
-    }
-
-    // MARK: Filtering
-
-    /// Rows for a filter: each matching path with its ancestor folders,
-    /// shown expanded, in tree order. `matches` maps a matching path to its
-    /// highlight positions; `folders` lists the paths that are folders;
-    /// `ignored` the matches drawn dimmed, as ignored.
-    public static func filteredRows(matches: [String: [Int]], folders: Set<String>,
-                                    ignored: Set<String> = []) -> [FileRow] {
-        var paths = Set<String>()
-        for path in matches.keys {
-            paths.insert(path)
-            var parent = FileEntry.parent(of: path)
-            while !parent.isEmpty, paths.insert(parent).inserted {
-                parent = FileEntry.parent(of: parent)
-            }
-        }
-        // Ancestors added above are folders; a matched path is one if listed as such.
-        let folderSet = paths.filter { folders.contains($0) || matches[$0] == nil }
-        let sorted = paths.sorted { treeOrder($0, $1, folders: folderSet) }
-        return sorted.map { path in
-            let name = path.split(separator: "/").last.map(String.init) ?? path
-            let isDir = folderSet.contains(path)
-            return FileRow(
-                path: path,
-                name: name,
-                depth: path.reduce(0) { $1 == "/" ? $0 + 1 : $0 },
-                isDirectory: isDir,
-                isExpanded: isDir,
-                isIgnored: ignored.contains(path),
-                matches: matches[path] ?? []
-            )
-        }
-    }
-
-    /// Orders paths as the tree shows them: component by component, folders
-    /// before files at each level, natural order within.
-    static func treeOrder(_ a: String, _ b: String, folders: Set<String>) -> Bool {
-        let x = a.split(separator: "/", omittingEmptySubsequences: false)
-        let y = b.split(separator: "/", omittingEmptySubsequences: false)
-        var prefix = ""
-        for index in 0..<min(x.count, y.count) {
-            if x[index] == y[index] {
-                prefix = FileEntry.join(prefix, String(x[index]))
-                continue
-            }
-            let pa = FileEntry.join(prefix, String(x[index]))
-            let pb = FileEntry.join(prefix, String(y[index]))
-            let aIsDir = index < x.count - 1 || folders.contains(pa)
-            let bIsDir = index < y.count - 1 || folders.contains(pb)
-            if aIsDir != bIsDir { return aIsDir }
-            return NaturalOrder.compare(String(x[index]), String(y[index])) == .orderedAscending
-        }
-        return x.count < y.count
     }
 }

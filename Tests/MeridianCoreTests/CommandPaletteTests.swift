@@ -9,7 +9,7 @@ import Testing
             (">new", .commands, "new"),
             ("# add .", .git, "add ."),
             ("/envs/prod/main", .files, "envs/prod/main"),
-            (":12:5", .line, "12:5"),
+            (":12:5", .goTo, "12:5"),
             ("$ ls -la", .terminal, "ls -la"),
             ("~wrap", .settings, "wrap"),
             ("% aws_vpc.main", .tofu, "aws_vpc.main"),
@@ -28,6 +28,42 @@ import Testing
         #expect(input.argument == "#include")
         // A space before ordinary text is kept: it is part of the search.
         #expect(PaletteInput(" vpc").argument == " vpc")
+    }
+
+    /// The menu opens on `>`, so any other prefix can be typed after it.
+    @Test func aPrefixAfterCommandsTakesOver() {
+        #expect(PaletteInput(">:git") == PaletteInput(":git"))
+        #expect(PaletteInput(">/vpc => net") == PaletteInput("/vpc => net"))
+        #expect(PaletteInput(">>new").mode == .commands)
+        #expect(PaletteInput(">>new").argument == "new")
+        #expect(PaletteInput(">").mode == .commands)
+    }
+
+    @Test func anArrowSplitsSearchFromReplacement() {
+        func parse(_ text: String) -> [String?] {
+            let replace = PaletteReplacement(text)
+            return [replace.find, replace.replacement]
+        }
+        #expect(parse("authToken") == ["authToken", nil])
+        #expect(parse("authToken => sessionToken") == ["authToken", "sessionToken"])
+        #expect(parse("two words  =>  three more words ") == ["two words", "three more words"])
+        // Nothing typed after it yet, with or without the space.
+        #expect(parse("authToken =>") == ["authToken", ""])
+        #expect(parse("authToken => ") == ["authToken", ""])
+        // Only the first arrow counts, and only between spaces.
+        #expect(parse("a => b => c") == ["a", "b => c"])
+        #expect(parse("a=>b") == ["a=>b", nil])
+        #expect(parse("a=>b => c") == ["a=>b", "c"])
+        // There must be something to find.
+        #expect(parse(" => b") == ["=> b", nil])
+        #expect(parse("x \\=> y => z") == ["x => y", "z"])
+    }
+
+    @Test func viewsMatchByTheirStart() {
+        #expect(PaletteView.matching("") == [.tree, .term, .git, .tofu])
+        #expect(PaletteView.matching("t") == [.tree, .term, .tofu])
+        #expect(PaletteView.matching(" GIT ") == [.git])
+        #expect(PaletteView.matching("x").isEmpty)
     }
 
     @Test func textForAModeKeepsTheArgument() {

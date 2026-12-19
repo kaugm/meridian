@@ -22,8 +22,7 @@ final class LintStore {
     static let typingDelay: Duration = .milliseconds(600)
     /// Files longer than this (UTF-16 units, about bytes) aren't linted:
     /// yamllint took 31 s and 280 MB on a 5 MB file, past the 30 s timeout,
-    /// so the run was all cost and no result (Phase 13). The project scan
-    /// stops at 2 MB for the same reason.
+    /// so the run was all cost and no result (Phase 13).
     static let maximumLength = 1_048_576
     /// Above this, linting waits for open and save rather than following
     /// every pause in typing: a few seconds of linter per pause adds up.
@@ -61,6 +60,8 @@ final class LintStore {
     /// Failures already logged: a broken config would otherwise log on
     /// every pause in typing.
     private var loggedFailures: Set<String> = []
+    /// Linters not found the last time one was wanted, for `coverage(of:)`.
+    private var missing: Set<String> = []
 
     init(root: URL, settings: AppSettings) {
         self.root = root
@@ -143,7 +144,7 @@ final class LintStore {
     private func lint(_ buffer: Buffer, after delay: Duration, inputs: Set<Linter.Input>) {
         if let old = paths[buffer.id], old != buffer.path { clear(old) }
         guard buffer.content == .text, buffer.textLength <= Self.maximumLength,
-              let language = buffer.syntaxLanguage.flatMap(Self.lintLanguage) else {
+              let language = Self.lintLanguage(of: buffer) else {
             // Renamed to plain text, or now too large: nothing to lint.
             closed(buffer)
             return
@@ -157,6 +158,9 @@ final class LintStore {
             setResult(nil, for: id, path: path)
         }
         for linter in applicable where inputs.contains(linter.input) && settings.lints(with: linter.tool) {
+            // A stand-in waits for the linter it replaces to give no
+            // report (`runStandIn`), unless that one is turned off.
+            if let replaced = linter.standsInFor, settings.lints(with: replaced) { continue }
             // A saved-file linter would read different text from disk.
             if linter.input == .savedFile, buffer.isDirty { continue }
             let key = "\(buffer.id.uuidString)/\(linter.id)"
@@ -172,11 +176,18 @@ final class LintStore {
     /// One run of one linter on the buffer's current text.
     private func run(_ linter: Linter, on buffer: Buffer, path: String) async {
         guard let text = buffer.text else { return }
-        let generation = buffer.generation
-        guard let executable = await service.executable(for: linter, root: root) else {
+        guard linter.accepts(text) else {
             setResult(nil, for: linter.id, path: path)
             return
         }
+        let generation = buffer.generation
+        guard let executable = await service.executable(for: linter, root: root) else {
+            missing.insert(linter.id)
+            setResult(nil, for: linter.id, path: path)
+            await runStandIn(for: linter, on: buffer, path: path)
+            return
+        }
+        missing.remove(linter.id)
         do throws(LintError) {
             let diagnostics = try await service.lint(linter, executable: executable, text: text, file: buffer.url,
                                                      root: root, context: context())
@@ -184,6 +195,9 @@ final class LintStore {
                   paths[buffer.id] == path else { return }
             loggedFailures.remove(linter.id)
             setResult(diagnostics, for: linter.id, path: path)
+            if let standIn = standIn(for: linter, fileName: buffer.name) {
+                setResult(nil, for: standIn.id, path: path)
+            }
         } catch {
             switch error {
             case .cancelled:
@@ -195,11 +209,41 @@ final class LintStore {
                     Self.log.error("\(tool, privacy: .public) failed: \(detail, privacy: .public)")
                 }
                 setResult(nil, for: linter.id, path: path)
+                await runStandIn(for: linter, on: buffer, path: path)
             }
         }
     }
 
+    /// The linter that takes over when `linter` gives no report.
+    private func standIn(for linter: Linter, fileName: String) -> Linter? {
+        Linter.linters(for: linter.language, fileName: fileName).first { $0.standsInFor == linter.tool }
+    }
+
+    /// `linter` is missing or couldn't run: its stand-in checks the file
+    /// instead, in the same task, so a newer edit cancels both.
+    private func runStandIn(for linter: Linter, on buffer: Buffer, path: String) async {
+        guard !Task.isCancelled, buffer.path == path, paths[buffer.id] == path,
+              let standIn = standIn(for: linter, fileName: buffer.name), settings.lints(with: standIn.tool) else { return }
+        await run(standIn, on: buffer, path: path)
+    }
+
     // MARK: Results
+
+    /// What checked a file without problems, for the Problems popup: zero
+    /// problems means little when its linter isn't installed (ADR 0038).
+    func coverage(of buffer: Buffer) -> String {
+        let applicable = Self.lintLanguage(of: buffer).map { Linter.linters(for: $0, fileName: buffer.name) } ?? []
+        let enabled = applicable.filter { settings.lints(with: $0.tool) }
+        let checkers = (buffer.analysis == nil ? [] : ["Meridian"])
+            + enabled.filter { results[buffer.path]?[$0.id] != nil }.map(\.source)
+        if !checkers.isEmpty { return "checked by " + checkers.joined(separator: ", ") }
+        if applicable.isEmpty { return "\(buffer.language.name) files aren’t checked" }
+        if enabled.isEmpty { return "not checked: turned off in Settings › Tools" }
+        if enabled.allSatisfy({ missing.contains($0.id) }) {
+            return "not checked: \(enabled[0].source) isn’t installed"
+        }
+        return "not checked"
+    }
 
     private func setResult(_ diagnostics: [Diagnostic]?, for linter: String, path: String) {
         var byLinter = results[path] ?? [:]
@@ -228,16 +272,25 @@ final class LintStore {
         }
     }
 
+    /// The language a buffer is linted as. TypeScript isn't highlighted,
+    /// but a project's ESLint may be set up for it.
+    private static func lintLanguage(of buffer: Buffer) -> LintLanguage? {
+        if let language = buffer.syntaxLanguage { return lintLanguage(language) }
+        let isTypeScript = ["ts", "tsx", "mts", "cts"].contains(buffer.url.pathExtension.lowercased())
+        return isTypeScript ? .javascript : nil
+    }
+
     /// The linted language of a highlighted one. Scripts recognised by
     /// their `#!` line are linted too.
-    static func lintLanguage(_ language: SyntaxLanguage) -> LintLanguage? {
+    private static func lintLanguage(_ language: SyntaxLanguage) -> LintLanguage? {
         switch language {
         case .python: .python
         case .javascript: .javascript
         case .yaml: .yaml
         case .swift: .swift
         case .hcl: .hcl
-        case .json, .bash, .markdown, .dockerfile, .toml: nil
+        case .bash: .shell
+        case .json, .markdown, .dockerfile, .toml: nil
         }
     }
 }

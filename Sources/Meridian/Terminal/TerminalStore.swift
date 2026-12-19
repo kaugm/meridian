@@ -2,7 +2,7 @@ import AppKit
 import MeridianCore
 import os
 
-/// The terminal tabs in one window's bottom panel.
+/// The terminal tabs at the bottom of one window's side pane.
 ///
 /// Each tab runs the user's shell in the project (or a folder from "Open
 /// in Terminal Here") with the window's `ExecutionContext` as it was when
@@ -24,9 +24,9 @@ final class TerminalStore {
     @ObservationIgnored weak var window: NSWindow?
     /// Shows the terminal pane; set by `ProjectModel`.
     @ObservationIgnored var showPanel: () -> Void = {}
-    /// Leaves the terminal once its last tab closes (the pane goes back to
-    /// the file tree); set by `ProjectModel`.
-    @ObservationIgnored var hidePanel: () -> Void = {}
+    /// Whether the side pane, and so the terminal, is on screen; set by
+    /// `ProjectModel`.
+    @ObservationIgnored var isPanelVisible: () -> Bool = { false }
     /// The window's current scope; set by `ProjectModel`.
     @ObservationIgnored var context: () -> ExecutionContext = { ExecutionContext() }
     @ObservationIgnored private let root: String
@@ -53,13 +53,13 @@ final class TerminalStore {
     // MARK: Opening
 
     /// A new shell tab in `directory` (the project by default), selected
-    /// and focused. Shows the panel.
+    /// and, unless `focused` is false, focused. Shows the panel.
     @discardableResult
-    func newShell(in directory: String? = nil) -> TerminalSession {
+    func newShell(in directory: String? = nil, focused: Bool = true) -> TerminalSession {
         let folder = directory.flatMap { ProjectRef.isDirectory($0) ? $0 : nil } ?? root
         let context = context()
         let session = TerminalSession(kind: .shell, directory: folder, startedProfile: context.awsProfile)
-        add(session)
+        add(session, focused: focused)
         let shell = ShellLaunch.shell(configured: settings.terminalShell)
         Task {
             do {
@@ -68,9 +68,8 @@ final class TerminalStore {
                 // The shell still starts, without the directory reports.
             }
             let path = await Exec.shared.searchPath().joined(separator: ":")
-            let prompt = settings.terminalMinimalPrompt ? PaneStyle.promptColorHex(for: session.view.effectiveAppearance) : nil
             session.start(ShellLaunch.interactiveShell(shell, directory: folder, base: ProcessInfo.processInfo.environment,
-                                                       searchPath: path, context: context, promptColor: prompt))
+                                                       searchPath: path, context: context))
         }
         return session
     }
@@ -106,7 +105,7 @@ final class TerminalStore {
         return sessions.last(where: isIdle)
     }
 
-    /// The command palette's `$` (ADR 0032): types `line` and Return into
+    /// The Power Menu's `$` (ADR 0032): types `line` and Return into
     /// a shell, as if the user had, so it runs with their shell's aliases,
     /// history and environment. The selected tab takes it when it is a
     /// shell at its prompt, else another idle shell tab, else a new one,
@@ -159,7 +158,7 @@ final class TerminalStore {
         keyMonitor = nil
     }
 
-    private func add(_ session: TerminalSession) {
+    private func add(_ session: TerminalSession, focused: Bool = true) {
         session.view.applyAppearance(font: settings.terminalFont)
         if session.kind == .shell {
             session.onExit = { [weak self] in self?.shellExited($0) }
@@ -167,7 +166,7 @@ final class TerminalStore {
         sessions.append(session)
         watchKeys()
         selectedID = session.id
-        pendingFocus = session.id
+        if focused { pendingFocus = session.id }
         showPanel()
     }
 
@@ -219,9 +218,9 @@ final class TerminalStore {
         if let window { alert.beginSheetModal(for: window, completionHandler: handler) } else { handler(alert.runModal()) }
     }
 
-    /// Closes a tab, ending its process. Closing the last tab leaves the
-    /// terminal for the file tree, so an empty pane is never left on screen; showing it again
-    /// opens a fresh shell (`focus()`).
+    /// Closes a tab, ending its process. The terminal always shows (ADR
+    /// 0039), so closing the last tab starts a fresh shell in its place;
+    /// while the pane is hidden, that waits until it shows again.
     func close(_ session: TerminalSession) {
         guard let index = sessions.firstIndex(where: { $0.id == session.id }) else { return }
         session.onExit = nil
@@ -233,16 +232,18 @@ final class TerminalStore {
         }
         if sessions.isEmpty {
             stopWatchingKeys()
-            hidePanel()
+            if isPanelVisible() { newShell() }
         }
     }
 
     /// A shell tab's shell ended (`exit`, Control-D). Once the shell reached
     /// a prompt, or it exited cleanly, the user ended it: close the tab as
     /// other terminals do. A shell that failed before its first prompt keeps
-    /// its tab, with the exit banner and whatever it printed.
+    /// its tab, with the exit banner and whatever it printed. So does the
+    /// last tab's shell when it never reached a prompt, however it exited:
+    /// closing it would start another, which would exit again, forever.
     private func shellExited(_ session: TerminalSession) {
-        guard session.hasIntegration || session.exitStatus == 0 else { return }
+        guard session.hasIntegration || (session.exitStatus == 0 && sessions.count > 1) else { return }
         close(session)
     }
 

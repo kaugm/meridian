@@ -112,17 +112,22 @@ import os
         if case .loaded(let state, _) = currentLoad { state } else { nil }
     }
 
-    // MARK: Tree filter
+    // MARK: Tree
 
-    /// The state tree's search: address, type or `attr=value` (TofuStateQuery).
-    var filter = "" {
-        didSet { if filter != oldValue { scheduleFilter() } }
+    /// The modules and resources expanded in the pane's tree, by address,
+    /// per root path: kept here so they outlive a reload of the state and
+    /// a switch to another view.
+    private var expanded: [String: Set<String>] = [:]
+
+    func expandedRows(in root: TofuRoot) -> Set<String> { expanded[root.path] ?? [] }
+
+    func setExpanded(_ address: String, _ isExpanded: Bool, in root: TofuRoot) {
+        if isExpanded {
+            expanded[root.path, default: []].insert(address)
+        } else {
+            expanded[root.path]?.remove(address)
+        }
     }
-    /// Matches in the current state, nil while there is no filter.
-    private(set) var filterMatches: [TofuStateMatch]?
-    private(set) var isFiltering = false
-    /// Bumped whenever the tree's rows change (new state, new filter).
-    private(set) var treeRevision = 0
 
     // MARK: Detail
 
@@ -145,9 +150,9 @@ import os
     /// The plan view fills the editor area.
     var showsPlan = false
 
-    // MARK: Search (the title bar's State scope)
+    // MARK: Search (the Power Menu's `%`)
 
-    /// The State scope's results: matches per root, in root order.
+    /// The state search's results: matches per root, in root order.
     private(set) var search: TofuStateSearchResult?
 
     // MARK: Wiring (set by ProjectModel)
@@ -178,6 +183,10 @@ import os
     @ObservationIgnored var reloadFiles: ([URL]) -> Void = { _ in }
     /// Shows the OpenTofu pane, where failures read.
     @ObservationIgnored var showPane: () -> Void = {}
+    /// Opens the Power Menu (`:` and `/` in the pane).
+    @ObservationIgnored var openPowerMenu: (PaletteMode) -> Void = { _ in }
+    /// The state tree should take the keyboard; it clears it.
+    var wantsTreeFocus = false
     /// Posts a notification when the app is in the background.
     @ObservationIgnored var notify: (String, String) -> Void = { _, _ in }
 
@@ -188,7 +197,6 @@ import os
     @ObservationIgnored private var planCount = 0
     @ObservationIgnored private var project: URL?
     @ObservationIgnored private var loadTasks: [StateKey: Task<Void, Never>] = [:]
-    @ObservationIgnored private var filterTask: Task<Void, Never>?
     @ObservationIgnored private var searchTask: Task<Void, Never>?
     @ObservationIgnored private var detectTask: Task<Void, Never>?
     @ObservationIgnored private var changeTask: Task<Void, Never>?
@@ -208,7 +216,6 @@ import os
         planFolderURL = nil
         loadTasks.values.forEach { $0.cancel() }
         loadTasks = [:]
-        filterTask?.cancel()
         searchTask?.cancel()
         detectTask?.cancel()
         changeTask?.cancel()
@@ -293,7 +300,6 @@ import os
                 selectedRootPath = nil
             }
             hasFoundRoots = true
-            treeRevision += 1
         }
     }
 
@@ -312,7 +318,6 @@ import os
             statuses[path]?.workspaceError = nil
         }
         lastError = nil
-        rootOrWorkspaceChanged()
         Task { await activate() }
     }
 
@@ -337,17 +342,11 @@ import os
         guard root.path != selectedRoot?.path else { return }
         selectedRootPath = root.path
         save()
-        rootOrWorkspaceChanged()
         Task { await activate() }
     }
 
     private func save() {
         persist(viewed, selectedRootPath)
-    }
-
-    private func rootOrWorkspaceChanged() {
-        treeRevision += 1
-        scheduleFilter()
     }
 
     /// The context for `root`'s state: the window's, with its viewed
@@ -372,7 +371,6 @@ import os
             if let view = viewed[root.path], !list.names.contains(view) {
                 viewed[root.path] = nil
                 save()
-                rootOrWorkspaceChanged()
             }
         } catch {
             if let needed = TofuInitStatus.fromFailure(error.details) {
@@ -398,7 +396,6 @@ import os
         guard viewed[root.path] != value else { return }
         viewed[root.path] = value
         save()
-        rootOrWorkspaceChanged()
         if states[key(for: root)] == nil, status(of: root).initStatus == .ready { loadState(root) }
     }
 
@@ -426,7 +423,6 @@ import os
             viewed[root.path] = nil
             save()
         }
-        rootOrWorkspaceChanged()
         await loadWorkspaces(root)
         if states[key(for: root)] == nil { loadState(root) }
     }
@@ -486,7 +482,6 @@ import os
                 if self.viewed[root.path] == name {
                     self.viewed[root.path] = nil
                     self.save()
-                    self.rootOrWorkspaceChanged()
                 }
                 self.states[StateKey(root: root.path, workspace: name)] = nil
                 await self.loadWorkspaces(root)
@@ -611,8 +606,6 @@ import os
             self.states[key] = load
             self.loadTasks[key] = nil
             if key == self.selectedRoot.map(self.key(for:)) {
-                self.treeRevision += 1
-                self.scheduleFilter()
                 self.detail?.stateReloaded(self.currentState)
             }
             if self.search != nil { self.runSearch(self.search?.query ?? "") }
@@ -633,31 +626,6 @@ import os
         if states[key] == nil { loadState(root) }
         await loadTasks[key]?.value
         return states[key]
-    }
-
-    // MARK: Filter
-
-    private func scheduleFilter() {
-        filterTask?.cancel()
-        let query = TofuStateQuery(filter)
-        guard !query.isEmpty, let state = currentState else {
-            if filterMatches != nil { filterMatches = nil; treeRevision += 1 }
-            isFiltering = false
-            return
-        }
-        isFiltering = true
-        filterTask = Task {
-            try? await Task.sleep(for: .milliseconds(120))
-            guard !Task.isCancelled else { return }
-            let work = Task.detached(priority: .userInitiated) {
-                TofuStateSearch.matches(in: state, query: query) { Task.isCancelled }
-            }
-            let matches = await withTaskCancellationHandler { await work.value } onCancel: { work.cancel() }
-            guard !Task.isCancelled else { return }
-            filterMatches = matches
-            isFiltering = false
-            treeRevision += 1
-        }
     }
 
     // MARK: Resource detail
@@ -698,7 +666,7 @@ import os
         Task { _ = await runInteractive(["tofu", "state", "show", address], context, root.url.path) }
     }
 
-    /// The command palette's `%` (ADR 0032): `tofu` with `arguments` in a
+    /// The Power Menu's `%` (ADR 0032): `tofu` with `arguments` in a
     /// new terminal tab, in the shown root's folder (the project's when
     /// there is no root) with that root's context. `runInteractive`
     /// refuses the changing commands (ADR 0029).
@@ -716,7 +684,7 @@ import os
 
     // MARK: State search
 
-    /// The title bar's State scope: searches every root's state in its
+    /// The Power Menu's state search: every root's resources and outputs in its
     /// current workspace, loading states that aren't yet (ADR 0028).
     /// Called as the query changes; empty clears the results.
     func searchStates(_ text: String) {
@@ -757,7 +725,8 @@ import os
                 case .loaded(let state, _):
                     group.state = state
                     group.matches = TofuStateSearch.matches(in: state, query: parsed, limit: 500)
-                    if group.matches.isEmpty { continue }
+                    group.outputs = TofuStateSearch.outputs(in: state, query: parsed)
+                    if group.matches.isEmpty && group.outputs.isEmpty { continue }
                 case .loading, nil:
                     group.note = "Loading state…"
                 case .failed(let error):
@@ -772,13 +741,14 @@ import os
     }
 }
 
-/// The State scope's results.
+/// What the state search found.
 struct TofuStateSearchResult {
     struct Group: Identifiable {
         let root: TofuRoot
         let workspace: String
         var state: TofuState?
         var matches: [TofuStateMatch] = []
+        var outputs: [TofuOutputMatch] = []
         /// Why there are no matches to show (loading, failed, init).
         var note: String?
 

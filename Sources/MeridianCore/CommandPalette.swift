@@ -1,29 +1,33 @@
 import Foundation
 
-/// What the command palette does with its text (ADR 0032), picked by the
-/// text's first character.
+/// What the Power Menu does with its text (ADR 0032, ADR 0041), picked by
+/// the text's first character.
 ///
-/// The palette is the title bar's search field: with no prefix it searches
-/// the text in the project's files, as the field always did, so Command-F
-/// keeps working; a prefix turns it into one of the other modes. Keeping
-/// the modes in one field, chosen by typing, avoids a row of scope buttons
-/// in a title bar that has room for one control (the UI stays flat).
+/// The Power Menu is a popup in the middle of the window with one line to
+/// type on: with no prefix it searches the text in the project's files, so
+/// Command-F keeps working; a prefix turns it into one of the other modes.
+/// Keeping the modes on one line, chosen by typing, needs no scope buttons
+/// (the UI stays flat) and no mouse.
 public enum PaletteMode: String, CaseIterable, Sendable {
-    /// No prefix: text in the files, listed in the Explorer.
+    /// No prefix: text in the files.
     case text
     /// `>`: the app's actions (New Folder, Push, Plan…).
     case commands
-    /// `#`: a git command line (`add .`, `commit -m …`, `push`).
+    /// `#`: a git command line (`add .`, `commit -m …`, `push`), or a
+    /// commit to find by its message or hash.
     case git
-    /// `/`: file names, or paths when the query has a `/`.
+    /// `/`: files by name, or by path when the query has a `/`, then by
+    /// the text in them; `/old => new` replaces that text.
     case files
-    /// `:`: a line (and column) in the selected editor tab.
-    case line
+    /// `:`: a view to go to (`:git`), or a line (and column) in the
+    /// selected editor tab (`:42`).
+    case goTo
     /// `$`: a shell command typed into the terminal.
     case terminal
     /// `~`: settings.
     case settings
-    /// `%`: a tofu command line, or a search of the OpenTofu state.
+    /// `%`: a tofu command line, or a search of the OpenTofu state's
+    /// resources and outputs.
     case tofu
 
     /// The character that selects the mode; nil for text, the default.
@@ -33,22 +37,22 @@ public enum PaletteMode: String, CaseIterable, Sendable {
         case .commands: ">"
         case .git: "#"
         case .files: "/"
-        case .line: ":"
+        case .goTo: ":"
         case .terminal: "$"
         case .settings: "~"
         case .tofu: "%"
         }
     }
 
-    /// The mode's name, as the palette's legend lists it.
+    /// The mode's name, as the legend and the status line show it.
     public var title: String {
         switch self {
         case .text: "Search Text"
         case .commands: "Commands"
         case .git: "Git"
-        case .files: "Files"
-        case .line: "Go to Line"
-        case .terminal: "Run in Terminal"
+        case .files: "Search and Replace"
+        case .goTo: "Go To"
+        case .terminal: "Terminal"
         case .settings: "Settings"
         case .tofu: "OpenTofu"
         }
@@ -57,14 +61,14 @@ public enum PaletteMode: String, CaseIterable, Sendable {
     /// What the field says while the mode's argument is empty.
     public var placeholder: String {
         switch self {
-        case .text: "Search text, or type > # / : $ ~ % for more"
+        case .text: "Search text, or start with / : > # $ ~ %"
         case .commands: "Run a command"
-        case .git: "git command: add .  commit -m message  push"
-        case .files: "File name, or a path like envs/prod/main"
-        case .line: "Line, or line:column"
+        case .git: "add .  commit -m message  push, or a commit message or hash"
+        case .files: "File name or text; old => new replaces"
+        case .goTo: "tree  term  git  tofu, or a line number"
         case .terminal: "Command to run in the terminal"
         case .settings: "Search settings"
-        case .tofu: "tofu command (plan, validate…), or a resource to find in state"
+        case .tofu: "plan  validate  fmt, or a resource or output in the state"
         }
     }
 
@@ -83,8 +87,14 @@ public struct PaletteInput: Equatable, Sendable {
     public let argument: String
 
     /// Reads `text`. A leading space escapes a prefix: ` #include` searches
-    /// text for `#include`.
+    /// text for `#include`. Another prefix right after `>` takes over, so
+    /// `:git` and `/vpc` can be typed into a menu opened on commands
+    /// (no action's title starts with one).
     public init(_ text: String) {
+        var text = Substring(text)
+        while text.first == ">", let second = text.dropFirst().first, PaletteMode.mode(for: second) != nil {
+            text = text.dropFirst()
+        }
         if let first = text.first, let mode = PaletteMode.mode(for: first) {
             self.mode = mode
             argument = String(text.dropFirst().drop { $0 == " " })
@@ -93,7 +103,7 @@ public struct PaletteInput: Equatable, Sendable {
             argument = String(text.dropFirst())
         } else {
             mode = .text
-            argument = text
+            argument = String(text)
         }
     }
 
@@ -110,6 +120,50 @@ public struct PaletteInput: Equatable, Sendable {
     /// Whether there is anything after the prefix.
     public var hasArgument: Bool {
         !argument.trimmingCharacters(in: .whitespaces).isEmpty
+    }
+}
+
+/// The `/` mode's `old => new`: the text to find and what replaces it.
+///
+/// The arrow counts only between spaces (or at the end, while the
+/// replacement is still to come), so `a=>b` is text to find; `\\=>`
+/// stands for an arrow that is itself looked for.
+public struct PaletteReplacement: Equatable, Sendable {
+    /// The text to find, trimmed.
+    public let find: String
+    /// What replaces it, trimmed; nil without an arrow, empty when nothing
+    /// follows it.
+    public let replacement: String?
+
+    public init(_ argument: String) {
+        var find = argument
+        var replacement: String?
+        var start = argument.startIndex
+        while let arrow = argument.range(of: "=>", range: start..<argument.endIndex) {
+            let before = argument[..<arrow.lowerBound]
+            let after = argument[arrow.upperBound...]
+            if before.last?.isWhitespace == true, after.first.map(\.isWhitespace) ?? true,
+               !before.allSatisfy(\.isWhitespace) {
+                find = String(before)
+                replacement = after.trimmingCharacters(in: .whitespaces)
+                break
+            }
+            start = arrow.upperBound
+        }
+        self.find = find.trimmingCharacters(in: .whitespaces).replacingOccurrences(of: "\\=>", with: "=>")
+        self.replacement = replacement
+    }
+}
+
+/// A view the `:` mode goes to, as in Vim's command line.
+public enum PaletteView: String, CaseIterable, Sendable {
+    case tree, term, git, tofu
+
+    /// The views whose name starts with `text` (any case), all of them
+    /// when it is empty.
+    public static func matching(_ text: String) -> [PaletteView] {
+        let word = text.trimmingCharacters(in: .whitespaces).lowercased()
+        return allCases.filter { $0.rawValue.hasPrefix(word) }
     }
 }
 

@@ -40,20 +40,6 @@ import Testing
         #expect(fish.environment["XDG_DATA_DIRS"] == "/tmp/meridian-integration/fish:/usr/local/share:/usr/share")
     }
 
-    /// The minimal prompt's colour reaches the shell only as `#RRGGBB`,
-    /// since the integration scripts splice it into the prompt (ADR 0036).
-    @Test func promptColorIsPassedOnlyWhenValid() {
-        func color(_ value: String?) -> String? {
-            ShellLaunch.interactiveShell("/bin/zsh", directory: "/repo", base: base, searchPath: "/usr/bin",
-                                         context: ExecutionContext(), promptColor: value,
-                                         integrationDirectory: integration).environment["MERIDIAN_PROMPT_COLOR"]
-        }
-        #expect(color("#22A4E6") == "#22A4E6")
-        #expect(color(nil) == nil)
-        #expect(color("#22A4E6; rm -rf ~") == nil)
-        #expect(color("22A4E6") == nil)
-    }
-
     @Test func commandsAreQuotedAndGetTheWorkspace() {
         let launch = ShellLaunch.command(["aws", "sso", "login", "--profile", "it's prod"], shell: "/bin/zsh",
                                          directory: "/repo", base: base, searchPath: "/usr/bin",
@@ -116,6 +102,38 @@ import Testing
         #expect(output.contains("env=1 rc=1 zdotdir=\(home.path)/zdot"))
         #expect(output.contains("\u{1B}]7;file://"))
         #expect(output.contains("/dir%20with%20space\u{07}"))
+    }
+
+    /// The terminal's prompt is the one `.zshrc` sets (ADR 0039): still so
+    /// after the integration's hooks have run before the first prompt.
+    @Test func zshKeepsTheUsersPrompt() throws {
+        let home = try scratchHome()
+        defer { try? FileManager.default.removeItem(at: home) }
+        try "PS1='mine %3~ > '\n".write(to: home.appendingPathComponent(".zshrc"), atomically: true, encoding: .utf8)
+        let integration = home.appendingPathComponent("integration")
+        try ShellLaunch.install(in: integration)
+
+        let launch = ShellLaunch.interactiveShell(
+            "/bin/zsh", directory: home.path, base: ["HOME": home.path, "USER": NSUserName()],
+            searchPath: "/usr/bin:/bin", context: ExecutionContext(), integrationDirectory: integration)
+        let output = try run(launch, ["-i", "-c", "for hook in $precmd_functions; do $hook; done; print -r -- \"prompt=$PS1\""])
+        #expect(output.contains("prompt=mine %3~ > "))
+    }
+
+    /// Numbered and hex colours ignore the theme, so they go; named ones
+    /// stay (ADR 0044).
+    @Test func zshDropsFixedPromptColors() throws {
+        let home = try scratchHome()
+        defer { try? FileManager.default.removeItem(at: home) }
+        try "PS1='%(?.%F{22}%3~ >.%F{red}%3~ >)%f %F{#005f00}x%f '\n".write(to: home.appendingPathComponent(".zshrc"), atomically: true, encoding: .utf8)
+        let integration = home.appendingPathComponent("integration")
+        try ShellLaunch.install(in: integration)
+
+        let launch = ShellLaunch.interactiveShell(
+            "/bin/zsh", directory: home.path, base: ["HOME": home.path, "USER": NSUserName()],
+            searchPath: "/usr/bin:/bin", context: ExecutionContext(), integrationDirectory: integration)
+        let output = try run(launch, ["-i", "-c", "for hook in $precmd_functions; do $hook; done; print -r -- \"prompt=$PS1\""])
+        #expect(output.contains("prompt=%(?.%f%3~ >.%F{red}%3~ >)%f %fx%f "))
     }
 
     @Test func bashReplaysLoginFilesAndReportsDirectory() throws {

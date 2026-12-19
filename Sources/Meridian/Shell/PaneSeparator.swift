@@ -15,8 +15,8 @@ enum PaneStyle {
 
     /// The background of every pane, the editor's included. In light mode
     /// a neutral grey of 0.987 on each sRGB channel, which ayu's 8-bit
-    /// `#FCFCFC` can't state exactly (ADR 0010); in dark mode ayu's
-    /// `editor.background`.
+    /// `#FCFCFC` can't state exactly (ADR 0010); in dark mode a
+    /// darker take on ayu's `editor.background`.
     static let backgroundColor = NSColor(name: nil) { appearance in
         appearance.isDark ? Ayu.rgba(Ayu.editorBackground.dark)
                           : NSColor(srgbRed: 0.987, green: 0.987, blue: 0.987, alpha: 1)
@@ -79,27 +79,28 @@ enum PaneStyle {
     /// language name: brighter and redder than the gold `accent` in dark
     /// mode, so the file's language stands out from the grey items.
     static let orange = Color(nsColor: Ayu.keyword.color)
-    /// The underline that marks the focused editor tab and the side
-    /// pane's showing view, a stretch of the line under the title bar: the
-    /// status bar language name's orange in light mode, ayu's blue
-    /// (`entity.name`) in dark mode. The terminal's minimal prompt is drawn
-    /// in it too (ADR 0036).
-    static let tabHighlightColor = NSColor(name: nil) { appearance in
-        appearance.isDark ? Ayu.rgba(Ayu.entity.dark) : Ayu.rgba(Ayu.keyword.light)
-    }
-    static let tabHighlight = Color(nsColor: tabHighlightColor)
+    /// The underline that marks the focused editor tab, a stretch of the
+    /// line under the title bar: the status bar language name's orange.
+    static let tabHighlight = orange
 
-    /// `tabHighlightColor` under `appearance` as `#RRGGBB`, for the
-    /// terminal's minimal prompt, which the shell draws in true colour.
-    static func promptColorHex(for appearance: NSAppearance) -> String {
-        let color = tabHighlightColor.resolved(for: appearance)
-        let channels = [color.redComponent, color.greenComponent, color.blueComponent]
-        return "#" + channels.map { String(format: "%02X", Int(($0 * 255).rounded())) }.joined()
-    }
+
+    // MARK: Insets
+
+    /// The share of the window's width taken by the lines under the title
+    /// bar and above the status bar, centred (ADR 0042).
+    static let windowSeparatorFraction: CGFloat = 0.96
+    /// Space either side of the side pane's view, on top of the view's own
+    /// (ADR 0039).
+    static let paneInset: CGFloat = 10
+    /// Space above and below the side pane's view.
+    static let paneVerticalInset: CGFloat = 8
+    /// Space to the right of and below the terminal's text.
+    static let terminalInset: CGFloat = 24
+
     /// The fill behind the selected editor or terminal tab.
     static let selectedTab = Color(nsColor: accentWashColor)
-    /// Behind a row under the pointer in the side pane (tree rows, the
-    /// root folder, text search lines): the selection wash, lighter, across
+    /// Behind a row under the pointer in the side pane (tree rows, text
+    /// search lines): the selection wash, lighter, across
     /// the row's whole width.
     static let hoverColor = NSColor(name: nil) { appearance in
         var resolved = accentWashColor

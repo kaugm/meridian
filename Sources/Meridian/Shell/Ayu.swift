@@ -11,6 +11,8 @@ import AppKit
 /// (github.com/dempfi/ayu); the comments name the VS Code key, and the
 /// Sublime key where it differs, so each can be checked against its source.
 /// Sublime has no terminal, so the dark ANSI colours stay vscode-ayu's.
+/// The dark background, current line and border are Meridian's own, darker
+/// than ayu's, which read as too light.
 /// `PaneStyle` (window chrome, editor), `SyntaxTheme` (code) and
 /// `TerminalProfile` (the terminal) all read from here, so the window is
 /// one scheme throughout. Meridian keeps one flat background (ADR 0006), so
@@ -36,15 +38,15 @@ enum Ayu {
 
     // MARK: Workbench
 
-    static let editorBackground = Swatch(light: 0xFCFCFCFF, dark: 0x10141CFF)
+    static let editorBackground = Swatch(light: 0xFCFCFCFF, dark: 0x0A0D12FF)           // dark: darker than ayu's 10141C
     static let editorForeground = Swatch(light: 0x020A12A3, dark: 0xBFBDB6FF)  // dark: foreground
     static let selection = Swatch(light: 0x035BD626, dark: 0x3388FF40)         // editor.selectionBackground; dark: selection
-    static let lineHighlight = Swatch(light: 0x021A3C0C, dark: 0x161A24FF)     // editor.lineHighlightBackground; dark: line_highlight
+    static let lineHighlight = Swatch(light: 0x021A3C0C, dark: 0x12161EFF)     // editor.lineHighlightBackground; dark: line_highlight (161A24), darkened to match
     static let lineNumber = Swatch(light: 0x021A3C31, dark: 0x5A6378A6)        // editorLineNumber.foreground; dark: gutter_foreground
     static let lineNumberActive = Swatch(light: 0x021A3C62, dark: 0x5A6378FF)  // editorLineNumber.activeForeground; dark: label_control
     static let cursor = Swatch(light: 0xF29718FF, dark: 0xE6B450FF)            // editorCursor.foreground, focusBorder; dark: caret, accent
     static let listSelection = Swatch(light: 0x6B7D8F24, dark: 0x47526633)     // list.activeSelectionBackground; dark: tree_row selected
-    static let border = Swatch(light: 0x6B7D8F1F, dark: 0x1B1F29FF)            // panel.border, sideBar.border; dark: separator tint
+    static let border = Swatch(light: 0x6B7D8F1F, dark: 0x181C25FF)            // panel.border, sideBar.border; dark: separator tint (1B1F29), darkened to match
     static let vcsAdded = Swatch(light: 0x6CBF43FF, dark: 0x70BF56FF)          // gitDecoration.untracked, editorGutter.added; dark: line_diff_added
     static let vcsModified = Swatch(light: 0x478ACCFF, dark: 0x73B8FFFF)       // gitDecoration.modified, editorGutter.modified; dark: line_diff_modified
     static let vcsRemoved = Swatch(light: 0xFF7383FF, dark: 0xF26D78FF)        // gitDecoration.deleted, editorGutter.deleted; dark: line_diff_deleted
@@ -52,6 +54,10 @@ enum Ayu {
     static let warning = Swatch(light: 0xF29718FF, dark: 0xE6B450FF)           // editorWarning.foreground; dark: accent
 
     // MARK: Syntax (tokenColors)
+
+    // In dark mode code uses `SyntaxTheme`'s Ember values instead (ADR
+    // 0043); the dark values here still colour chrome that borrows them
+    // (the tab underline and status bar's language name, conflicts).
 
     static let comment = Swatch(light: 0xADAEB1FF, dark: 0x5A6673FF)
     static let string = Swatch(light: 0x86B300FF, dark: 0xAAD94CFF)            // also markup.heading

@@ -41,7 +41,7 @@ public enum CommandGuard {
     static let commandWrappers: Set<String> = ["env", "command", "exec", "time", "nohup", "sudo", "nice"]
 
     /// `refusal` for a line of shell text that Meridian types into a
-    /// terminal for the user (the command palette's `$`, ADR 0032). Each
+    /// terminal for the user (the Power Menu's `$`, ADR 0032). Each
     /// command of a list or pipeline is checked (`cd envs/prod && tofu …`),
     /// after leading variable assignments and wrappers like `env`. The
     /// split on `;`, `&`, `|` and newlines ignores quoting, so a quoted

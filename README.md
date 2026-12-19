@@ -18,10 +18,10 @@ has its Source Control pane (changes, staging, commit, inline diff,
 history, branches, and fetch/pull/push with progress) and status bar
 popups for branches and sync. OpenTofu has its pane: root modules,
 workspaces (view in this window or switch the folder), `tofu init`, the
-state tree with a filter, a resource inspector with sensitive values
+resources and outputs, a resource inspector with sensitive values
 masked, `tofu validate` problems in the editor, a `tofu fmt` preview, and
 plans in a structured view (never apply), and the AWS profile those
-commands use, switched beside the workspace. Actions for later phases are
+commands use, switched under the workspace. Actions for later phases are
 shown but disabled. Layout is remembered per project, a
 project's `.meridian.toml` is read, and Settings (⌘,) has General, Editor,
 Terminal and Tools tabs.
@@ -71,31 +71,25 @@ too. The welcome window shows when there is no folder to reopen.
 The window is one flat surface: the editor on the left and a single side
 pane on the right, on the same background, split by a thin line you can
 drag to resize. The side pane shows the current mode (Files, Git or Tofu)
-at the top and the terminal under it, split by another thin line you can
-drag; hide either (⌘1–⌘3, ⌘J) and the other fills the pane. Its width,
-split and what it shows are remembered per project.
+at the top and, always, the terminal under it, split by another thin line
+you can drag. Its width, split and view are remembered per project.
 
 Settings › General › Theme picks Light (Ayu Light, the default) or Dark
-(Ayu Dark) for every window, whatever the system's appearance; the switch
+(Ayu Dark on a darker background) for every window, whatever the system's appearance; the switch
 applies at once, editor, terminal and popups included.
 
-The title bar holds the editor's tabs, each the file's type icon, name
-and close button, with the focused one underlined in orange (blue in the
-Dark theme), and the ‹ command palette button at its right end (see
-Search). Over the side pane the title bar continues as the pane's title
-row, at the same height and with the same faint line under it: plain
-lowercase names, `files`, `git` while the Git pane shows, and `tofu` in
-projects with `.tf` or `.tofu` files (showing the viewed workspace in
-orange, e.g. *tofu · staging*, while the window views one), the showing
-one underlined. Click another to switch. The Explorer's tree starts with
-the folder you opened, and the row under the pointer is lightly
-highlighted across the pane's full width. While the search field is open,
-the editor's tabs shrink to their file icons (hover for the name) and the
-field fills the rest of the title bar. New files and folders come from
-the File menu or the tree's context menu, new terminal tabs from ⌘T. The
-panel button at the pane's top right (⌃⌘S) hides the whole pane; while it
-is hidden the button sits at the title bar's right end and brings back
-what the pane last showed.
+The title bar spans the window and holds the editor's tabs, each the
+file's type icon, name and close button, with the focused one underlined
+in orange. At its right end is a + that makes a
+new file (⌘N).
+The side pane starts under it with its own title: the showing view's name
+and a caret (EXPLORER ▾, GIT ▾, OPENTOFU ▾). Click it for a menu of the
+three views. While the window views an OpenTofu workspace, its name shows
+beside OPENTOFU in orange. The terminal under it has a title of its own,
+TERMINAL. The Explorer's tree lists the files and folders of the folder you
+opened, and the row under the pointer is lightly highlighted. New files come from the
+new file button, the File menu or the tree's context menu, new folders
+from the menus, new terminal tabs from ⌘T.
 
 The thin status bar along the bottom holds the window's status, laid out
 like VS Code's, and has no mode icons. On the left, always shown: the Git
@@ -110,23 +104,23 @@ first), how the branch stands against its upstream
 for Sync, Pull, Push and Fetch, which run in the background with their
 progress in the Git pane, or, for a
 branch with no upstream, the cloud icon offers to publish it), and the
-error and warning counts of every YAML and JSON file in the project
-(checked in the background, open tabs as you type), the linters' findings
-in open files, and the last
-`tofu validate` (click them for the Problems list; each row jumps to its
-place). On the right: in a YAML file with several documents, the document the caret is in
-(*Deployment/api*; click it to jump to another), the caret position (click it,
+focused file's error and warning counts: Meridian's own YAML and JSON
+check, the linters and syntax checks, and the last `tofu validate` (click
+them for the Problems list, where each row jumps to its place, or, with
+none, to see what checked the file). On the right: in a YAML file with several documents, the document the caret is in
+(*Deployment/api*; click it to jump to another), the caret position as line:column (*24:12*; click it,
 or press ⌘L, to type `:line:column` and press Return to jump there) and the file's language
 (in Ayu's orange), indentation, encoding and line endings, all in the same text size.
+Last, always shown, is a small icon whose right part is filled while the
+side pane shows; click it to hide or show the pane (⌃⌘S).
 There is no OpenTofu or AWS item: the pane's OpenTofu tab appears once
 `tofu init` has run in the project (a `.terraform` folder or
 `.terraform.lock.hcl`).
-⌘1–⌘3 still toggle the three modes.
+⌘1–⌘4 go to the Explorer, Git, OpenTofu and the terminal, with the
+keyboard; so do `:tree`, `:git`, `:tofu` and `:term` in the Power Menu.
 Above the editor's first line, in smaller, fainter text that scrolls
-away with the code, are the file's
-path within the project folder and who last edited the caret's line and when (from `git blame`, like VS Code; hover for
-the commit's date, summary and hash; edited lines read *Not committed
-yet*). Git and Tofu live in their panes: right-click a pane for its
+away with the code, is the file's path within the project folder. Git
+and Tofu live in their panes: right-click a pane for its
 actions (the menu bar has no Git, Tofu or AWS menu).
 
 ## Files
@@ -150,63 +144,67 @@ changes inside shows a dot.
   remembered per project.
 - **New File / New Folder**: the + at the right of the Explorer title, or
   ⌘N and ⇧⌘N; they go in the selected folder.
-- **Search and the command palette** (the ‹ button at the right
-  end of the title bar, or ⇧⌘P): one field whose first character picks
-  what it does. Empty, it lists the prefixes. Esc or the x clears and
-  closes it, bringing the tree back.
+- **Power Menu** (⇧⌘P): a popup in the middle of the window with one line
+  to type on. It always opens empty, listing the prefixes; the first
+  character picks what it does. The status line at its foot shows the mode, what was found and
+  what the keys do.
 
   | Prefix | Does | Example |
   |---|---|---|
   | (none) | Search text in files (⌘F, ⇧⌘F) | `aws_vpc .tf` |
-  | `>` | Run a command (⇧⌘P) | `> new folder` |
-  | `#` | Git | `# add .`, `# commit -m fix the vpc`, `# push origin main` |
-  | `/` | Find files by name or path (⌘P) | `/vpc`, `/envs/prod/main` |
-  | `:` | Go to a line in the open file | `:42`, `:42:7` |
+  | `/` | Find files by name, then text; `=>` replaces (⌘P, ⌥⌘F) | `/vpc`, `/authToken => sessionToken` |
+  | `:` | Go to a view, or a line in the open file | `:tree`, `:term`, `:git`, `:tofu`, `:42:7` |
+  | `>` | Run a command | `> new folder` |
+  | `#` | Git: a command, or commits by message or hash | `# add .`, `#fix the vpc`, `#3c176bf` |
+  | `%` | OpenTofu: a command, or resources and outputs in the state | `% plan`, `%aws_vpc.main`, `%output.vpc_id` |
   | `$` | Run a command in the terminal | `$ make lint` |
   | `~` | Settings | `~ wrap` |
-  | `%` | OpenTofu: a command, or a resource to find in state | `% plan`, `% state list`, `% aws_vpc.main` |
 
-  For `>`, `#`, `:`, `$`, `~` and `%` commands, a list under the field
-  shows what Return will do: ↑ and ↓ choose, Return runs, Tab fills in an
-  example. Start with a space to search text that begins with a prefix
-  character (` #include`).
-  - *Text* (no prefix): lists the lines that contain the text, grouped by file,
-    in the tree's place, with Match Case and Regular Expression toggles.
-    Click a line to open the file there. `aws_vpc .tf` searches only `.tf`
-    files (a file type alone is searched as text). Files over 2 MB and binary files
-    are skipped; the list stops at 1,000 matches. A plain-text search also
-    becomes the find string, so ⌘G / ⇧⌘G step through it in the open file.
-  - *Replace* (⌥⌘F, or the chevron at the field's left when searching text): a second
-    row drops down under the field, over the editor. Each result shows its
-    match struck through and the replacement after it. Return or *Replace
-    All* replaces every match (after asking); hover a line or a file in the
-    results to replace just there. With Regular Expression on, `$1` inserts
+  ↑ and ↓ (or ⌃P and ⌃N) choose a row, Return runs or opens it, ⌥Return
+  copies its path, hash, address or value, Tab fills in an example, Esc or
+  a click outside closes. Start with a space to search text that begins
+  with a prefix character (` #include`). Nothing typed is kept for
+  the next time.
+  - *Files* (`/`, ⌘P): files whose names match, then lines that contain
+    the text. Letters of a name only need to appear in order (`vlyml`
+    finds `values.yaml`). With a `/` in it, the whole path is matched
+    (`/envs/prod/main`). It searches the whole project, not just the open
+    folders. Add any file extension to narrow it: `/.tf` alone shows every
+    `.tf` file, `/vpc .tf .tfvars` only those types. Searches also find
+    git-ignored files such as `terraform.tfvars`, but not ones inside
+    ignored folders.
+  - *Replace* (`/old => new`, ⌥⌘F): each line shows its match struck
+    through and the replacement after it. Return replaces the chosen line
+    and moves to the next, ⇧Return replaces in its whole file and ⌥Return
+    everywhere, after asking y or n. The arrow needs a space on each side;
+    write `\=>` to search for one. With Regular Expression on, `$1` inserts
     a capture group. Files open in tabs change in the editor, unsaved and
     undoable; other files are written straight away.
-  - *Files* (`/`, ⌘P): type part of a name; letters only need to appear in
-    order (`vlyml` finds `values.yaml`). With a `/` in it, the whole path
-    is matched (`/envs/prod/main`). It searches the whole project, not
-    just the open folders, and shows matches with their folders in the
-    Files pane. Return opens the first match; ↓ moves into the results. Add any file extension to narrow
-    it: `/.tf` alone shows every `.tf` file, `/vpc .tf .tfvars` only those
-    types. Searches also find git-ignored files such as
-    `terraform.tfvars` (dimmed), but not ones inside ignored folders.
+  - *Text* (no prefix): the lines that contain the text. Match Case
+    (⌥⌘C) and Regular Expression (⌥⌘R) are at the line's end, here and in
+    `/`. `aws_vpc .tf` searches only `.tf` files (a file type alone is
+    searched as text). Files over 2 MB and binary files are skipped; the
+    list stops at 1,000 matches. A plain-text search also becomes the find
+    string, so ⌘G / ⇧⌘G step through it in the open file.
   - *Commands* (`>`): every menu action that can run now, matched by
     words in any order. Toggles show a checkmark.
   - *Git* (`#`): `add .` stages everything, `commit -m message` commits
     what is staged (quotes optional), and `fetch`, `pull`, `push` run with
-    their progress in Source Control. Anything else runs as typed in a new
-    terminal tab.
+    their progress in Source Control. Other text finds commits whose
+    message contains it or whose hash starts with it, on every branch, tag
+    and remote, newest first (View › Search Commits); Return shows one. Or
+    run it as a git command in a new terminal tab.
   - *Terminal* (`$`): types the command into the terminal tab at its
     prompt (or a new one) and shows the terminal.
   - *OpenTofu* (`%`, View › Search OpenTofu State): `plan`, `validate`,
     `fmt` and `init` open the OpenTofu pane's own views; other tofu
     commands run in a terminal tab in the root's folder. Anything that
-    isn't a tofu command searches the resources in the state of every
-    root module, each in its current workspace; words match the address
+    isn't a tofu command searches the resources and outputs in the state of
+    every root module, each in its current workspace; words match the address
     or type (`aws_subnet private`), `attr=value` an attribute
-    (`tags.env=prod`). Click one to inspect it, or press Return for the
-    first.
+    (`tags.env=prod`), and `%output.` lists every output. Sensitive
+    values never show. Return inspects a resource, or shows the output in
+    the OpenTofu view.
   - Meridian never runs or types `tofu apply` or `destroy`, from `%` or
     from `$`.
 - **Favorites**: right-click › Add to Favorites. Favorites sit above the
@@ -216,9 +214,10 @@ changes inside shows a dot.
   Trash… (⌘⌫ in the tree). New files and folders go in the selected
   folder, or the selected file's folder. New, rename and trash can be
   undone with ⌘Z.
-- **Root row menu**: the ⋯ at the right of the project's root row holds
+- **Explorer menu**: the menu icon at the right of the EXPLORER title holds
   New File and New Folder (in the selected folder, or the root when
   nothing is selected), Refresh, Collapse All and Reveal in Finder.
+  Right-click the title to create a file or folder in the project root.
 - **Sticky folders**: as you scroll, the open folders that hold the rows
   at the top stay pinned above them, outermost first, so you can see
   where you are. Click one to scroll back to it; its chevron collapses
@@ -247,13 +246,14 @@ off.
   `.tfvars`, `.hcl`), shell scripts (by extension or `#!` line, and `.env`
   files), Markdown, Dockerfiles, TOML, Python (`.py`, or a `#!` line
   naming python), JavaScript (`.js`, `.mjs`, `.cjs`, `.jsx`, or a `#!`
-  line naming node) and Swift, in ayu's colors (Ayu Light, or Ayu Dark
-  with the Dark theme). Files over 256 KB are colored a moment
+  line naming node) and Swift, in ayu's colors with the Light
+  theme and a muted, warm palette (Ember) with the Dark theme. Files over 256 KB are colored a moment
   after they open; files over 8 MB stay plain.
-- **Tabs**: a dot marks unsaved changes. Drag tabs to reorder them; ⇧⌘[ and
-  ⇧⌘] move between them, ⌘W closes one, ⇧⌘T reopens the last closed tab.
-  The open tabs and the selected one are remembered per project and come
-  back the next time you open it.
+- **Tabs**: a colored dot in place of the close button marks unsaved
+  changes. Drag tabs to reorder them; ⇧⌘[ and ⇧⌘] move between them, ⌘W
+  closes one, ⇧⌘T reopens the last closed tab. The open tabs and the
+  selected one are remembered per project and come back the next time
+  you open it.
 - **Saving** is atomic and keeps the file's encoding (UTF-8, UTF-16 or
   Windows-1252, with or without a byte-order mark), line endings (LF, CRLF
   or CR) and permissions. The status bar shows line and
@@ -307,10 +307,16 @@ off.
   run (no ESLint config, say) shows nothing. SwiftLint works without
   Xcode: Meridian points it at the Command Line Tools. Turn each one off
   in Settings › Tools.
+- **Syntax checks** by the languages' own tools cover what the linters
+  don't: the Swift compiler's parser (SwiftLint only reports style), Bash
+  for shell scripts (not zsh), and Node.js for JavaScript when ESLint
+  isn't installed or has no config. They only parse, never run the file.
+  JSX and TypeScript need ESLint.
 - **Go to Key** (⇧⌘O): a popup listing every key path
   (`spec.template.spec.containers[0].image`) with its value; type to
   narrow it fuzzily, or start with `key:` to match key names only or
-  `value:` to search values. ⌘' and ⇧⌘' step through the problems.
+  `value:` to search values. ⌘' and ⇧⌘' step through the file's problems,
+  then into other open files and those `tofu validate` found problems in.
 - **JSON inspector**: JSON files of 8 MB and more open in an outline
   (expand and collapse, filter keys and values, Copy Path and Copy Value
   in its context menu) instead of the editor, with *Open as Text* up to
@@ -322,21 +328,20 @@ off.
 
 ## Terminal
 
-The terminal sits under the mode in the side pane (⌘J, or ⌃` to jump into it and back) and holds
+The terminal is always under the view in the side pane (⌃` jumps into it and back) and holds
 terminal tabs running your login shell in the project folder: zsh, bash or
 fish, or the shell set in Settings › Terminal, with your own startup
 files, prompt and `PATH`. Colors are ayu's, like the rest of the window,
 and follow the theme in Settings › General (the cursor shape follows Terminal.app's
-default profile); the font is set in Settings › Terminal. It has no
-header, tab row or scroll bar: the shell starts right under the line
-above it, 16 points in. Settings › Terminal › Minimal prompt (on by
-default) replaces your prompt with a single `❯` in the underline colour,
-red after a failed command (zsh and bash; prompt frameworks such as
-Starship keep theirs). ⌘J hides it.
+default profile); the font is set in Settings › Terminal. Under
+its TERMINAL title there is no tab row or scroll bar, only the shell, with
+the prompt your `.zshrc` sets (`PS1`). In zsh, fixed prompt colors such as
+`%F{22}` show in the normal text color, as they ignore the theme; named ones
+such as `%F{red}` stay.
 
 - **Tabs**: ⌘T opens one; the title follows `cd` (or shows the running
-  program, like `vim` or `tofu`). With several tabs, a small "2/3 ▾" in
-  the terminal's top right corner opens a menu of all tabs, with Rename
+  program, like `vim` or `tofu`). With several tabs, a small "2/3 ▾" at
+  the right of the terminal's title opens a menu of all tabs, with Rename
   Tab, Close Tab and New Terminal Tab.
   With the
   terminal focused, ⌘W closes the tab and ⇧⌘[ / ⇧⌘] switch tabs. ⌘K clears
@@ -354,33 +359,40 @@ Starship keep theirs). ⌘J hides it.
   `TERM_PROGRAM` is `Meridian`.
 - Closing a tab, a window or the app while a program runs in a terminal
   asks first. When a shell exits (`exit`, ⌃D), its tab closes; closing
-  the last tab switches the pane back to the file tree, and showing the
-  terminal again starts a new shell. A
+  the last tab starts a new shell in its place. A
   shell that fails before its first prompt keeps its tab with the exit
   status, as does a command Meridian ran for you (SSO login, `tofu init`).
 
 ## Git
 
 The Source Control pane (⌘2, or *Show Source Control* in the branch
-popup) works like VS Code's:
+popup) is a page of text: the branch, then Staged Changes, Changes and
+Recent Commits.
 
-- **Branch line** at the top: the branch, *↑ ahead ↓ behind* and its
-  upstream. Click it for the branch popup. Under it, *Changes*, *History*
-  and *Branches* switch what the pane shows.
-- **Commit box**: a summary (counted to 50 characters, orange past it), an
+- **Branch** at the top: its name and how many commits it is ahead of (and
+  behind) its upstream. Click it for a menu of branches to switch to, *All
+  Branches…* and *New Branch…*.
+- **Commit**: `c` in the pane, ⌥⌘C, or the ✓ that shows when you hover
+  Staged Changes opens a popup: a summary (counted to 50 characters, orange past it), an
   optional description with a guide at column 72, *Amend* (loads the last
   commit's message) and *Commit* (⌘↩, or Return in the summary). Commit
   needs a summary and staged changes. Hooks run; if one fails, its output
   shows at the top of the pane.
-- **Changes** in sections: Merge Conflicts, Staged Changes, Changes and
-  Untracked. Each file shows its status as a coloured letter (M modified,
-  A added, D deleted, R renamed, U untracked, ! conflicted). Hover a row
-  for Open File, Discard and Stage (or Unstage), or a section header for
+- **Changes** in lists: Staged Changes and Changes (new files included),
+  with Merge Conflicts above them when there are any. Each file shows its status as a coloured letter (M modified,
+  A added, D deleted, R renamed, U untracked, ! conflicted) at the right.
+  Hover a row
+  for Open File, Discard and Stage (or Unstage), or a list's heading for
   Stage All, Unstage All and Discard All. Right-click for the same and
   Open Diff and Reveal in Finder. ⌘-click and ⇧-click select several
   files; actions apply to the selection.
-- **Keyboard**: with the list focused, ↑ ↓ move (and show the diff), Space
-  stages or unstages, Return shows the diff, ⌫ discards.
+- **Recent Commits**: the last 15, as `hash: subject`. Click one to review
+  it: the files it changed are listed under it and its detail shows in
+  place of the editor; click a file for its diff. Click the commit again
+  to go back to its detail, then to close it.
+- **Keyboard**: with the pane focused, `j` `k` (or ↑ ↓) move and show a
+  file's diff, Return or `o` opens a file's diff or a commit, `s` stages,
+  `u` unstages, Space does either, ⌫ discards, `c` commits.
 - **Discarding** asks first. New files go to the Trash, not `rm`. Discard
   All asks you to type *discard*.
 - **Diff**: clicking a file shows its diff in place of the editor, with old
@@ -393,7 +405,8 @@ popup) works like VS Code's:
 - **Badges**: the Files tree colours changed files and shows their letter;
   folders with changes inside show a dot.
 
-- **History**: the branch's commits, newest first, 200 at a time as you
+- **History**: *Show History* (the … on Recent Commits, the branch popup or
+  the pane's context menu) lists all the branch's commits, newest first, 200 at a time as you
   scroll (a 100k-commit history opens at once). Filter by *Message*,
   *Author* or *Path*; *Show File History* in the editor's context menu (or
   the pane's) filters to the open file. After a fetch, *Incoming* (to
@@ -403,7 +416,7 @@ popup) works like VS Code's:
   changed files; click a file for its diff against the first parent, Esc
   to go back. Right-click a commit to copy its hash, start a branch there
   or show that author's commits.
-- **Branches**: local branches (the current one checked, with upstream
+- **Branches**: *All Branches…* lists local branches (the current one checked, with upstream
   and ↑ ↓) and each remote's. Filter by name; double-click or Return
   switches (a remote branch is checked out as a local one). With changed
   files, switching asks: *Stash and Switch*, *Bring Changes*, or Cancel.
@@ -423,18 +436,17 @@ Right-click the pane for every Git action.
 
 ## OpenTofu
 
-The OpenTofu tab in the side pane's title row (⌘3) appears in projects
-with `.tf` or `.tofu` files. Meridian plans but never applies: it refuses
+The OpenTofu view (⌘3, or the menu under the side pane's title) works in
+projects with `.tf` or `.tofu` files. Meridian plans but never applies: it refuses
 to run `tofu apply` or `tofu destroy` at all, and the hand-off from a plan
 is a command you copy and run yourself.
 
 - **Roots**: every folder that declares a backend, a provider or module
   calls, or has been initialized, is a root module; folders other roots
-  only call as modules are not. With more than one, the line at the top
-  of the pane picks the root. `[tofu] roots` in `.meridian.toml` replaces
+  only call as modules are not. With more than one, a *Root* line under
+  the profile picks the root. `[tofu] roots` in `.meridian.toml` replaces
   the detection.
-- **Workspaces**: the line under it (`◇ default`) shows the workspace and
-  opens a menu. *View in This Window* reads another workspace through
+- **Workspaces**: the first line (`Workspace: default`) opens a menu. *View in This Window* reads another workspace through
   `TF_WORKSPACE` for Meridian's own commands only: the folder, its
   `.terraform/environment` and your terminals stay as they were, and the
   name turns orange (also in the OpenTofu tab).
@@ -442,7 +454,7 @@ is a command you copy and run yourself.
   since every shell in the folder follows. *New Workspace…* creates one
   (the folder stays on its workspace) and views it; *Delete Workspace…*
   asks you to type the name and never forces.
-- **AWS profile**: beside the workspace, `☁ default` shows the AWS
+- **AWS profile**: under the workspace, `AWS Profile: default` shows the
   profile Meridian's commands use (tofu, and new terminal tabs) and opens
   a menu of the profiles in `~/.aws/config` and `~/.aws/credentials`.
   A profile chosen there is remembered for the project, shows in orange
@@ -452,23 +464,26 @@ is a command you copy and run yourself.
 - **tofu init**: when a root isn't initialized, a provider in the lock
   file or a module isn't installed, or tofu asks for init, a banner offers
   *Run tofu init…*, which asks, then runs it in a terminal tab.
-- **State**: the pane reads `tofu show -json` (Cancel stops it) and shows
-  modules › resources, with each module's resource count and an icon per
-  kind of resource. The filter matches addresses and types, or attributes
-  with `attr=value` (`tags.env=prod`, `ami=` for any value). States are
-  kept per root and workspace until the window closes; the ↻ at the
-  bottom (Reload State) reads it again.
+- **Resources**: the pane reads `tofu show -json` (Cancel stops it) and
+  lists the state as a tree like the Explorer's, under the number of
+  managed resources. Click a caret (or double-click, or → and ←) to expand
+  a module, or a resource for its id, main attributes and provider. To
+  search, use the Power Menu's `%`. States are kept per root
+  and workspace until the window closes; right-click › *Reload State*
+  reads it again.
+- **Outputs**: the root module's outputs as `name: value`; sensitive ones
+  read *‹sensitive›*. Right-click one to copy its value.
 - **Resource inspector**: selecting a resource shows it in the editor
   area: its attributes, dependencies and provider in the JSON inspector,
   and a link to its `resource` block. Sensitive values read
   *‹sensitive›* until you double-click one (or right-click › Reveal
-  Value); filters never match them. The buttons copy the address or the
+  Value); searches never match them. The buttons copy the address or the
   `tofu state show` command, or run that command in a terminal tab.
 - **Validate**: right-click the pane › *Validate*, or Format › Validate
   with a `.tf` file open, runs `tofu validate` in the root. Its errors and
-  warnings mark the editor (gutter and underline) and join the status
-  bar's counts and Problems popup, where a row opens the file at the
-  place. The pane shows *Valid* or the counts. Settings › General ›
+  warnings mark the editor (gutter and underline), join the status bar's
+  counts for the focused file, and are listed for the whole root in the
+  Problems popup, where a row opens the file at the place. The pane shows *Valid* or the counts. Settings › General ›
   OpenTofu can validate after every save of a configuration file.
 - **Format**: *Format…* previews what `tofu fmt -recursive` would change,
   file by file, in the diff view; *Apply Formatting…* asks (Cancel is the
@@ -494,16 +509,16 @@ is a command you copy and run yourself.
 
 | | |
 |---|---|
-| ⌘1 ⌘2 ⌘3 | Side pane: Files, Git, Tofu (again to hide) |
+| ⌘1 ⌘2 ⌘3 ⌘4 | Go to Files, Git, Tofu, the terminal |
 | ⌃⌘S | Show or hide the side pane |
-| ⌘J | Show or hide the terminal |
-| ⌃` | Toggle the terminal (show and focus, or back to the editor) |
+| ⌃` | Move focus to the terminal, or back to the editor |
 | ⌘T | New terminal tab |
 | ⌘K | Clear the terminal |
 | ⌘F | Find: search text in files |
 | ⌥⌘F | Search and replace text in files |
-| ⇧⌘P | Command palette |
-| ⌘P | Search files by name |
+| ⇧⌘P | Power Menu |
+| ⌘P | Search files by name, then text |
+| `:` `/` | Power Menu on that prefix, from the file tree, Git page or state tree |
 | ⇧⌘F | Search text in files |
 | ⌘N ⇧⌘N | New file, new folder (in the selected folder) |
 | ⌘R | Rename the selected file or folder |
@@ -557,7 +572,8 @@ file's default and is remembered per project, along with the layout, in
 ## Tools
 
 Meridian runs `git`, `tofu` and `aws` as subprocesses, and the linters
-(`ruff`, `eslint`, `yamllint`, `swiftlint`, `tflint`) when they are
+(`ruff`, `eslint`, `yamllint`, `swiftlint`, `tflint`) and syntax checks
+(`swiftc`, `node`, `bash`) when they are
 installed. It finds them on your
 login shell's `PATH` (and on the `PATH` of the shell that ran `mrd`), so it
 works the same when opened from Finder or the Dock. Settings › Tools shows
@@ -585,7 +601,7 @@ and the phase plan.
 
 ## Credits
 
-The color scheme and syntax colors are ayu (MIT license, see
+The color scheme and the Light theme's syntax colors are ayu (MIT license, see
 `Resources/Themes/ayu-LICENSE`): Ayu Light from
 [ayu-theme/vscode-ayu](https://github.com/ayu-theme/vscode-ayu) and Ayu Dark
 from [dempfi/ayu](https://github.com/dempfi/ayu).

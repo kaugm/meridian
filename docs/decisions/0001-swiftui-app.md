@@ -43,8 +43,9 @@ embedded terminal, and SwiftPM with no Xcode project.
 
 ## Smoke test (Phase 00)
 
-Debug › Post Test Notification exercises notifications in the
-ad-hoc-signed bundle.
+Debug › Post Test Notification exercised notifications in the
+ad-hoc-signed bundle. The Debug menu has since been removed; a background
+push or plan finishing exercises them now.
 
 - Notifications: _pending: run from `/Applications/Meridian.app` and record
   the alert's outcome here._

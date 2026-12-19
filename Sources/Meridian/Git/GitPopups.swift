@@ -46,13 +46,30 @@ import MeridianGit
                 git.showPane()
             },
             StatusMenuItem(title: "Show History", isEnabled: hasCommits) { git.showHistory() },
-            StatusMenuItem(title: "Commit…", isEnabled: git.stagedCount > 0) { git.focusCommitMessage() },
+            StatusMenuItem(title: "Commit…", isEnabled: git.stagedCount > 0) { git.promptCommit() },
         ]))
         sections.append(StatusMenuSection(items: [
             StatusMenuItem(title: "Switch Branch…", detail: "all branches") { git.showBranches() },
             StatusMenuItem(title: "New Branch…", isEnabled: hasCommits) { git.isCreatingBranch = true },
         ]))
 
+        return sections + choiceSections(git)
+    }
+
+    /// The pane's branch menu (ADR 0040): the branches to switch to, then
+    /// the full list and New Branch.
+    static func switchSections(_ git: GitStore) -> [StatusMenuSection] {
+        let hasCommits = !(git.status?.branch.isUnborn ?? true)
+        return choiceSections(git) + [StatusMenuSection(items: [
+            StatusMenuItem(title: "All Branches…") { git.showBranches() },
+            StatusMenuItem(title: "New Branch…", isEnabled: hasCommits) { git.isCreatingBranch = true },
+        ])]
+    }
+
+    /// The branches to switch to, newest first, and the remote branches
+    /// with no local branch yet.
+    private static func choiceSections(_ git: GitStore) -> [StatusMenuSection] {
+        var sections: [StatusMenuSection] = []
         let local = git.branches.filter { !$0.isRemote }
         if !local.isEmpty {
             // The current branch always shows, even if older than the rest.

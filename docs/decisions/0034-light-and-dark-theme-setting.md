@@ -39,6 +39,10 @@ same author as vscode-ayu).
   them purple). Sublime has no terminal, so the dark ANSI colours stay
   vscode-ayu's. The light column is unchanged.
 
+- **Darker background** (2026-12-18, at the user's request). In dark mode
+  the window's background is `#0a0d12`, the current line `#12161e` and the
+  borders `#181c25`, in place of ayu's `#10141c`, `#161a24` and `#1b1f29`.
+
 ## Consequences
 
 - A user who ran Meridian in dark mode now gets the Light theme until

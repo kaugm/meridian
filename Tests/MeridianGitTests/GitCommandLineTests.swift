@@ -25,4 +25,13 @@ import Testing
         #expect(GitCommandLine("") == nil)
         #expect(GitCommandLine("git") == nil)
     }
+
+    @Test func tellsCommandsFromCommitsToFind() {
+        for text in ["push origin main", "git st", "--version", "cherry-pick abc1234"] {
+            #expect(GitCommandLine.isCommand(text), "\(text)")
+        }
+        for text in ["fix the vpc", "3c176bf", "", "Add the module"] {
+            #expect(!GitCommandLine.isCommand(text), "\(text)")
+        }
+    }
 }

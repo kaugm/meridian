@@ -564,7 +564,7 @@ final class Buffer: Identifiable {
     func close() {
         watcher?.stop()
         watcher = nil
-        // The shared path-and-blame header may still sit in this editor,
+        // The shared path header may still sit in this editor,
         // and the header holds the buffer it shows: detach it and let the
         // view go, or the closed tab's text stays in memory (Phase 13).
         editorView?.headerView = nil

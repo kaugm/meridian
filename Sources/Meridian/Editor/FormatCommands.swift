@@ -151,11 +151,12 @@ extension EditorStore {
     // MARK: Problems
 
     /// Go › Next Problem (Command-') and Previous Problem: the next problem
-    /// after the caret in this file, wrapping around; in a file without
-    /// any, the first problem of the next file that has some.
+    /// after the caret in this file, whatever found it, wrapping around; in
+    /// a file without any, the first problem of another open file, or of
+    /// one the last `tofu validate` complained about.
     func goToProblem(_ step: Int, in problems: ProblemsStore, open: (String, Int, Int) -> Void) {
         guard let buffer = selected else { return }
-        let list = buffer.diagnostics
+        let list = problems.diagnostics(for: buffer.path)
         guard !list.isEmpty else {
             let others = problems.files.filter { $0.path != buffer.path }
             if let file = step > 0 ? others.first : others.last, let first = file.diagnostics.first {

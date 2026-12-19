@@ -90,6 +90,10 @@ final class RunningProcess: @unchecked Sendable {
             // Write off the caller's thread: a large input can fill the pipe
             // buffer until the child reads it.
             let handle = stdinPipe.fileHandleForWriting
+            // A child may exit before reading it all (`bash -n` stops at the
+            // first syntax error). The write must then fail, not raise the
+            // SIGPIPE that would end the app.
+            _ = fcntl(handle.fileDescriptor, F_SETNOSIGPIPE, 1)
             DispatchQueue.global(qos: .userInitiated).async {
                 try? handle.write(contentsOf: input)
                 try? handle.close()

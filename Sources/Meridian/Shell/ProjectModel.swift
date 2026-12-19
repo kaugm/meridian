@@ -72,8 +72,9 @@ final class ProjectModel {
         reloadConfig()
         git.context = { [weak self] in self?.executionContext ?? ExecutionContext() }
         git.runInteractive = { [weak self] command in await self?.terminal.runInteractive(command) ?? 1 }
-        git.isPaneVisible = { [weak self] in self?.showsGitTab ?? false }
+        git.isPaneVisible = { [weak self] in self?.isGitPaneShowing ?? false }
         git.showPane = { [weak self] in self?.show(.git) }
+        git.openPowerMenu = { [weak self] in self?.files.openSearch($0) }
         git.openFile = { [weak self] path in
             self?.git.closeDetail()
             self?.editor.open(path)
@@ -113,14 +114,7 @@ final class ProjectModel {
         wireLint()
         terminal.context = { [weak self] in self?.executionContext ?? ExecutionContext() }
         terminal.showPanel = { [weak self] in self?.showTerminal() }
-        // Closing the last tab hides the terminal; the pane stays with
-        // the file tree rather than hiding, and a pane already hidden
-        // stays hidden.
-        terminal.hidePanel = { [weak self] in
-            guard let self, state.terminalVisible else { return }
-            self.state.terminalVisible = false
-            if !state.sidebarVisible { show(.files) }
-        }
+        terminal.isPanelVisible = { [weak self] in self?.isSidePaneVisible ?? false }
         files.start(
             visibility: FileVisibility(
                 // Dotfiles always show (`.git` and `.DS_Store` never do).
@@ -131,7 +125,6 @@ final class ProjectModel {
             context: { [weak self] in self?.executionContext ?? ExecutionContext() }
         )
         trackOpenTabs()
-        scheduleProblemScan()
     }
 
     // MARK: OpenTofu
@@ -168,9 +161,12 @@ final class ProjectModel {
         tofu.validated = { [weak self] root, byFile in self?.showValidation(of: root, byFile) }
         tofu.showProblems = { [weak self] in
             guard let self else { return }
-            StatusMenuPopup.toggle(from: problems.anchor.view, sections: ProblemsPopup.sections(self))
+            // A validation covers the whole root, so its popup does too.
+            StatusMenuPopup.toggle(from: problems.anchor.view,
+                                   sections: ProblemsPopup.sections(self, includesValidation: true))
         }
         tofu.showPane = { [weak self] in self?.show(.tofu) }
+        tofu.openPowerMenu = { [weak self] in self?.files.openSearch($0) }
         tofu.unsavedFiles = { [weak self] urls in
             guard let self else { return [] }
             return urls.compactMap { url in editor.buffer(for: editor.path(for: url)).flatMap { $0.isDirty ? $0.name : nil } }
@@ -286,156 +282,18 @@ final class ProjectModel {
         if let old = problemPaths[buffer.id], old != buffer.path { problems.remove(old) }
         problemPaths[buffer.id] = buffer.path
         problems.set(buffer.diagnostics, for: buffer.path)
-        if buffer.analysis != nil {
-            // The live check replaces what the scan found on disk.
-            problems.set([], for: buffer.path, from: .scan)
-        } else if editor.buffer(for: buffer.path) == nil {
-            // The tab closed: the file on disk is what counts again.
-            scheduleProblemScan(.folders([FileEntry.parent(of: buffer.path)]))
-        }
     }
 
-    // MARK: Problem scan
-
-    /// The most YAML and JSON files the background scan checks, and the
-    /// largest it reads: the counts are a guide, not a linter run.
-    nonisolated static let scanFileLimit = 2_000
-    nonisolated static let scanSizeLimit = 2 * 1_048_576
-
-    @ObservationIgnored private var scanTask: Task<Void, Never>?
-    /// What the scan is waiting to check, merged across calls.
-    @ObservationIgnored private var pendingScan: ScanScope?
-    /// What the scan found in each file, by its size and date, so a scan
-    /// reads only files that changed since the last one (Phase 13).
-    @ObservationIgnored private var scanCache = FileScanCache<[Diagnostic]>()
-
-    /// What a scan checks: the whole project (opening, the root row's
-    /// Refresh, events FSEvents coalesced), or the files directly inside
-    /// some folders (an ordinary batch of changes).
-    enum ScanScope: Equatable {
-        case project
-        case folders(Set<String>)
-
-        func merged(with other: ScanScope) -> ScanScope {
-            switch (self, other) {
-            case (.folders(let a), .folders(let b)): .folders(a.union(b))
-            default: .project
-            }
-        }
-    }
-
-    /// The work tree changed: re-checks the YAML and JSON files in the
-    /// folders that changed, the config when the project folder did, and
-    /// OpenTofu's roots when the change can touch them.
+    /// The work tree changed: re-reads the config when the project folder
+    /// did, and OpenTofu's roots when the change can touch them.
     private func filesChanged(_ batch: DirectoryWatcher.Batch?) {
         guard let batch, batch.subtrees.isEmpty else {
             reloadConfigIfChanged()
-            scheduleProblemScan(.project)
             tofu.filesChanged(in: nil)
             return
         }
         if batch.directories.contains("") { reloadConfigIfChanged() }
-        scheduleProblemScan(.folders(batch.directories))
         tofu.filesChanged(in: batch.directories)
-    }
-
-    /// Checks YAML and JSON files (those the search index lists, so ignored
-    /// files are left out) off the main actor, and files what it finds as
-    /// `.scan` problems, so the status bar counts the whole project, not
-    /// only open tabs. Called when the window opens and when files change;
-    /// calls while a scan waits or runs merge into one more scan after it.
-    /// Files whose size and date haven't changed aren't read again. State
-    /// files are skipped: they are written by tofu, not by hand, and can
-    /// be large.
-    func scheduleProblemScan(_ scope: ScanScope = .project) {
-        pendingScan = pendingScan.map { $0.merged(with: scope) } ?? scope
-        guard scanTask == nil else { return }
-        scanTask = Task { [weak self] in
-            try? await Task.sleep(for: .milliseconds(500))
-            while !Task.isCancelled, let self, let scope = self.pendingScan {
-                self.pendingScan = nil
-                await self.runScan(scope)
-            }
-            self?.scanTask = nil
-        }
-    }
-
-    /// Whether the scan checks a file with this name.
-    nonisolated private static func isScanned(_ path: String) -> Bool {
-        let lower = path.lowercased()
-        return !lower.hasSuffix(".tfstate") && !lower.hasSuffix(".tfstate.backup")
-            && DataFormat.detect(fileName: (path as NSString).lastPathComponent) != nil
-    }
-
-    /// Checks one file, or reuses what the cache holds for it. Nil when
-    /// the file is gone or not a regular file.
-    nonisolated private static func check(_ path: String, root: URL,
-                                          cache: inout FileScanCache<[Diagnostic]>) -> [Diagnostic]? {
-        let url = root.appending(path: path)
-        guard let signature = FileSignature.of(url) else {
-            cache.remove(path)
-            return nil
-        }
-        if let known = cache.value(for: path, signature: signature) { return known }
-        var diagnostics: [Diagnostic] = []
-        if signature.size <= scanSizeLimit, let format = DataFormat.detect(fileName: url.lastPathComponent),
-           let contents = try? TextFile.read(url) {
-            diagnostics = format.analyze(contents.text).diagnostics
-        }
-        cache.store(diagnostics, for: path, signature: signature)
-        return diagnostics
-    }
-
-    private func runScan(_ scope: ScanScope) async {
-        let root = ref.url
-        var cache = scanCache
-        let open = Set(editor.tabs.compactMap { $0.analysis != nil ? $0.path : nil })
-        switch scope {
-        case .project:
-            let files = await self.files.indexedFiles()
-            guard !Task.isCancelled else { return }
-            let paths = Array(files.lazy.filter(Self.isScanned).prefix(Self.scanFileLimit))
-            let (found, updated) = await Task.detached(priority: .utility) { () -> ([String: [Diagnostic]], FileScanCache<[Diagnostic]>) in
-                var found: [String: [Diagnostic]] = [:]
-                for path in paths {
-                    if Task.isCancelled { break }
-                    if let diagnostics = Self.check(path, root: root, cache: &cache), !diagnostics.isEmpty {
-                        found[path] = diagnostics
-                    }
-                }
-                cache.keep(only: Set(paths))
-                return (found, cache)
-            }.value
-            guard !Task.isCancelled else { return }
-            scanCache = updated
-            problems.replaceScan(found, skipping: open)
-        case .folders(let folders):
-            let visibility = files.scanVisibility
-            let (found, updated) = await Task.detached(priority: .utility) { () -> ([String: [Diagnostic]], FileScanCache<[Diagnostic]>) in
-                var found: [String: [Diagnostic]] = [:]
-                let manager = FileManager.default
-                for folder in folders where folder.isEmpty || visibility.shows(folder) {
-                    if Task.isCancelled { break }
-                    let names = (try? manager.contentsOfDirectory(atPath: root.appending(path: folder).path)) ?? []
-                    var paths = Set(cache.paths(in: folder))
-                    for name in names {
-                        let path = FileEntry.join(folder, name)
-                        if Self.isScanned(path), visibility.shows(path), !visibility.ignored.contains(path) {
-                            paths.insert(path)
-                        }
-                    }
-                    for path in paths {
-                        found[path] = Self.check(path, root: root, cache: &cache) ?? []
-                    }
-                }
-                return (found, cache)
-            }.value
-            guard !Task.isCancelled else { return }
-            scanCache = updated
-            for (path, diagnostics) in found {
-                problems.set(open.contains(path) ? [] : diagnostics, for: path, from: .scan)
-            }
-        }
     }
 
     /// Format › Validate: checks the selected file now, then opens the
@@ -483,8 +341,6 @@ final class ProjectModel {
 
     /// Stops background work (file watchers, recovery) when the window closes.
     func close() {
-        scanTask?.cancel()
-        pendingScan = nil
         files.stop()
         git.stop()
         tofu.stop()
@@ -594,79 +450,68 @@ final class ProjectModel {
 
     // MARK: Layout
 
-    /// Whether the side pane on the right shows: it does while the mode's
-    /// content or the terminal does. With both, the mode's content is on
-    /// top and the terminal under it (ADR 0036).
-    var isSidePaneVisible: Bool {
-        state.sidebarVisible || state.terminalVisible
-    }
+    /// Whether the side pane on the right shows: the current view at its
+    /// top and, always, the terminal under it (ADR 0039).
+    var isSidePaneVisible: Bool { state.sidebarVisible }
 
-    /// Whether the pane's title row has a `git` tab: only while the Git
-    /// pane shows (the status bar's branch, Command-2), so `files` is
-    /// always the first and the file tree is one click away (ADR 0017).
-    var showsGitTab: Bool {
+    /// Whether the Git pane is on screen, which is when its views refresh.
+    private var isGitPaneShowing: Bool {
         state.sidebarVisible && state.sidebarMode == .git
     }
 
-    /// Whether the pane's title row has a `tofu` tab: once `tofu init`
-    /// has run in the project (a `.terraform` folder or lock file), and
-    /// whenever the mode shows (Command-3) so what the pane shows always
-    /// has a tab.
-    var showsTofuTab: Bool {
-        tofu.isInitialized || (state.sidebarVisible && state.sidebarMode == .tofu)
-    }
-
-    /// Shows `mode` at the top of the side pane; the terminal under it
-    /// stays as it is.
+    /// Shows `mode` at the top of the side pane (its title's menu, View ›
+    /// Files, Git, Tofu), bringing the pane back if it is hidden.
     func show(_ mode: ProjectState.SidebarMode) {
         state.sidebarMode = mode
         state.sidebarVisible = true
     }
 
-    /// Shows the terminal at the bottom of the side pane; the mode's
-    /// content above it stays as it is.
+    /// Command-1 to Command-4 and the Power Menu's `:tree`, `:git`,
+    /// `:tofu` and `:term`: shows a view and gives it the keyboard, so its
+    /// own keys work at once (ADR 0041).
+    func go(to mode: ProjectState.SidebarMode) {
+        show(mode)
+        switch mode {
+        case .files: files.focusTree()
+        case .git: git.pageFocusRequest += 1
+        // Not while the state is still loading: the tree would take the
+        // keyboard from whatever is being typed in by then.
+        case .tofu: tofu.wantsTreeFocus = tofu.currentState != nil
+        }
+    }
+
+    func goToTerminal() {
+        showTerminal()
+        terminal.focus()
+    }
+
+    /// A name the Power Menu found: shows it in the tree and, for a file,
+    /// opens it.
+    func revealAndOpen(_ path: String, isDirectory: Bool) {
+        if isDirectory { go(to: .files) } else { editor.open(path) }
+        Task { await files.reveal(path) }
+    }
+
+    /// Makes sure the terminal is on screen, which it is whenever the side
+    /// pane is.
     func showTerminal() {
-        state.terminalVisible = true
+        if !state.sidebarVisible { state.sidebarVisible = true }
     }
 
-    /// View › Files, Git, Tofu (Command-1…3): shows `mode`, or hides it
-    /// when `mode` is already showing, as VS Code's activity bar does.
-    func toggle(_ mode: ProjectState.SidebarMode) {
-        if state.sidebarVisible && state.sidebarMode == mode {
-            state.sidebarVisible = false
-        } else {
-            show(mode)
-        }
-    }
-
-    /// What the pane showed when it was last hidden (the mode's content,
-    /// the terminal), so showing it again brings back the same. Not
-    /// saved: a window that opens with the pane hidden shows the mode.
-    @ObservationIgnored private var hiddenPaneContent: (mode: Bool, terminal: Bool)?
-
-    /// View › Show/Hide Side Pane (Control-Command-S) and the
-    /// `sidebar.right` button at the top right of the pane (or of the
-    /// title bar while the pane is hidden): hides the whole pane, or shows
-    /// it again with what it showed before (ADR 0015).
+    /// View › Show/Hide Side Pane (Control-Command-S) and the pane icon
+    /// at the right end of the status bar: hides the whole pane, terminal
+    /// included, or shows it again as it was. Focus in the terminal moves
+    /// to the editor rather than going away with the pane.
     func togglePane() {
-        if isSidePaneVisible {
-            hiddenPaneContent = (state.sidebarVisible, state.terminalVisible)
-            state.sidebarVisible = false
-            state.terminalVisible = false
-        } else if let hidden = hiddenPaneContent {
-            state.sidebarVisible = hidden.mode
-            state.terminalVisible = hidden.terminal
-        } else {
-            show(state.sidebarMode)
-        }
+        if state.sidebarVisible && terminal.hasFocus { editor.selected?.editorView?.focus() }
+        state.sidebarVisible.toggle()
     }
 
-    /// View › Toggle Terminal (Control-`): shows the terminal and focuses
-    /// it, or, when the terminal already has focus, hides the pane and
-    /// returns to the editor.
+    /// View › Toggle Terminal Focus (Control-`): moves focus to the
+    /// terminal, showing the pane if it is hidden, or from the terminal
+    /// back to the editor. The terminal stays on screen either way.
     func toggleTerminalFocus() {
-        if state.terminalVisible && terminal.hasFocus {
-            state.terminalVisible = false
+        if isSidePaneVisible && terminal.hasFocus {
             editor.selected?.editorView?.focus()
         } else {
             showTerminal()
@@ -683,16 +528,6 @@ final class ProjectModel {
             if !relative.isEmpty { folder = ref.url.appendingPathComponent(relative).path }
         }
         terminal.newShell(in: folder)
-    }
-
-    /// View › Show/Hide Terminal (Command-J): shows the terminal under the
-    /// mode's content, or hides it.
-    func toggleTerminalPane() {
-        if state.terminalVisible {
-            state.terminalVisible = false
-        } else {
-            showTerminal()
-        }
     }
 
     /// Pushes the ignored-files toggle and `[files] exclude` to the tree.

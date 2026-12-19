@@ -54,7 +54,9 @@ state.
 - [x] A malformed `.meridian.toml` shows a banner with the line, and the
       app still works.
 - [ ] A debug action running `git --version` through `Exec` works when the
-      app is launched from Finder (proves PATH capture).
+      app is launched from Finder (proves PATH capture). (The Debug menu was
+      removed on 2026-12-18; the Git pane working after a Finder launch
+      proves the same.)
 
 ## Kickoff prompt
 

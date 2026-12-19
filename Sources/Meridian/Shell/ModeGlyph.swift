@@ -12,14 +12,13 @@ enum ModeGlyph {
     /// OpenTofu's mark: a block of tofu seen corner-on, an isometric cube
     /// with a shaded top.
     case tofu
-    /// The side pane's show/hide button, copied from the "SidebarRight"
-    /// glyph of Claude Code's icon font: a rounded, nearly square window
-    /// outline with a short vertical bar floating inside it near the right
-    /// edge. The bar stops short of the outline, unlike the full divider
-    /// (and list lines) of `sidebar.right`.
-    case panelRight
+    /// The status bar's pane icon while the side pane shows: a small window
+    /// outline with its right part filled.
+    case paneShown
+    /// The same outline, empty, while the side pane is hidden.
+    case paneHidden
     /// A menu button's icon, `align-left`: two left-aligned lines, the
-    /// lower one shorter. Used for the Files root row's menu.
+    /// lower one shorter. Used for the Explorer title's menu.
     case alignLeft
 
     /// The glyph sized to sit beside SF Symbols in a `Label`.
@@ -40,9 +39,13 @@ enum ModeGlyph {
                     TofuGlyphShape()
                         .stroke(style: StrokeStyle(lineWidth: lineWidth, lineCap: .round, lineJoin: .round))
                 }
-            case .panelRight:
-                PanelRightGlyphShape()
-                    .stroke(style: StrokeStyle(lineWidth: lineWidth, lineCap: .round, lineJoin: .round))
+            case .paneShown:
+                ZStack {
+                    PaneFillShape().fill()
+                    PaneOutlineShape().stroke(lineWidth: lineWidth)
+                }
+            case .paneHidden:
+                PaneOutlineShape().stroke(lineWidth: lineWidth)
             case .alignLeft:
                 AlignLeftGlyphShape()
                     .stroke(style: StrokeStyle(lineWidth: lineWidth, lineCap: .round, lineJoin: .round))
@@ -76,23 +79,23 @@ private struct GitGlyphShape: Shape {
     }
 }
 
-/// The outline of `ModeGlyph.panelRight`: a 14 by 12 rounded rectangle
-/// centred on the 16-point grid, and a bar 3.6 points long three-quarters
-/// of the way across, centred vertically: the proportions of Claude Code's
-/// glyph, measured from its icon font, at the size its title bar shows it
-/// (about 16 by 14 points with the stroke).
-private struct PanelRightGlyphShape: Shape {
+/// The outline of `ModeGlyph.paneShown` and `.paneHidden`: a 14 by 12
+/// rounded rectangle centred on the 16-point grid.
+private struct PaneOutlineShape: Shape {
     func path(in rect: CGRect) -> Path {
         let s = min(rect.width, rect.height) / 16
-        func p(_ x: Double, _ y: Double) -> CGPoint {
-            CGPoint(x: rect.minX + x * s, y: rect.minY + y * s)
-        }
-        var path = Path()
-        path.addRoundedRect(in: CGRect(origin: p(1, 2), size: CGSize(width: 14 * s, height: 12 * s)),
-                            cornerSize: CGSize(width: 2.6 * s, height: 2.6 * s), style: .continuous)
-        path.move(to: p(11.5, 6.2))
-        path.addLine(to: p(11.5, 9.8))
-        return path
+        return Path(roundedRect: CGRect(x: rect.minX + s, y: rect.minY + 2 * s, width: 14 * s, height: 12 * s),
+                    cornerRadius: 2 * s)
+    }
+}
+
+/// The filled part of `ModeGlyph.paneShown`: the outline's right 5 points,
+/// where the side pane is in the window.
+private struct PaneFillShape: Shape {
+    func path(in rect: CGRect) -> Path {
+        let s = min(rect.width, rect.height) / 16
+        let side = CGRect(x: rect.minX + 10 * s, y: rect.minY + 2 * s, width: 5 * s, height: 12 * s)
+        return Path(roundedRect: side, cornerRadii: RectangleCornerRadii(bottomTrailing: 2 * s, topTrailing: 2 * s))
     }
 }
 

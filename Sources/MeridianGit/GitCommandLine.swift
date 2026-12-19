@@ -1,6 +1,6 @@
 import MeridianCore
 
-/// A git command typed into the command palette's `#` mode (ADR 0032),
+/// A git command typed into the Power Menu's `#` mode (ADR 0032),
 /// read into what Meridian does with it.
 ///
 /// The everyday commands go to the Source Control pane's own operations,
@@ -22,6 +22,23 @@ public enum GitCommandLine: Equatable, Sendable {
     case push
     /// Any other command: git's arguments, without `git`.
     case run([String])
+
+    /// git's everyday subcommands, as one string like tofu's: a line that
+    /// starts with one is more likely a command than a commit to find.
+    private static let subcommands = Set("""
+        add am apply archive bisect blame branch bundle checkout cherry-pick clean clone commit config describe \
+        diff fetch format-patch fsck gc grep help init log ls-files ls-remote merge mv notes pull push range-diff \
+        rebase reflog remote reset restore revert rev-parse rm shortlog show sparse-checkout stash status submodule \
+        switch tag version worktree
+        """.split(whereSeparator: \.isWhitespace).map(String.init))
+
+    /// Whether `text` starts with `git`, an option or a known subcommand.
+    /// Other text (`fix the vpc`, a hash) is a commit search first, though
+    /// it can still be run: it may be one of the user's aliases.
+    public static func isCommand(_ text: String) -> Bool {
+        guard let first = ShellWords.split(text).first else { return false }
+        return first == "git" || first.hasPrefix("-") || subcommands.contains(first)
+    }
 
     /// Reads `text`, with or without a leading `git`; nil when empty.
     public init?(_ text: String) {

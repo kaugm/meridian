@@ -2,7 +2,8 @@ import Foundation
 import MeridianCore
 
 /// One external linter: how to run it on a file and how to read its report
-/// (ADR 0031).
+/// (ADR 0031). The languages' own syntax checks (`swiftc -parse`,
+/// `node --check`, `bash -n`) are linters here too (ADR 0038).
 ///
 /// Linters that read standard input check the buffer's live text, so they
 /// run while the user types; TFLint reads a whole module from disk, so it
@@ -20,7 +21,7 @@ public struct Linter: Hashable, Identifiable, Sendable {
 
     /// The report format, which picks the parser.
     enum Report: Sendable {
-        case ruff, eslint, yamllint, swiftlint, tflint
+        case ruff, eslint, yamllint, swiftlint, tflint, swiftc, node, bash
     }
 
     public let tool: Tool
@@ -30,6 +31,9 @@ public struct Linter: Hashable, Identifiable, Sendable {
     /// search path: a project's own ESLint knows its plugins and config.
     public let localPaths: [String]
     let report: Report
+    /// The linter this one replaces when that one is missing, off or can't
+    /// run: Node only has something to add when ESLint gives no report.
+    public var standsInFor: Tool? = nil
 
     public var id: String { tool.name }
     /// What the Problems popup shows as a problem's source.
@@ -40,6 +44,9 @@ public struct Linter: Hashable, Identifiable, Sendable {
         case .yamllint: "yamllint"
         case .swiftlint: "SwiftLint"
         case .tflint: "TFLint"
+        case .swiftc: "Swift"
+        case .node: "Node.js"
+        case .bash: "bash"
         }
     }
 
@@ -56,26 +63,58 @@ public struct Linter: Hashable, Identifiable, Sendable {
     public static let tflint = Linter(tool: .tflint, language: .hcl, input: .savedFile,
                                       localPaths: [], report: .tflint)
 
-    public static let all: [Linter] = [.ruff, .eslint, .yamllint, .swiftlint, .tflint]
+    /// SwiftLint reports style, not syntax errors; the compiler's parser does.
+    public static let swiftc = Linter(tool: .swiftc, language: .swift, input: .stdin,
+                                      localPaths: [], report: .swiftc)
+    public static let node = Linter(tool: .node, language: .javascript, input: .stdin,
+                                    localPaths: [], report: .node, standsInFor: .eslint)
+    public static let bash = Linter(tool: .bash, language: .shell, input: .stdin,
+                                    localPaths: [], report: .bash)
+
+    public static let all: [Linter] = [.ruff, .eslint, .yamllint, .swiftlint, .tflint, .swiftc, .node, .bash]
 
     /// The linters for a file in `language`. HCL is only linted in
-    /// configuration files: TFLint checks modules, not `.tfvars` or other HCL.
+    /// configuration files: TFLint checks modules, not `.tfvars` or other
+    /// HCL. Node parses neither JSX nor TypeScript, and bash is no judge of
+    /// zsh files or of `.env` files, which aren't scripts.
     public static func linters(for language: LintLanguage, fileName: String) -> [Linter] {
         all.filter { linter in
             guard linter.language == language else { return false }
-            if linter.report == .tflint {
-                return ["tf", "tofu"].contains((fileName as NSString).pathExtension.lowercased())
+            let name = fileName.lowercased()
+            let pathExtension = (name as NSString).pathExtension
+            switch linter.report {
+            case .tflint:
+                return ["tf", "tofu"].contains(pathExtension)
+            case .node:
+                return ["js", "mjs", "cjs", ""].contains(pathExtension)
+            case .bash:
+                return pathExtension != "zsh" && ![".zshrc", ".zprofile", ".env"].contains(name)
+                    && !name.hasPrefix(".env.")
+            default:
+                return true
             }
-            return true
+        }
+    }
+
+    /// Whether the linter understands `text`, judged by its `#!` line: bash
+    /// can't check a zsh script, nor Node one for Deno or Bun, which may be
+    /// TypeScript.
+    public func accepts(_ text: String) -> Bool {
+        guard text.hasPrefix("#!") else { return true }
+        let firstLine = text.prefix { !$0.isNewline }
+        return switch report {
+        case .bash: !firstLine.contains("zsh")
+        case .node: !firstLine.contains("deno") && !firstLine.contains("bun")
+        default: true
         }
     }
 
     // MARK: Running
 
-    /// The arguments that lint `file`. Exit codes are not used to tell
+    /// The arguments that lint `file`, whose contents are `text`. Exit codes are not used to tell
     /// "found problems" from "failed" (each tool does that differently),
     /// so where a tool can, it is told to exit 0 when it finds problems.
-    public func arguments(for file: URL) -> [String] {
+    public func arguments(for file: URL, text: String = "") -> [String] {
         switch report {
         case .ruff:
             ["check", "--output-format", "json", "--exit-zero", "--force-exclude",
@@ -88,6 +127,31 @@ public struct Linter: Hashable, Identifiable, Sendable {
             ["lint", "--use-stdin", "--reporter", "json", "--quiet"]
         case .tflint:
             ["--format=json", "--force"]
+        case .swiftc:
+            // Without the flag, `/…/` regex literals are errors outside
+            // Swift 6 mode.
+            ["-parse", "-enable-bare-slash-regex", "-diagnostic-style", "llvm", "-"]
+        case .node:
+            // On standard input Node can't tell a module by its name.
+            ["--check"] + (Self.isModule(file, text: text) ? ["--input-type=module"] : []) + ["-"]
+        case .bash:
+            // `-n` parses without running anything. A script's own `shopt -s
+            // extglob` isn't run either, so it is turned on here.
+            ["-O", "extglob", "-n"]
+        }
+    }
+
+    /// Whether a JavaScript file is an ES module: by its extension, or by
+    /// an `import` or `export` at the start of a line.
+    private static func isModule(_ file: URL, text: String) -> Bool {
+        switch file.pathExtension.lowercased() {
+        case "mjs": return true
+        case "cjs": return false
+        default: break
+        }
+        let starts = ["import ", "import{", "import*", "import\"", "import'", "export ", "export{", "export*"]
+        return text.split(whereSeparator: \.isNewline).contains { line in
+            starts.contains { line.hasPrefix($0) }
         }
     }
 
@@ -123,6 +187,9 @@ public struct Linter: Hashable, Identifiable, Sendable {
             case .yamllint: try LintReports.yamllint(stdout, positions, source: source)
             case .swiftlint: try LintReports.swiftlint(stdout, positions, source: source)
             case .tflint: try LintReports.tflint(stdout, positions, source: source, fileName: file.lastPathComponent)
+            case .swiftc: try LintReports.swiftc(stderr, positions, source: source)
+            case .node: try LintReports.node(stderr, positions, source: source)
+            case .bash: try LintReports.bash(stderr, positions, source: source, text: text)
             }
         } catch let error as LintError {
             throw error

@@ -106,7 +106,7 @@ public struct TofuStateQuery: Equatable, Sendable {
 
     /// Whether this looks like a resource type or address rather than text
     /// (`aws_vpc`, `aws_vpc.main`, `module.net.aws_subnet`): used to hint
-    /// at the State scope.
+    /// at the state search.
     public static func looksLikeResource(_ text: String) -> Bool {
         let word = text.trimmingCharacters(in: .whitespaces)
         guard !word.isEmpty, !word.contains(" ") else { return false }
@@ -125,7 +125,29 @@ public struct TofuStateMatch: Hashable, Sendable {
     public let ranges: [Range<Int>]
 }
 
+/// An output the search found, with what to highlight in its address
+/// (`output.vpc_id`).
+public struct TofuOutputMatch: Hashable, Sendable {
+    public let output: TofuStateOutput
+    public let ranges: [Range<Int>]
+}
+
 public enum TofuStateSearch {
+    /// The outputs matching `query`, in name order: every word must be in
+    /// the name, or start the address (`output.vpc`; `output.` alone lists
+    /// them all). Words about attributes match resources only, and values
+    /// are never matched, so a search can't tell what a sensitive one is.
+    public static func outputs(in state: TofuState, query: TofuStateQuery) -> [TofuOutputMatch] {
+        guard !query.terms.isEmpty, query.attributes.isEmpty else { return [] }
+        return state.outputs.compactMap { output in
+            let name = output.name.lowercased()
+            let address = output.address.lowercased()
+            guard query.terms.allSatisfy({ name.contains($0) || address.hasPrefix($0) && $0.contains(".") })
+            else { return nil }
+            return TofuOutputMatch(output: output, ranges: ranges(of: query.terms, in: output.address))
+        }
+    }
+
     /// The resources matching `query`, in state order. `isCancelled` is
     /// polled now and then so a newer query can stop a long search.
     public static func matches(in state: TofuState, query: TofuStateQuery, limit: Int = 10_000,

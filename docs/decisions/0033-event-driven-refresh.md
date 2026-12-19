@@ -38,7 +38,8 @@ responsiveness:
   `stat`), for volumes where FSEvents is unreliable; the root row's
   Refresh covers the rest.
 - **Changes are handled where they happened.**
-  - The problem scan keeps each file's result with its size and
+  - (Removed by [ADR 0038](0038-focused-file-problems-and-syntax-checks.md).)
+    The problem scan keeps each file's result with its size and
     modification date (`FileScanCache`). A batch of changed folders
     re-checks only the YAML and JSON files directly in them; a whole-project
     scan (opening, Refresh, coalesced events) re-reads only files whose

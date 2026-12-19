@@ -5,6 +5,10 @@ palette whose first character picks the mode: commands, git, files, a
 line, the terminal, settings and OpenTofu
 ([ADR 0032](../decisions/0032-command-palette.md)).
 
+The field has since become the Power Menu, a popup in the middle of the
+window ([ADR 0041](../decisions/0041-power-menu.md)); the criteria below
+are worded for it.
+
 **Depends on:** 06, 10, 11 (the Git and OpenTofu operations it runs)
 
 ## Scope
@@ -31,23 +35,36 @@ are actions, palette history, running a `$` line in a chosen tab.
 - [x] View › Command Palette (Shift-Command-P); Command-P, Command-F,
       Shift-Command-F and Search OpenTofu State open their modes.
 - [x] ADR 0032, REQUIREMENTS, ARCHITECTURE and README.
+- [x] The Power Menu (ADR 0041): the centred popup, `:tree` `:term` `:git`
+      `:tofu`, `/old => new`, commit search in `#`, outputs in `%`.
 
 ## Acceptance criteria
 
 - [x] `swift build` has no warnings and `./test.sh` passes.
-- [ ] Shift-Command-P opens the palette on `>`; `> new folder` and Return
+- [ ] Shift-Command-P always opens the menu empty; `> new folder` and Return
       asks for a folder name in the selected folder.
-- [ ] The empty palette lists the prefixes; clicking one fills it in.
+- [ ] The empty menu lists the prefixes; clicking one fills it in.
 - [ ] `# add .` stages everything; `# commit -m some message` commits it
       and the Source Control pane shows the commit; `# log --oneline -5`
       opens a terminal tab with the log.
-- [ ] `/envs/prod/main` filters the tree by path; Return opens the first
+- [ ] `/envs/prod/main` lists the file by its path; Return opens the first
       file.
 - [ ] `:42:7` and Return moves the caret to line 42, column 7.
 - [ ] `$ ls` runs in the terminal at its prompt, or a new tab, and shows
       the terminal; `$ cd x && tofu apply` is refused with the reason.
 - [ ] `~ wrap` toggles Wrap Lines; `~` lists Open Settings….
 - [ ] `% plan` opens the Plan sheet; `% state list` runs in a terminal
-      tab in the root's folder; `% aws_vpc.main` lists state matches in
-      the Explorer and Return inspects the first; `% apply` is refused.
+      tab in the root's folder; `% aws_vpc.main` lists state matches
+      and Return inspects the first; `% apply` is refused.
 - [ ] Command-F with `/vpc` typed switches to a text search for `vpc`.
+- [x] `:git`, `:tofu` and `:term` and Return go to the view; `:term`
+      gives the terminal the keyboard.
+- [ ] `:` and `/` open the menu from the file tree, the Git page and the
+      state tree, and are typed as text in the editor and the terminal.
+- [x] `/authToken => sessionToken`: Return replaces the chosen line and
+      moves on, Shift-Return its file, Option-Return the rest after y or
+      n; an open tab changes unsaved.
+- [x] `#` finds a commit by part of its message and by the start of its
+      hash, and Return shows it.
+- [x] `%` finds resources and outputs; a sensitive output reads
+      *sensitive*.

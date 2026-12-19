@@ -7,7 +7,7 @@ import SwiftUI
 /// with its conflict banner. Its tabs are in the title bar (`TitleBar`) and
 /// its caret position and file format menus in the window's status bar
 /// (`StatusBar`); above the first line, scrolling with the text, the
-/// file's path and who last edited the caret's line (`BlameHeader`).
+/// file's path (`FilePathHeader`).
 struct EditorArea: View {
     let project: ProjectModel
     let settings: AppSettings
@@ -104,8 +104,7 @@ private struct BufferContent: View {
                     Divider()
                 }
                 EditorHost(buffer: buffer, configuration: buffer.configuration,
-                           header: BlameHeader(buffer: buffer, git: project.git, context: project.executionContext,
-                                               showsBlame: project.git.isRepository && !buffer.isLargeFile),
+                           header: FilePathHeader(buffer: buffer),
                            wantsFocus: project.editor.pendingFocus == buffer.id) {
                     project.editor.pendingFocus = nil
                 }
@@ -232,24 +231,24 @@ private struct RecoveryBanner: View {
 /// themselves belong to the buffers; this container only swaps which one
 /// it shows, so a tab switch keeps everything about the other tabs.
 ///
-/// It also hosts `header` (the path and blame line) as the shown editor's
+/// It also hosts `header` (the file's path) as the shown editor's
 /// `headerView`, so it scrolls with the text. One hosting view moves from
 /// editor to editor; the editor it leaves drops its header and the room
 /// it kept for it.
 private struct EditorHost: NSViewRepresentable {
     let buffer: Buffer
     let configuration: EditorConfiguration
-    let header: BlameHeader
+    let header: FilePathHeader
     /// Opening a tab (rather than previewing it) puts focus in the editor.
     let wantsFocus: Bool
     let focused: () -> Void
 
     /// The header's hosting view and the editor it is in.
     @MainActor final class Coordinator {
-        let header: NSHostingView<BlameHeader>
+        let header: NSHostingView<FilePathHeader>
         weak var editor: CodeEditorView?
 
-        init(header: BlameHeader) {
+        init(header: FilePathHeader) {
             self.header = NSHostingView(rootView: header)
             // The editor sets its frame from its fitting size, which needs
             // the intrinsic size; without it the height came out near zero

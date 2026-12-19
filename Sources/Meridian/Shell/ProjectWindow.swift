@@ -35,39 +35,39 @@ struct ProjectWindow: View {
     }
 }
 
-/// The window's layout (REQUIREMENTS, Window layout; ADR 0007, ADR 0036):
-/// the editor column (its tabs in the title bar, then the editor) beside
-/// the single side pane on the right, then the status bar. The pane reads
-/// as part of the same canvas: the editor's background, a one-point
-/// hairline between them (the draggable divider, ADR 0012), and a title
-/// row as high as the title bar with the same line under it, so the two
-/// lines run across the window as one. The pane's width lives in
-/// `ProjectState`, so it comes back on relaunch.
+/// The window's layout (REQUIREMENTS, Window layout; ADR 0007, ADR 0037):
+/// the title bar with the editor's tabs across the whole window, under it
+/// the editor beside the single side pane on the right, then the status
+/// bar. The pane reads as part of the same canvas: the editor's background
+/// and a one-point hairline between them (the draggable divider, ADR
+/// 0012). The pane's width lives in `ProjectState`, so it comes back on
+/// relaunch.
 private struct ProjectWorkspace: View {
     @Bindable var project: ProjectModel
     let app: AppModel
+    @Environment(\.openSettings) private var openSettings
 
     /// The editor keeps at least this much width when the pane grows.
     private static let minEditorWidth: Double = 280
 
     var body: some View {
         GeometryReader { outer in
+            let range = Self.paneRange(total: outer.size.width)
+            let paneWidth = project.state.paneWidth.clamped(to: range)
             VStack(spacing: 0) {
-                GeometryReader { geometry in
-                    let range = Self.paneRange(total: geometry.size.width)
-                    HStack(spacing: 0) {
-                        editorColumn(systemHeight: outer.safeAreaInsets.top)
-                            .frame(maxWidth: .infinity, maxHeight: .infinity)
-                            .layoutPriority(1)
-                        if project.isSidePaneVisible {
-                            PaneSeparator(width: $project.state.paneWidth, range: range,
-                                          resizes: .trailing, label: "Side pane divider")
-                            SidePane(project: project, app: app)
-                                .frame(width: project.state.paneWidth.clamped(to: range))
-                        }
+                TitleBar(project: project, app: app, systemHeight: outer.safeAreaInsets.top)
+                HStack(spacing: 0) {
+                    editorColumn
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        .layoutPriority(1)
+                    if project.isSidePaneVisible {
+                        PaneSeparator(width: $project.state.paneWidth, range: range,
+                                      resizes: .trailing, label: "Side pane divider")
+                        SidePane(project: project, app: app)
+                            .frame(width: paneWidth)
                     }
                 }
-                Hairline()
+                Hairline(widthFraction: PaneStyle.windowSeparatorFraction)
                 StatusBar(project: project, app: app)
             }
             .ignoresSafeArea(.container, edges: .top)
@@ -81,6 +81,14 @@ private struct ProjectWorkspace: View {
         // the status bar popups' look rather than a sheet.
         .onChange(of: project.tofu.isPlanSheetPresented) { _, shown in
             TofuPlanPopup.update(shown: shown, project: project)
+        }
+        // The Power Menu, in the middle of the window (ADR 0041).
+        .onChange(of: project.files.isSearchOpen) { _, shown in
+            PowerMenu.update(shown: shown, project: project, app: app) { openSettings() }
+        }
+        // The commit message, in the same kind of popup (ADR 0040).
+        .onChange(of: project.git.isCommitPromptPresented) { _, shown in
+            CommitPopup.update(shown: shown, git: project.git)
         }
         .onChange(of: project.editor.hasUnsavedChanges, initial: true) { _, dirty in
             // The dot in the close button, as in document apps.
@@ -96,15 +104,9 @@ private struct ProjectWorkspace: View {
         }
     }
 
-    /// The editor's tabs (after the traffic lights) with the line under
-    /// them drawn by the title bar itself, the configuration banner if any,
-    /// and the editor.
-    private func editorColumn(systemHeight: CGFloat) -> some View {
+    /// The configuration banner if any, and the editor.
+    private var editorColumn: some View {
         VStack(spacing: 0) {
-            TitleBar(project: project, app: app, systemHeight: systemHeight)
-                // Above the editor, so the search's replace row can hang
-                // over it (ADR 0027).
-                .zIndex(1)
             if !project.configProblems.isEmpty && !project.configBannerDismissed {
                 ConfigBanner(project: project)
                 Hairline()
@@ -126,50 +128,46 @@ private struct ProjectWorkspace: View {
 }
 
 /// A one-point horizontal line between stacked regions: the separator
-/// colour by default, `PaneStyle.divider` under the title bar.
+/// colour by default, `PaneStyle.divider` under the title bar. With a
+/// `widthFraction` under 1 the line is that share of the width it is given,
+/// centred, so it stops short of both edges (ADR 0042).
 struct Hairline: View {
     var color = PaneStyle.separator
+    var widthFraction: CGFloat = 1
 
     var body: some View {
         color.frame(height: 1)
+            .scaleEffect(x: widthFraction, y: 1)
     }
 }
 
 // MARK: - Side pane
 
 /// The one pane beside the editor, on the right (ADR 0036): its title row,
-/// level with the editor's tabs, over the current mode's content (Files,
+/// just under the title bar (ADR 0037), over the current view (Explorer,
 /// Git or OpenTofu) and, under a one-point line that drags to resize them,
-/// the terminal. Either can be hidden, and the other then fills the pane.
+/// the terminal, which always shows while the pane does (ADR 0039).
 private struct SidePane: View {
     @Bindable var project: ProjectModel
     let app: AppModel
 
-    /// Neither half gets shorter than this while both show.
-    private static let minHalfHeight: CGFloat = 80
+    /// Neither half gets shorter than this; the terminal's includes its
+    /// title row.
+    private static let minHalfHeight: CGFloat = 120
 
     var body: some View {
         VStack(spacing: 0) {
             PaneHeader(project: project, app: app)
-                .frame(height: TitleBar.height)
             GeometryReader { geometry in
-                let showsMode = project.state.sidebarVisible
-                let showsTerminal = project.state.terminalVisible
+                let total = max(0, geometry.size.height - 1)
+                let range = Self.fractionRange(total: total)
+                let terminalHeight = (total * project.state.terminalFraction.clamped(to: range)).rounded()
                 VStack(spacing: 0) {
-                    if showsMode && showsTerminal {
-                        let total = max(0, geometry.size.height - 1)
-                        let range = Self.fractionRange(total: total)
-                        let terminalHeight = (total * project.state.terminalFraction.clamped(to: range)).rounded()
-                        modeContent
-                            .frame(height: total - terminalHeight)
-                        PaneSplitter(fraction: $project.state.terminalFraction, total: total, range: range)
-                        terminal
-                            .frame(height: terminalHeight)
-                    } else if showsMode {
-                        modeContent
-                    } else if showsTerminal {
-                        terminal
-                    }
+                    modeContent
+                        .frame(height: total - terminalHeight)
+                    PaneSplitter(fraction: $project.state.terminalFraction, total: total, range: range)
+                    terminal
+                        .frame(height: terminalHeight)
                 }
             }
         }
@@ -193,6 +191,8 @@ private struct SidePane: View {
             case .tofu: TofuPane(project: project, app: app)
             }
         }
+        .padding(.horizontal, PaneStyle.paneInset)
+        .padding(.vertical, PaneStyle.paneVerticalInset)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .clipped()
     }
@@ -207,95 +207,64 @@ private struct SidePane: View {
     }
 }
 
-/// The side pane's title row (ADR 0036): as high as the title bar, with
-/// the same faint line under it, so the two read as one bar across the
-/// window. Its tabs are the views the top of the pane can show, as plain
-/// lowercase monospaced names (`files`, then `git` while the Git pane
-/// shows, then `tofu` in OpenTofu projects; ADR 0017), the showing one
-/// underlined in `PaneStyle.tabHighlight` like the focused editor tab. At
-/// the far right is only the panel button that hides the whole pane. The
-/// empty space drags the window, like the rest of the title bar.
+/// The side pane's title row, under the title bar (ADR 0037): the showing
+/// view's name in capitals and a caret. Clicking it opens a menu of the
+/// three views right under it, the showing one checked (ADR 0039). Over
+/// the Explorer its right end holds the tree's menu button (ADR 0040).
 private struct PaneHeader: View {
     let project: ProjectModel
     let app: AppModel
 
-    private var context: ActionContext { ActionContext(app: app, project: project) }
-
-    var body: some View {
-        let shown = project.state.sidebarVisible ? project.state.sidebarMode : nil
-        HStack(spacing: 2) {
-            PaneTab(mode: .files, isSelected: shown == .files) { project.show(.files) }
-            if project.showsGitTab {
-                PaneTab(mode: .git, isSelected: shown == .git) { project.show(.git) }
-            }
-            if project.showsTofuTab {
-                PaneTab(mode: .tofu, isSelected: shown == .tofu,
-                        detail: project.executionContext.tofuWorkspace) { project.show(.tofu) }
-            }
-            // Only the empty space drags the window: a drag area under the
-            // tabs would take their clicks (`TitleBarBackground`).
-            TitleBarBackground(window: project.window)
-                .frame(minWidth: 8, maxWidth: .infinity, maxHeight: .infinity)
-            ActionButton(MeridianCommands.togglePane, context, iconSize: TitleBar.iconSize)
-                .buttonStyle(.borderless)
-                .foregroundStyle(TitleBar.iconColor)
-        }
-        // The first name lines up with the tree's chevrons.
-        .padding(.leading, 6)
-        .padding(.trailing, TitleBar.controlsPadding)
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-        // Behind the tabs, so the showing tab's underline covers its stretch.
-        .background(alignment: .bottom) { Hairline(color: PaneStyle.divider) }
-        .background(PaneStyle.background)
-    }
-}
-
-/// A view's tab in the pane's title row: its name in lowercase SF Mono,
-/// primary and underlined while it shows, secondary otherwise. Clicking it
-/// shows the view; clicking it while it shows does nothing, so the pane
-/// never changes under the pointer.
-private struct PaneTab: View {
-    let mode: ProjectState.SidebarMode
-    let isSelected: Bool
-    /// Shown after the name in orange: the OpenTofu workspace the window
-    /// views through `TF_WORKSPACE` (ADR 0004), since terminals opened
+    /// The OpenTofu workspace the window views through `TF_WORKSPACE` (ADR
+    /// 0004), shown in orange while that view shows, since terminals opened
     /// earlier may be on another (ADR 0016).
-    var detail: String? = nil
-    let select: () -> Void
-
-    private var helpText: String {
-        let name = isSelected ? mode.paneTitle : "Show \(mode.paneTitle)"
-        guard let detail else { return name }
-        return "\(name). Viewing workspace \(detail) in this window (TF_WORKSPACE)."
+    private var workspace: String? {
+        project.state.sidebarMode == .tofu ? project.executionContext.tofuWorkspace : nil
     }
 
     var body: some View {
-        Button(action: select) {
-            HStack(spacing: 5) {
-                Text(mode.rawValue)
-                    .lineLimit(1)
-                    .foregroundStyle(isSelected ? .primary : .secondary)
-                if let detail {
-                    Text("· \(detail)")
+        let mode = project.state.sidebarMode
+        PaneTitleRow {
+            StatusMenuButton(sections: sections, dropsDown: true) {
+                HStack(spacing: 6) {
+                    Text(mode.paneTitle.uppercased())
+                        .fontWeight(.semibold)
                         .lineLimit(1)
-                        .truncationMode(.middle)
-                        .foregroundStyle(.orange)
+                    PaneCaret()
                 }
+                .frame(height: 22)
+                .contentShape(Rectangle())
             }
-            .font(PaneStyle.chromeFont(size: TitleBar.itemFontSize))
-            .padding(.horizontal, 8)
-            .frame(maxHeight: .infinity)
-            .overlay(alignment: .bottom) {
-                if isSelected {
-                    PaneStyle.tabHighlight.frame(height: 1)
-                }
+            .buttonStyle(.plain)
+            .help("Switch View")
+            .accessibilityLabel("\(mode.paneTitle) view")
+            .accessibilityHint("Shows the list of views")
+            .accessibilityAddTraits(.isHeader)
+            if let workspace {
+                Text(workspace)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+                    .foregroundStyle(.orange)
+                    .help("Viewing workspace \(workspace) in this window (TF_WORKSPACE).")
             }
-            .contentShape(Rectangle())
+            Spacer(minLength: 0)
+            if mode == .files {
+                ExplorerMenuButton(context: ActionContext(app: app, project: project))
+            }
         }
-        .buttonStyle(.plain)
-        .help(helpText)
-        .accessibilityLabel(mode.paneTitle)
-        .accessibilityAddTraits(isSelected ? [.isHeader, .isSelected] : .isHeader)
+        .popupContextMenu {
+            mode == .files ? ExplorerMenu.root(ActionContext(app: app, project: project)) : []
+        }
+    }
+
+    /// The three views, always all listed; a view that has nothing to show
+    /// (no repository, no OpenTofu) says so itself.
+    private func sections() -> [StatusMenuSection] {
+        [StatusMenuSection(items: ProjectState.SidebarMode.allCases.map { mode in
+            StatusMenuItem(title: mode.paneTitle, isChecked: mode == project.state.sidebarMode) {
+                project.show(mode)
+            }
+        })]
     }
 }
 

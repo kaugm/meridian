@@ -22,7 +22,6 @@ import Testing
         var state = ProjectState(path: path)
         state.sidebarMode = .tofu
         state.sidebarVisible = false
-        state.terminalVisible = true
         state.paneWidth = 333
         state.terminalFraction = 0.55
         state.awsProfile = "dev"
@@ -68,22 +67,17 @@ import Testing
         #expect(state.sidebarVisible)
     }
 
-    @Test func bottomPanelVisibilityCarriesOverToTerminal() throws {
-        let json = #"{"path":"/p","bottomPanelVisible":true,"bottomPanelHeight":150}"#
-        let state = try JSONDecoder().decode(ProjectState.self, from: Data(json.utf8))
-        #expect(state.terminalVisible)
-        #expect(state.sidebarVisible)
-        #expect(state.paneWidth == ProjectState.defaultPaneWidth)
-    }
-
-    /// The mode's content and the terminal share the pane (ADR 0036).
-    @Test func terminalAndModeShowTogether() throws {
-        let json = #"{"path":"/p","sidebarVisible":true,"terminalVisible":true,"terminalFraction":0.3}"#
-        let state = try JSONDecoder().decode(ProjectState.self, from: Data(json.utf8))
-        #expect(state.terminalVisible)
-        #expect(state.sidebarVisible)
-        #expect(state.terminalFraction == 0.3)
-        #expect(ProjectState(path: "/p", terminalVisible: true).sidebarVisible)
+    /// The terminal always shows with the pane (ADR 0039): a window saved
+    /// with the terminal alone opens with the pane showing, one saved with
+    /// both hidden stays hidden.
+    @Test func terminalAloneKeepsThePaneShowing() throws {
+        func visible(_ json: String) throws -> Bool {
+            try JSONDecoder().decode(ProjectState.self, from: Data(json.utf8)).sidebarVisible
+        }
+        #expect(try visible(#"{"path":"/p","sidebarVisible":false,"terminalVisible":true}"#))
+        #expect(try visible(#"{"path":"/p","sidebarVisible":true,"terminalVisible":false}"#))
+        #expect(try !visible(#"{"path":"/p","sidebarVisible":false,"terminalVisible":false}"#))
+        #expect(try !visible(#"{"path":"/p","sidebarVisible":false}"#))
     }
 
     @Test func terminalFractionIsClamped() throws {

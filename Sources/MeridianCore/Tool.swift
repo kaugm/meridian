@@ -71,8 +71,30 @@ public struct Tool: Hashable, Identifiable, Sendable {
         versionArguments: ["--version"]
     )
 
-    /// The linters, in the order Settings › Tools lists them.
-    public static let linters: [Tool] = [.ruff, .eslint, .yamllint, .swiftlint, .tflint]
+    // Syntax checks by the languages' own tools (ADR 0038), for what no
+    // linter above reports. They only parse; none runs the file.
+
+    public static let swiftc = Tool(
+        name: "swiftc",
+        displayName: "Swift compiler (Swift syntax)",
+        installHint: "Run xcode-select --install.",
+        versionArguments: ["--version"]
+    )
+    public static let node = Tool(
+        name: "node",
+        displayName: "Node.js (JavaScript syntax, without ESLint)",
+        installHint: "Run brew install node.",
+        versionArguments: ["--version"]
+    )
+    public static let bash = Tool(
+        name: "bash",
+        displayName: "Bash (shell syntax)",
+        installHint: "macOS includes it at /bin/bash.",
+        versionArguments: ["--version"]
+    )
+
+    /// The linters and syntax checks, in the order Settings › Tools lists them.
+    public static let linters: [Tool] = [.ruff, .eslint, .yamllint, .swiftlint, .tflint, .swiftc, .node, .bash]
 
     /// Every tool, in the order Settings › Tools lists them.
     public static let all: [Tool] = [.git, .tofu, .aws] + linters

@@ -1,6 +1,8 @@
 # ADR 0032: The search field becomes a command palette
 
-**Status:** Accepted (2026-12-15). Replaces the Files | Text | State
+**Status:** Accepted (2026-12-15); the field and the list under it are
+replaced by the popup of [ADR 0041](0041-power-menu.md), which keeps the
+prefixes. Replaces the Files | Text | State
 scope switch of [ADR 0015](0015-pane-switcher-search-and-tofu-item.md)
 and [ADR 0028](0028-opentofu-workspaces-and-state.md) with prefixes, and
 reverses REQUIREMENTS' "no command palette". The file-type words of

@@ -3,6 +3,14 @@ import Testing
 @testable import MeridianTofu
 
 @Suite struct TofuCommandLineTests {
+    @Test func outputCommandsAlsoSearchOutputs() {
+        #expect(TofuCommandLine("aws_vpc")?.stateQuery == "aws_vpc")
+        #expect(TofuCommandLine("output")?.stateQuery == "output.")
+        #expect(TofuCommandLine("output vpc_id")?.stateQuery == "output.vpc_id")
+        #expect(TofuCommandLine("output -json")?.stateQuery == nil)
+        #expect(TofuCommandLine("plan")?.stateQuery == nil)
+    }
+
     @Test func bareCommandsOpenTheirViews() {
         #expect(TofuCommandLine("plan") == .plan)
         #expect(TofuCommandLine("tofu validate") == .validate)

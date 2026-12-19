@@ -69,8 +69,9 @@ public enum FileOperations {
     }
 }
 
-/// Every file and folder path in a project, for the search field, which
-/// searches the whole project rather than only the folders expanded so far.
+/// Every file and folder path in a project, for the Power Menu's
+/// searches, which cover the whole project rather than only the folders
+/// expanded so far.
 public struct FileIndex: Sendable {
     /// Relative paths of files.
     public let files: [String]

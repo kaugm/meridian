@@ -127,12 +127,6 @@ private struct TerminalSettings: View {
                 MonospacedFontPicker(title: "Font", selection: $settings.terminalFontName)
                 FontSizeStepper(size: $settings.terminalFontSize)
             }
-            Section {
-                Toggle("Minimal prompt", isOn: $settings.terminalMinimalPrompt)
-            } footer: {
-                Text("Shows a single ❯ in the accent colour in place of your shell's prompt (zsh and bash). Applies to new terminal tabs.")
-                    .settingsFootnote()
-            }
             RestoreDefaultsRow { settings.resetTerminal() }
         }
         .formStyle(.grouped)

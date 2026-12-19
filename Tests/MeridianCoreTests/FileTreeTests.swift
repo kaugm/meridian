@@ -244,24 +244,6 @@ import Testing
         #expect(rows.map(\.path) == ["infra", "infra/.terraform.lock.hcl", "infra/main.tf"])
         #expect(rows.map(\.isIgnored) == [false, true, false])
     }
-
-    @Test func filteredRowsShowAncestorsInTreeOrder() {
-        let rows = FileTree.filteredRows(
-            matches: ["envs/prod/main.tf": [0], "main.tf": [0], "envs/prod": [0]],
-            folders: ["envs", "envs/prod"]
-        )
-        #expect(rows.map(\.path) == ["envs", "envs/prod", "envs/prod/main.tf", "main.tf"])
-        #expect(rows.map(\.depth) == [0, 1, 2, 0])
-        #expect(rows[0].isDirectory && rows[0].isExpanded && rows[0].matches.isEmpty)
-        #expect(rows[2].matches == [0])
-    }
-
-    @Test func filteredRowsDimIgnoredMatches() {
-        let rows = FileTree.filteredRows(matches: ["infra/main.tf": [5], "infra/admin.auto.tfvars": [10]],
-                                         folders: [], ignored: ["infra/admin.auto.tfvars"])
-        #expect(rows.map(\.path) == ["infra", "infra/admin.auto.tfvars", "infra/main.tf"])
-        #expect(rows.map(\.isIgnored) == [false, true, false])
-    }
 }
 
 @Suite struct FileOperationsTests {

@@ -39,6 +39,8 @@ struct FileTreeActions {
     var selectParent: () -> Void
     /// Command-Delete: move to the Trash, after confirming.
     var trash: (String) -> Void
+    /// `:` or `/`, as in Vim: opens the Power Menu on that mode.
+    var openPowerMenu: (PaletteMode) -> Void
     /// The context menu for a path ("" for empty space: the project root).
     var menu: (String) -> [FileMenuItem]
 }
@@ -60,8 +62,8 @@ struct FileTreeTable: NSViewRepresentable {
     let favorites: Set<String>
     /// Git status per path, with folders rolled up (`GitBadges`).
     var gitBadges = GitBadges.empty
-    /// Changes when the table should become first responder.
-    var focusRequest = 0
+    /// Set when the table should take the keyboard; it clears it.
+    @Binding var wantsFocus: Bool
     let actions: FileTreeActions
 
     func makeCoordinator() -> Coordinator {
@@ -108,7 +110,6 @@ struct FileTreeTable: NSViewRepresentable {
         context.coordinator.observe(scroll)
 
         context.coordinator.table = table
-        context.coordinator.focusRequest = focusRequest
         context.coordinator.update(self)
         return scroll
     }
@@ -144,9 +145,6 @@ struct FileTreeTable: NSViewRepresentable {
         private var applyingSelection = false
         /// Keeps menu actions alive while the menu is open.
         private var menuTargets: [MenuTarget] = []
-        /// The last focus request handled. Starts at the view's, so a
-        /// table made after a request (a mode switch) doesn't act on it.
-        var focusRequest = 0
 
         /// Brings the table up to date with `view`, touching only the rows
         /// that changed.
@@ -194,12 +192,17 @@ struct FileTreeTable: NSViewRepresentable {
             }
             syncSelection(view.selection)
             updateSticky()
-            if focusRequest != view.focusRequest {
-                focusRequest = view.focusRequest
-                if table.selectedRow < 0 && !rows.isEmpty {
-                    table.selectRowIndexes([0], byExtendingSelection: false)
+            if view.wantsFocus {
+                // Later, as a table just made isn't in its window yet.
+                let wantsFocus = view.$wantsFocus
+                DispatchQueue.main.async { [weak self, weak table] in
+                    guard wantsFocus.wrappedValue, let self, let table, let window = table.window else { return }
+                    wantsFocus.wrappedValue = false
+                    if table.selectedRow < 0 && !self.rows.isEmpty {
+                        table.selectRowIndexes([0], byExtendingSelection: false)
+                    }
+                    window.makeFirstResponder(table)
                 }
-                table.window?.makeFirstResponder(table)
             }
         }
 
@@ -394,6 +397,10 @@ struct FileTreeTable: NSViewRepresentable {
 
         func handleKey(_ event: NSEvent, in table: FileTableView) -> Bool {
             guard let actions else { return false }
+            if let mode = PowerMenu.mode(for: event) {
+                actions.openPowerMenu(mode)
+                return true
+            }
             let selected = table.selectedRow >= 0 && table.selectedRow < rows.count ? rows[table.selectedRow] : nil
             let command = event.modifierFlags.contains(.command)
             switch event.keyCode {
@@ -623,8 +630,7 @@ final class FileTableView: NSTableView, @MainActor QLPreviewPanelDataSource {
 }
 
 /// One tree row (ADR 0036): disclosure chevron and folder icon for a
-/// folder, the name alone for a file (no file type icons), with filter
-/// matches highlighted, small badges, a file's size and, at the right
+/// folder, the name alone for a file (no file type icons), small badges, a file's size and, at the right
 /// edge, the git status letter in dim grey. Names are muted except the
 /// active row's, which is in the full text colour. Depth shows by
 /// indentation, with a faint one-point guide line per level.
@@ -818,29 +824,15 @@ final class FileCellView: NSTableCellView {
         return style
     }()
 
-    /// The name, muted unless the row is the active one, with the
-    /// filter's matched characters bold (and tinted, unless the row is
-    /// highlighted). Git status shows only as the letter at the row's end,
+    /// The name, muted unless the row is the active one. Git status shows only as the letter at the row's end,
     /// not in the name's colour (ADR 0036).
     private static func title(_ row: FileRow, emphasized: Bool, isActive: Bool) -> NSAttributedString {
         let font = PaneStyle.chromeNSFont(size: 12)
         let color: NSColor = emphasized ? .alternateSelectedControlTextColor
                                         : isActive ? .labelColor : .secondaryLabelColor
-        let text = NSMutableAttributedString(string: row.name, attributes: [
+        return NSAttributedString(string: row.name, attributes: [
             .font: font, .foregroundColor: color, .paragraphStyle: paragraph,
         ])
-        guard !row.matches.isEmpty else { return text }
-        let matched = Set(row.matches)
-        var offset = 0
-        for index in row.name.indices {
-            if matched.contains(offset) {
-                let range = NSRange(index..<row.name.index(after: index), in: row.name)
-                text.addAttributes([.font: PaneStyle.chromeNSFont(size: 12, weight: .bold),
-                                    .foregroundColor: emphasized ? color : PaneStyle.accentColor], range: range)
-            }
-            offset += 1
-        }
-        return text
     }
 }
 

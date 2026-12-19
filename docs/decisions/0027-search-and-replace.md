@@ -1,6 +1,7 @@
 # ADR 0027: Replace in the search field, and Command-F
 
-**Status:** Accepted (2026-12-14). Adds to the search field of
+**Status:** Accepted (2026-12-14); the replace row is replaced by
+`/old => new` in [ADR 0041](0041-power-menu.md). Adds to the search field of
 [ADR 0015](0015-pane-switcher-search-and-tofu-item.md) and
 [ADR 0023](0023-file-type-search.md); replaces the native find bar as
 the editor's Find.

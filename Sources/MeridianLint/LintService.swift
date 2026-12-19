@@ -55,7 +55,7 @@ public actor LintService {
         )
         let result: ExecResult
         do {
-            result = try await exec.run(executable, linter.arguments(for: file),
+            result = try await exec.run(executable, linter.arguments(for: file, text: text),
                                         in: linter.workingDirectory(for: file, root: root),
                                         context: context, options: options)
         } catch .cancelled {

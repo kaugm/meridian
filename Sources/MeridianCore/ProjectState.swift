@@ -19,13 +19,13 @@ public struct ProjectState: Codable, Equatable, Sendable {
     }
 
     /// Default and limits for the width of the side pane on the right,
-    /// which holds the current mode's content (Files, Git, OpenTofu) over
-    /// the terminal (ADR 0036).
+    /// which holds the current view (Files, Git, OpenTofu) over the
+    /// terminal (ADR 0036).
     public static let defaultPaneWidth: Double = 360
     public static let minPaneWidth: Double = 220
     public static let maxPaneWidth: Double = 900
     /// Default and limits for the terminal's share of the side pane's
-    /// height while the mode's content shows above it (ADR 0036).
+    /// height (ADR 0036).
     public static let defaultTerminalFraction: Double = 0.4
     public static let terminalFractionRange: ClosedRange<Double> = 0.15...0.85
 
@@ -33,14 +33,11 @@ public struct ProjectState: Codable, Equatable, Sendable {
     /// file name is only a hash).
     public var path: String
     public var sidebarMode: SidebarMode
-    /// Whether the side pane shows the mode's content, at its top.
+    /// Whether the side pane shows, the terminal always with it (ADR 0039).
     public var sidebarVisible: Bool
-    /// Whether the side pane shows the terminal, under the mode's content
-    /// or, with that hidden, filling the pane (ADR 0036).
-    public var terminalVisible: Bool
-    /// The side pane's width; it shows when either is visible.
+    /// The side pane's width.
     public var paneWidth: Double
-    /// The terminal's share of the pane's height while both show.
+    /// The terminal's share of the pane's height.
     public var terminalFraction: Double
     /// The profile picked for this project, overriding `.meridian.toml`'s default.
     public var awsProfile: String?
@@ -65,7 +62,6 @@ public struct ProjectState: Codable, Equatable, Sendable {
         path: String,
         sidebarMode: SidebarMode = .files,
         sidebarVisible: Bool = true,
-        terminalVisible: Bool = false,
         paneWidth: Double = ProjectState.defaultPaneWidth,
         terminalFraction: Double = ProjectState.defaultTerminalFraction,
         awsProfile: String? = nil,
@@ -79,7 +75,6 @@ public struct ProjectState: Codable, Equatable, Sendable {
         self.path = path
         self.sidebarMode = sidebarMode
         self.sidebarVisible = sidebarVisible
-        self.terminalVisible = terminalVisible
         self.paneWidth = paneWidth
         self.terminalFraction = terminalFraction
         self.awsProfile = awsProfile
@@ -97,13 +92,12 @@ public struct ProjectState: Codable, Equatable, Sendable {
         path = defaults.path
         // An unknown mode (from a newer build) falls back rather than failing the whole file.
         sidebarMode = (try? c.decodeIfPresent(SidebarMode.self, forKey: .sidebarMode)) ?? defaults.sidebarMode
-        sidebarVisible = try c.decodeIfPresent(Bool.self, forKey: .sidebarVisible) ?? defaults.sidebarVisible
-        // Builds before the terminal moved to the right kept it in a bottom
-        // panel; whether it showed still applies, its height does not.
+        // Builds before ADR 0039 could show the terminal alone; the pane was
+        // showing then too.
         let legacy = try decoder.container(keyedBy: LegacyKeys.self)
-        terminalVisible = try c.decodeIfPresent(Bool.self, forKey: .terminalVisible)
-            ?? legacy.decodeIfPresent(Bool.self, forKey: .bottomPanelVisible)
-            ?? defaults.terminalVisible
+        let terminalAlone = try legacy.decodeIfPresent(Bool.self, forKey: .terminalVisible) ?? false
+        sidebarVisible = try c.decodeIfPresent(Bool.self, forKey: .sidebarVisible).map { $0 || terminalAlone }
+            ?? defaults.sidebarVisible
         // Builds before the single side pane had a sidebar on the left and
         // a terminal on the right; the terminal's width suits the new pane.
         paneWidth = try c.decodeIfPresent(Double.self, forKey: .paneWidth)
@@ -126,7 +120,7 @@ public struct ProjectState: Codable, Equatable, Sendable {
 
     /// Keys only older files have.
     private enum LegacyKeys: String, CodingKey {
-        case bottomPanelVisible
+        case terminalVisible
         case terminalWidth
     }
 }

@@ -4,11 +4,12 @@ import MeridianCore
 import MeridianTofu
 import SwiftUI
 
-/// The side pane's OpenTofu mode (Phase 10, ADR 0028): the root and its
-/// workspace at the top, a banner when `tofu init` is needed, the state's
-/// filter, and the state tree (modules › resources). Choosing a resource
-/// shows it in the editor area (`TofuResourceArea`). The pane's context
-/// menu lists the OpenTofu actions (ADR 0017: there is no Tofu menu).
+/// The side pane's OpenTofu mode (Phase 10, ADR 0028), laid out as a page
+/// of plain text (ADR 0040): the workspace, the AWS profile, then the
+/// state's resources as a tree and its outputs. A banner shows when `tofu
+/// init` is needed. Choosing a resource shows it in the editor area
+/// (`TofuResourceArea`). The pane's context menu lists the OpenTofu
+/// actions (ADR 0017: there is no Tofu menu).
 struct TofuPane: View {
     let project: ProjectModel
     let app: AppModel
@@ -61,8 +62,9 @@ private struct RootView: View {
     var body: some View {
         let status = tofu.status(of: root)
         VStack(spacing: 0) {
-            if tofu.roots.count > 1 { RootLine(tofu: tofu, root: root) }
             WorkspaceLine(project: project, root: root)
+            AWSProfileLine(project: project)
+            if tofu.roots.count > 1 { RootLine(tofu: tofu, root: root) }
             ChecksLine(tofu: tofu, root: root)
             if let reason = status.initStatus.reason {
                 InitBanner(reason: reason) { tofu.confirmInit(root) }
@@ -78,46 +80,43 @@ private struct RootView: View {
                 .padding(10)
                 .background(.red.opacity(0.06))
             }
-            Hairline(color: PaneStyle.divider)
+            Color.clear.frame(height: PaneText.lineHeight)
             StateView(tofu: tofu, root: root, actions: actions)
         }
     }
 }
 
-/// The root the pane shows, with a menu of the others.
+/// `Root: envs/prod ▾`: the root the pane shows, with a menu of the
+/// others. Only in a project with more than one.
 private struct RootLine: View {
     let tofu: TofuStore
     let root: TofuRoot
 
     var body: some View {
-        StatusMenuButton(sections: {
-            [StatusMenuSection(items: tofu.roots.map { other in
-                StatusMenuItem(title: other.displayName, isChecked: other.path == root.path, key: other.path) {
-                    tofu.select(other)
+        PaneField(label: "Root") {
+            StatusMenuButton(sections: {
+                [StatusMenuSection(items: tofu.roots.map { other in
+                    StatusMenuItem(title: other.displayName, isChecked: other.path == root.path, key: other.path) {
+                        tofu.select(other)
+                    }
+                })]
+            }, dropsDown: true) {
+                HStack(spacing: 6) {
+                    Text(root.displayName).lineLimit(1).truncationMode(.head)
+                    PaneCaret()
                 }
-            })]
-        }, dropsDown: true) {
-            HStack(spacing: 6) {
-                Image(systemName: "folder").foregroundStyle(.secondary)
-                Text(root.displayName).lineLimit(1).truncationMode(.head)
-                Image(systemName: "chevron.down").font(.system(size: 8, weight: .semibold)).foregroundStyle(.tertiary)
-                Spacer(minLength: 0)
+                .contentShape(Rectangle())
             }
-            .contentShape(Rectangle())
+            .buttonStyle(.plain)
+            .help("Root module (\(tofu.roots.count) in this project)")
         }
-        .buttonStyle(.plain)
-        .font(PaneStyle.chromeFont(size: 11.5))
-        .padding(.horizontal, 12)
-        .frame(height: 26)
-        .help("Root module (\(tofu.roots.count) in this project)")
     }
 }
 
-/// `◇ staging   ☁ dev`: the workspace this window's commands use in the
-/// root, in orange while viewed through `TF_WORKSPACE` (ADR 0004), then
-/// the AWS profile they use. The workspace's menu views a workspace,
-/// switches the folder's (after an alert), creates and deletes them; the
-/// profile's switches the window's profile (`AWSProfileButton`).
+/// `Workspace: staging ▾`: the workspace this window's commands use in
+/// the root, in orange while viewed through `TF_WORKSPACE` (ADR 0004).
+/// Its menu views a workspace, switches the folder's (after an alert),
+/// creates and deletes them.
 private struct WorkspaceLine: View {
     let project: ProjectModel
     let root: TofuRoot
@@ -128,12 +127,11 @@ private struct WorkspaceLine: View {
         let status = tofu.status(of: root)
         let viewed = tofu.viewed[root.path]
         let names = status.workspaces?.names ?? [status.folderWorkspace]
-        HStack(spacing: 6) {
+        PaneField(label: "Workspace") {
             StatusMenuButton(sections: {
                 Self.sections(tofu: tofu, root: root, names: names, folder: status.folderWorkspace)
             }, dropsDown: true) {
                 HStack(spacing: 6) {
-                    Image(systemName: "square.stack.3d.up").foregroundStyle(.secondary)
                     Text(tofu.workspace(of: root))
                         .lineLimit(1)
                         .foregroundStyle(viewed == nil ? AnyShapeStyle(PaneStyle.text) : AnyShapeStyle(PaneStyle.orange))
@@ -142,23 +140,16 @@ private struct WorkspaceLine: View {
                             .foregroundStyle(.tertiary)
                             .lineLimit(1)
                     }
-                    Image(systemName: "chevron.down").font(.system(size: 8, weight: .semibold)).foregroundStyle(.tertiary)
+                    PaneCaret()
                 }
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-            .fixedSize()
             .help(viewed == nil
                   ? "Workspace \(status.folderWorkspace), selected for the folder"
                   : "Viewing \(viewed!) in this window through TF_WORKSPACE; the folder and its terminals stay on \(status.folderWorkspace)")
-            AWSProfileButton(project: project)
-                .padding(.leading, 8)
-            Spacer(minLength: 0)
             if tofu.isBusy { ProgressView().controlSize(.mini) }
         }
-        .font(PaneStyle.chromeFont(size: 11.5))
-        .padding(.horizontal, 12)
-        .frame(height: 26)
     }
 
     /// The workspace popup: the workspaces to view, the folder's to switch
@@ -193,32 +184,32 @@ private struct WorkspaceLine: View {
     }
 }
 
-/// `☁ dev ⌄`: the AWS profile this window's commands (tofu among them)
+/// `AWS Profile: dev ▾`: the AWS profile this window's commands (tofu among them)
 /// run with, and a menu of the profiles in `~/.aws` to switch to. The
 /// name is orange while it was chosen for this window rather than coming
 /// from `.meridian.toml` or the environment. The menu re-reads the
 /// profile files each time it opens.
-private struct AWSProfileButton: View {
+private struct AWSProfileLine: View {
     let project: ProjectModel
 
     var body: some View {
         let current = project.awsProfileName
         let chosen = project.state.awsProfile != nil
-        StatusMenuButton(sections: { Self.sections(project: project, current: current) },
-                         prepare: { await project.aws.loadProfiles() },
-                         dropsDown: true) {
-            HStack(spacing: 6) {
-                Image(systemName: "cloud").foregroundStyle(.secondary)
-                Text(current)
-                    .lineLimit(1)
-                    .foregroundStyle(chosen ? AnyShapeStyle(PaneStyle.orange) : AnyShapeStyle(PaneStyle.text))
-                Image(systemName: "chevron.down").font(.system(size: 8, weight: .semibold)).foregroundStyle(.tertiary)
+        PaneField(label: "AWS Profile") {
+            StatusMenuButton(sections: { Self.sections(project: project, current: current) },
+                             prepare: { await project.aws.loadProfiles() },
+                             dropsDown: true) {
+                HStack(spacing: 6) {
+                    Text(current)
+                        .lineLimit(1)
+                        .foregroundStyle(chosen ? AnyShapeStyle(PaneStyle.orange) : AnyShapeStyle(PaneStyle.text))
+                    PaneCaret()
+                }
+                .contentShape(Rectangle())
             }
-            .contentShape(Rectangle())
+            .buttonStyle(.plain)
+            .help(help(current: current, chosen: chosen))
         }
-        .buttonStyle(.plain)
-        .fixedSize()
-        .help(help(current: current, chosen: chosen))
     }
 
     private func help(current: String, chosen: Bool) -> String {
@@ -297,8 +288,8 @@ private struct ChecksLine: View {
             .buttonStyle(.plain)
             .labelStyle(.titleAndIcon)
             .font(PaneStyle.chromeFont(size: 11))
-            .padding(.horizontal, 12)
-            .frame(height: 22)
+            .padding(.horizontal, PaneText.inset)
+            .frame(height: PaneText.lineHeight)
         }
     }
 }
@@ -352,9 +343,9 @@ private struct InitBanner: View {
 
 // MARK: - State
 
-/// The filter and the tree, or where the state load is.
+/// The resource tree and outputs, or where the state load is.
 private struct StateView: View {
-    @Bindable var tofu: TofuStore
+    let tofu: TofuStore
     let root: TofuRoot
     let actions: ActionContext
 
@@ -396,81 +387,9 @@ private struct StateView: View {
                 }
             }
         case .loaded(let state, let date):
-            loaded(state, at: date)
+            StateTree(tofu: tofu, root: root, state: state, date: date, expanded: tofu.expandedRows(in: root),
+                      detailAddress: tofu.detail.flatMap { $0.root.path == root.path ? $0.resource.address : nil },
+                      actions: actions)
         }
-    }
-
-    @ViewBuilder private func loaded(_ state: TofuState, at date: Date) -> some View {
-        if state.isEmpty {
-            ContentUnavailableView {
-                Label("Empty State", systemImage: "cube")
-            } description: {
-                Text("The “\(tofu.workspace(of: root))” workspace tracks no resources.")
-            } actions: {
-                Button("Reload State") { tofu.loadState(root, force: true) }
-            }
-        } else {
-            VStack(spacing: 0) {
-                FilterField(tofu: tofu)
-                Hairline(color: PaneStyle.divider)
-                if tofu.filterMatches?.isEmpty == true {
-                    ContentUnavailableView.search(text: tofu.filter)
-                } else {
-                    StateOutline(tofu: tofu, root: root, state: state, matches: tofu.filterMatches,
-                                 actions: actions, revision: tofu.treeRevision)
-                }
-                Hairline(color: PaneStyle.divider)
-                Footer(state: state, date: date, actions: actions)
-            }
-        }
-    }
-}
-
-/// The state's filter: address, type, or `attr=value`.
-private struct FilterField: View {
-    @Bindable var tofu: TofuStore
-
-    var body: some View {
-        HStack(spacing: 6) {
-            Image(systemName: "line.3.horizontal.decrease").foregroundStyle(.secondary)
-            TextField("Filter: address, type or attr=value", text: $tofu.filter)
-                .textFieldStyle(.plain)
-                .onKeyPress(.escape) {
-                    tofu.filter = ""
-                    return .handled
-                }
-            if tofu.isFiltering {
-                ProgressView().controlSize(.mini)
-            } else if let matches = tofu.filterMatches {
-                Text("\(matches.count)").foregroundStyle(.secondary).monospacedDigit()
-            }
-        }
-        .font(PaneStyle.chromeFont(size: 11.5))
-        .padding(.horizontal, 12)
-        .frame(height: 28)
-    }
-}
-
-/// How many resources, where they came from and when, and Reload State.
-private struct Footer: View {
-    let state: TofuState
-    let date: Date
-    let actions: ActionContext
-
-    var body: some View {
-        HStack(spacing: 6) {
-            Text("\(state.resources.count.formatted()) \(state.resources.count == 1 ? "resource" : "resources")")
-            if state.source == .addresses {
-                Text("· addresses only").help("tofu show -json couldn’t be read, so the tree comes from tofu state list.")
-            }
-            Text("· \(date, format: .relative(presentation: .named))")
-            Spacer(minLength: 4)
-            ActionButton(MeridianCommands.refreshState, actions, iconSize: 11)
-                .buttonStyle(.borderless)
-        }
-        .font(PaneStyle.chromeFont(size: 10.5))
-        .foregroundStyle(.secondary)
-        .padding(.horizontal, 12)
-        .frame(height: 24)
     }
 }

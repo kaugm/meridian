@@ -3,7 +3,8 @@ import MeridianCore
 import os
 
 /// The Files sidebar's state for one window: the lazily loaded tree, the
-/// selection, the title bar's search (file names or text, ADR 0015), and
+/// selection, the Power Menu's text and its searches (file names and the
+/// text in files, ADR 0041), and
 /// the plumbing that keeps them current (an
 /// FSEvents stream and git's ignore rules).
 ///
@@ -15,78 +16,76 @@ import os
 final class FilesStore {
     private static let log = Logger(subsystem: "dev.meridian.app", category: "files")
     private static let signposter = OSSignposter(subsystem: "dev.meridian.app", category: "files")
-    /// Name matches shown at most; past the best few hundred a fuzzy
+    /// Name matches kept at most; past the best few hundred a fuzzy
     /// ranking is noise, and more would only slow the list down.
-    nonisolated static let filterLimit = 500
-    /// Files shown at most for a type-only filter (`.tf`), where every match
-    /// is as good as the next. ADR 0005's table handles this many rows.
-    nonisolated static let typeFilterLimit = 10_000
+    nonisolated static let nameMatchLimit = 500
 
     /// The project folder.
     let root: URL
 
     /// Visible tree rows, depth first.
     private(set) var rows: [FileRow] = []
-    /// Rows for the current filter, or nil when there is no filter.
-    private(set) var filterRows: [FileRow]?
-    /// What the list shows: the filter's rows while filtering, else the tree.
-    var displayedRows: [FileRow] { filterRows ?? rows }
-
     /// The selected row's path.
     var selection: String?
-    /// The command palette's text (ADR 0032), prefix included; changing it
+    // MARK: Power Menu
+
+    /// The Power Menu's text (ADR 0032), prefix included; changing it
     /// searches again after a short pause. Only the text mode (no prefix)
-    /// and Files (`/`) search here; the other modes are run by the
-    /// palette, and `%`'s state search by `TofuStore`.
+    /// and `/` search here; the other modes are run by `CommandPalette`,
+    /// with their searches in `GitStore` and `TofuStore`.
     var query = "" {
         didSet {
             if query != oldValue {
                 replaceNotice = nil
-                let mode = PaletteInput(oldValue).mode
-                scheduleFilter(immediately: mode != paletteMode)
+                scheduleSearch(immediately: PaletteInput(oldValue).mode != paletteMode)
             }
         }
     }
-    /// The palette's mode and argument, read from `query`.
+    /// The mode and argument, read from `query`.
     var palette: PaletteInput { PaletteInput(query) }
-    /// The palette's mode: what the search field looks for.
     var paletteMode: PaletteMode { palette.mode }
-    /// Text mode options, the field's Aa and .* toggles.
+    /// The text search's options, the menu's Aa and .* toggles.
     var caseSensitive = false {
-        didSet { if caseSensitive != oldValue && paletteMode == .text { scheduleFilter(immediately: true) } }
+        didSet { if caseSensitive != oldValue { scheduleSearch(immediately: true) } }
     }
     var useRegex = false {
-        didSet { if useRegex != oldValue && paletteMode == .text { scheduleFilter(immediately: true) } }
+        didSet { if useRegex != oldValue { scheduleSearch(immediately: true) } }
     }
-    /// The text search's matches, or nil when no text search is showing.
+
+    /// A file or folder whose name (or path) matched, best match first.
+    struct NameMatch: Sendable {
+        let path: String
+        /// The matched characters' offsets in `path`.
+        let positions: [Int]
+        let isDirectory: Bool
+    }
+    private(set) var nameMatches: [NameMatch] = []
+    /// The text search's matches, or nil when none ran for this query.
     private(set) var textResult: TextSearch.Result?
     /// Why the text search couldn't run (a malformed regular expression).
     private(set) var textSearchError: String?
-    /// A text search is reading files.
+    /// A text search is waiting to start or reading files.
     private(set) var isSearchingText = false
-    /// Whether the side pane shows text matches in place of the tree.
-    var showsTextSearch: Bool {
-        let input = palette
-        return input.mode == .text && input.hasArgument
+    /// The results shown are for an earlier query: Return waits for the
+    /// new ones rather than opening what was there before.
+    private(set) var isSearchPending = false
+
+    /// What replaces the text found, from `/old => new`; nil when the
+    /// Power Menu isn't replacing. With the regular-expression toggle on it
+    /// is a template, with `$1` for a capture group.
+    var replacement: String? {
+        paletteMode == .files ? PaletteReplacement(palette.argument).replacement : nil
     }
-    /// Whether the Text scope's replace row shows under the field (ADR
-    /// 0027). Opened by the field's chevron or Search and Replace
-    /// (Option-Command-F); it only shows in the Text scope.
-    var isReplaceOpen = false
-    /// The replace row's text: literal, or a template with `$1` capture
-    /// groups when the regular-expression toggle is on.
-    var replacement = ""
-    /// The replace row is open and the palette searches text.
-    var showsReplace: Bool { isReplaceOpen && paletteMode == .text }
     /// The query and files of the text search on screen, which a replace
     /// works through: every file the search read, not only the first
     /// `TextSearch.matchLimit` matches it lists. Nil while none ran.
-    private(set) var lastTextSearch: (query: TextSearch.Query, paths: [String])?
+    private(set) var lastTextSearch: (query: TextSearch.Query, types: FileTypeQuery, paths: [String])?
+    /// A replace is changing files, or the search after it hasn't
+    /// finished: another one would work from stale lines.
+    var isReplacing = false
     /// What the last replace did ("Replaced 12 matches in 3 files"), shown
-    /// over the results until the query changes.
+    /// in the status line until the query changes.
     var replaceNotice: String?
-    /// Incremented to focus the replace row's field.
-    private(set) var replaceFocusRequest = 0
     /// The text of tabs with unsaved edits, by path, which the text search
     /// reads in place of the files on disk (set by `ProjectModel`).
     @ObservationIgnored var unsavedTexts: @MainActor () -> [String: String] = { [:] }
@@ -96,16 +95,15 @@ final class FilesStore {
     private(set) var rootError: String?
     /// Whether the project is inside a git work tree; nil until known.
     private(set) var isGitRepository: Bool?
-    /// Incremented by View › Search Files and Search Text; the view
-    /// focuses the field.
-    private(set) var searchFocusRequest = 0
-    /// Whether the title bar shows the palette in place of its caret button.
-    /// It opens from the button, Shift-Command-P, Command-P, Command-F
-    /// or Shift-Command-F and closes from its x, Escape, running an item,
-    /// or losing focus while empty.
+    /// Whether the Power Menu is open. It opens from its shortcuts and
+    /// closes on Escape, a click outside it, or running a row.
     private(set) var isSearchOpen = false
-    /// Incremented when the tree should take keyboard focus.
-    private(set) var treeFocusRequest = 0
+    /// Incremented when the menu's line should take the caret: on opening,
+    /// and when a shortcut switches the mode of an open menu.
+    private(set) var searchFocusRequest = 0
+    /// The tree should take the keyboard, at once or when it is next
+    /// shown; the table clears it.
+    var wantsTreeFocus = false
     /// A New File, New Folder or Rename waiting for a name. Kept here rather
     /// than in the sidebar view so menu shortcuts can ask for one too.
     var namePrompt: FileNamePrompt?
@@ -115,15 +113,15 @@ final class FilesStore {
     @ObservationIgnored private var tree = FileTree()
     @ObservationIgnored private var loads: [String: Task<Void, Never>] = [:]
     @ObservationIgnored private var watcher: DirectoryWatcher?
-    /// Called after each batch of file system changes, so git's status,
-    /// the problem scan and OpenTofu's roots follow the work tree without
+    /// Called after each batch of file system changes, so git's status
+    /// and OpenTofu's roots follow the work tree without
     /// a second FSEvents stream. Nil means "anything may have changed"
-    /// (the root row's Refresh).
+    /// (the Explorer menu's Refresh).
     /// The flag says whether anything outside git-ignored folders changed.
     @ObservationIgnored var onChange: ((DirectoryWatcher.Batch?, Bool) -> Void)?
     @ObservationIgnored private var index: FileIndex?
     @ObservationIgnored private var indexTask: Task<FileIndex, Never>?
-    @ObservationIgnored private var filterTask: Task<Void, Never>?
+    @ObservationIgnored private var searchTask: Task<Void, Never>?
     @ObservationIgnored private var ignoreRefresh: Task<Void, Never>?
     @ObservationIgnored private var ignoreRefreshPending = false
     @ObservationIgnored private var contextProvider: @MainActor () -> ExecutionContext = { ExecutionContext() }
@@ -180,7 +178,7 @@ final class FilesStore {
         watcher = nil
         loads.values.forEach { $0.cancel() }
         loads.removeAll()
-        filterTask?.cancel()
+        searchTask?.cancel()
         indexTask?.cancel()
         ignoreRefresh?.cancel()
     }
@@ -200,7 +198,7 @@ final class FilesStore {
             index = nil
         }
         publish()
-        if filterRows != nil || textResult != nil { scheduleFilter(immediately: true) }
+        if isSearching { scheduleSearch(immediately: true, again: true) }
     }
 
     // MARK: Expansion
@@ -211,11 +209,9 @@ final class FilesStore {
     /// The entry at `path`, if loaded.
     func entry(at path: String) -> FileEntry? { tree.entry(at: path) }
 
-    /// Whether `path` is a folder, whether it is loaded in the tree or only
-    /// shown as a filter result.
+    /// Whether `path` is a folder loaded in the tree.
     func isDirectory(_ path: String) -> Bool {
-        if let entry = tree.entry(at: path) { return entry.isDirectory }
-        return filterRows?.first { $0.path == path }?.isDirectory ?? false
+        tree.entry(at: path)?.isDirectory ?? false
     }
 
     /// Expands or collapses a folder, listing it on first expansion.
@@ -300,25 +296,17 @@ final class FilesStore {
         // its ignore rules or the index, which lists no ignored files: they
         // skip all three, so a build doesn't start git a dozen times a
         // second (Phase 13). The batch still goes out: OpenTofu watches
-        // `.terraform`, and the problem scan skips ignored folders itself.
+        // `.terraform`.
         let touchesWorkTree = !batch.subtrees.isEmpty || batch.directories.contains { !isGitIgnoredFolder($0) }
         if touchesWorkTree { index = nil }
         onChange?(batch, touchesWorkTree)
         if touchesWorkTree, isGitRepository == true { refreshIgnored() }
-        if filterRows != nil || textResult != nil { scheduleFilter(immediately: true) }
+        if isSearching { scheduleSearch(immediately: true, again: true) }
     }
 
     /// Whether git ignores the folder at `path` (or a folder above it).
     private func isGitIgnoredFolder(_ path: String) -> Bool {
         isGitRepository == true && tree.visibility.gitIgnoresFolder(path)
-    }
-
-    /// The rules for which files the problem scan checks: those the index
-    /// lists, so never git's ignored files (shown or not) or the excludes.
-    var scanVisibility: FileVisibility {
-        var visibility = tree.visibility
-        visibility.showIgnored = false
-        return visibility
     }
 
     /// Re-runs the ignore query after changes, at most one at a time (a
@@ -402,77 +390,132 @@ final class FilesStore {
 
     // MARK: Search
 
-    /// Opens the palette in the title bar and focuses it. With a `mode`
-    /// (Command-P on Files, Command-F on text, Shift-Command-P on
-    /// Commands), the field switches to it and keeps what was typed after
-    /// the old prefix; the caret button passes nil and keeps the text.
-    func openSearch(_ mode: PaletteMode?) {
-        if let mode, mode != paletteMode {
-            query = PaletteInput.text(mode, argument: palette.argument)
+    /// Opens the Power Menu empty, listing the prefixes; nothing typed
+    /// before comes back.
+    func openPowerMenu() {
+        query = ""
+        isSearchOpen = true
+        searchFocusRequest += 1
+    }
+
+    /// Opens the Power Menu on `mode`'s prefix (Command-P on `/`, Command-F
+    /// on text). One that is already open switches to it, keeping what was
+    /// typed after the old prefix.
+    func openSearch(_ mode: PaletteMode) {
+        if !isSearchOpen {
+            query = PaletteInput.text(mode, argument: "")
+        } else if mode != paletteMode {
+            let argument = replacement == nil ? palette.argument : PaletteReplacement(palette.argument).find
+            query = PaletteInput.text(mode, argument: argument)
         }
         isSearchOpen = true
         searchFocusRequest += 1
     }
 
-    /// Edit › Find › Search and Replace (Option-Command-F): the field on
-    /// Text with the replace row open, the query focused when empty and
-    /// the replacement otherwise.
+    /// Edit › Find › Search and Replace (Option-Command-F): the menu on
+    /// `/`, or on `/text => ` when it is already open with text to find.
     func openReplace() {
-        if paletteMode != .text { query = palette.argument }
+        let input = palette
+        var find = ""
+        if input.mode == .text {
+            find = input.argument.trimmingCharacters(in: .whitespaces)
+        } else if input.mode == .files {
+            find = PaletteReplacement(input.argument).find
+        }
+        query = find.isEmpty ? "/" : "/\(find) => "
         isSearchOpen = true
-        isReplaceOpen = true
-        if query.isEmpty { searchFocusRequest += 1 } else { replaceFocusRequest += 1 }
+        searchFocusRequest += 1
     }
 
-    /// The field's chevron: shows or hides the replace row.
-    func toggleReplace() {
-        isReplaceOpen.toggle()
-        if isReplaceOpen { replaceFocusRequest += 1 } else { searchFocusRequest += 1 }
-    }
-
-    /// The field's x, Escape, or focus leaving an empty field: clears the
-    /// search, so the tree comes back, and shows the caret button again. The
-    /// replacement text is kept for next time; the row closes.
+    /// The menu closed: its searches stop, and its text and results go.
     func closeSearch() {
         query = ""
         isSearchOpen = false
-        isReplaceOpen = false
     }
 
     /// Searches again now, after a replace changed the text.
     func rerunSearch() {
-        scheduleFilter(immediately: true)
+        scheduleSearch(immediately: true, again: true)
     }
 
-    /// Down in the search field: the tree takes the keyboard, so the arrows
-    /// and Return work on the results.
+    /// `:tree`: the tree takes the keyboard.
     func focusTree() {
-        treeFocusRequest += 1
+        wantsTreeFocus = true
     }
 
-    /// Runs the search for the current query and scope after a short pause
-    /// (none when `immediately`), replacing any search still running.
-    private func scheduleFilter(immediately: Bool = false) {
-        filterTask?.cancel()
+    /// Whether the query searches files.
+    private var isSearching: Bool {
         let input = palette
-        let trimmed = input.argument.trimmingCharacters(in: .whitespaces)
-        guard !trimmed.isEmpty, input.mode == .files || input.mode == .text else {
-            filterRows = nil
+        return (input.mode == .files || input.mode == .text) && input.hasArgument
+    }
+
+    /// The text search for the current query. Types (`.tf`) narrow the
+    /// files only when there is text to find in them; a query of types
+    /// alone is searched as text (ADR 0023), except in `/`, where it lists
+    /// the files of that type and there is nothing to read them for.
+    private func textQuery() -> (query: TextSearch.Query, types: FileTypeQuery)? {
+        let input = palette
+        let replace = PaletteReplacement(input.argument)
+        let text = input.mode == .files ? replace.find : input.argument
+        let parsed = FileTypeQuery(text)
+        let narrows = parsed.hasTypes && !parsed.text.isEmpty
+        if input.mode == .files, parsed.hasTypes, !narrows, replace.replacement == nil { return nil }
+        return (TextSearch.Query(text: narrows ? parsed.text : text, caseSensitive: caseSensitive, isRegex: useRegex),
+                narrows ? parsed : FileTypeQuery(""))
+    }
+
+    /// Runs the searches for the current query after a short pause (none
+    /// when `immediately`), replacing any still running: in `/`, names
+    /// first and then the text in the files; with no prefix, or with a
+    /// replacement, the text only. A change that leaves the text to find
+    /// as it was, such as typing the replacement, keeps its results unless
+    /// `again`.
+    private func scheduleSearch(immediately: Bool = false, again: Bool = false) {
+        guard isSearching else {
+            searchTask?.cancel()
+            nameMatches = []
+            isSearchPending = false
             clearTextSearch()
             return
         }
-        let parsed = FileTypeQuery(trimmed)
-        if input.mode == .files {
-            clearTextSearch()
-            scheduleNameFilter(parsed, immediately: immediately)
-        } else {
-            filterRows = nil
-            // Types narrow the files only when there is text to find in
-            // them; a query of types alone is searched as text (ADR 0023).
-            let types = parsed.hasTypes && !parsed.text.isEmpty ? parsed : FileTypeQuery("")
-            let text = types.hasTypes ? parsed.text : input.argument
-            scheduleTextSearch(TextSearch.Query(text: text, caseSensitive: caseSensitive, isRegex: useRegex),
-                               types: types, immediately: immediately)
+        let names = paletteMode == .files && replacement == nil
+            ? FileTypeQuery(palette.argument.trimmingCharacters(in: .whitespaces)) : nil
+        let text = textQuery()
+        if !again, names == nil, !isSearchingText, let text, let last = lastTextSearch,
+           last.query == text.query, last.types == text.types {
+            searchTask?.cancel()
+            nameMatches = []
+            isSearchPending = false
+            return
+        }
+        searchTask?.cancel()
+        isSearchPending = true
+        isSearchingText = text != nil
+        searchTask = Task {
+            if !immediately { try? await Task.sleep(for: .milliseconds(80)) }
+            guard !Task.isCancelled else { return }
+            let index = await currentIndex()
+            guard !Task.isCancelled else { return }
+            let visibility = tree.visibility
+            var found: [NameMatch] = []
+            if let names {
+                found = await Task.detached(priority: .userInitiated) {
+                    Self.matchNames(in: index, query: names, visibility: visibility)
+                }.value
+                guard !Task.isCancelled else { return }
+            }
+            nameMatches = found
+            // The names are on top, so Return can go by them already.
+            if !found.isEmpty { isSearchPending = false }
+            guard let text else {
+                clearTextSearch()
+                isSearchPending = false
+                return
+            }
+            // Each run reads files, so it waits a little longer than names.
+            if !immediately { try? await Task.sleep(for: .milliseconds(170)) }
+            guard !Task.isCancelled else { return }
+            await searchText(text.query, types: text.types, index: index, visibility: visibility)
         }
     }
 
@@ -481,55 +524,30 @@ final class FilesStore {
         textResult = nil
         textSearchError = nil
         isSearchingText = false
-    }
-
-    private func scheduleNameFilter(_ query: FileTypeQuery, immediately: Bool) {
-        filterTask = Task {
-            if !immediately { try? await Task.sleep(for: .milliseconds(80)) }
-            guard !Task.isCancelled else { return }
-            let index = await currentIndex()
-            guard !Task.isCancelled else { return }
-            let visibility = tree.visibility
-            let rows = await Task.detached(priority: .userInitiated) {
-                Self.filter(index, query: query, visibility: visibility)
-            }.value
-            guard !Task.isCancelled else { return }
-            filterRows = rows
-            selection = rows.first { !$0.matches.isEmpty && !$0.isDirectory }?.path ?? rows.first?.path
-        }
+        isReplacing = false
     }
 
     /// Reads the index's files off the main actor and matches their lines.
-    /// Waits longer than the name filter, since each run reads files.
-    private func scheduleTextSearch(_ query: TextSearch.Query, types: FileTypeQuery, immediately: Bool) {
-        filterTask = Task {
-            if !immediately { try? await Task.sleep(for: .milliseconds(250)) }
-            guard !Task.isCancelled else { return }
-            isSearchingText = true
-            let index = await currentIndex()
-            guard !Task.isCancelled else { return }
-            let root = root
-            let visibility = tree.visibility
-            let overrides = unsavedTexts()
-            let work = Task.detached(priority: .userInitiated) { () -> ([String], Result<TextSearch.Result, any Error>) in
-                var paths = index.files.filter { types.accepts(Self.name(of: $0)) && Self.isShown($0, visibility) }
-                if types.hasTypes { paths += Self.ignoredFiles(of: types, visibility).sorted() }
-                return (paths, Result { try TextSearch.run(root: root, paths: paths, query: query, overrides: overrides) })
-            }
-            let (paths, outcome) = await withTaskCancellationHandler { await work.value } onCancel: { work.cancel() }
-            guard !Task.isCancelled else { return }
-            isSearchingText = false
-            switch outcome {
-            case .success(let result):
-                textResult = result
-                textSearchError = nil
-                lastTextSearch = (query, paths)
-                if !query.isRegex { Self.shareFindString(query.text) }
-            case .failure:
-                textResult = nil
-                textSearchError = "Not a valid regular expression"
-                lastTextSearch = nil
-            }
+    private func searchText(_ query: TextSearch.Query, types: FileTypeQuery, index: FileIndex,
+                            visibility: FileVisibility) async {
+        let root = root
+        let overrides = unsavedTexts()
+        let work = Task.detached(priority: .userInitiated) { () -> ([String], Result<TextSearch.Result, any Error>) in
+            var paths = index.files.filter { types.accepts(Self.name(of: $0)) && Self.isShown($0, visibility) }
+            if types.hasTypes { paths += Self.ignoredFiles(of: types, visibility).sorted() }
+            return (paths, Result { try TextSearch.run(root: root, paths: paths, query: query, overrides: overrides) })
+        }
+        let (paths, outcome) = await withTaskCancellationHandler { await work.value } onCancel: { work.cancel() }
+        guard !Task.isCancelled else { return }
+        clearTextSearch()
+        isSearchPending = false
+        switch outcome {
+        case .success(let result):
+            textResult = result
+            lastTextSearch = (query, types, paths)
+            if !query.isRegex { Self.shareFindString(query.text) }
+        case .failure:
+            textSearchError = "Not a valid regular expression"
         }
     }
 
@@ -541,13 +559,6 @@ final class FilesStore {
         guard pasteboard.string(forType: .string) != text else { return }
         pasteboard.clearContents()
         pasteboard.setString(text, forType: .string)
-    }
-
-    /// Every file in the project (relative paths, ignored files left out),
-    /// from the same index the search uses: the Problems scan reads it to
-    /// find the YAML and JSON files to check.
-    func indexedFiles() async -> [String] {
-        await currentIndex().files
     }
 
     /// The whole-project index, built on first use: git's file list in a
@@ -576,15 +587,14 @@ final class FilesStore {
         return built
     }
 
-    /// Matches names in the index, keeps the best `filterLimit`, and lays
-    /// them out as a tree. Loose git-ignored files match too, dimmed, as the
-    /// tree shows them. With file types (ADR 0023) only files of those
-    /// types match; with types alone every such file does, its type
-    /// highlighted, up to `typeFilterLimit`. Text with a `/` in it
-    /// (`envs/prod/main`) is matched against the whole path, not only the
-    /// name (ADR 0032); the highlight shows the part in the name.
-    nonisolated private static func filter(_ index: FileIndex, query: FileTypeQuery, visibility: FileVisibility) -> [FileRow] {
-        var scored: [(path: String, score: Int, positions: [Int])] = []
+    /// Matches names in the index and keeps the best `nameMatchLimit`.
+    /// Loose git-ignored files match too. With file types (ADR 0023) only
+    /// files of those types match; with types alone every such file does,
+    /// its type highlighted. Text with a `/` in it (`envs/prod/main`) is
+    /// matched against the whole path, not only the name (ADR 0032).
+    nonisolated private static func matchNames(in index: FileIndex, query: FileTypeQuery,
+                                               visibility: FileVisibility) -> [NameMatch] {
+        var scored: [(match: NameMatch, score: Int)] = []
         let ignored = ignoredFiles(of: query, visibility)
         let matchesPaths = query.text.contains("/")
         // A leading or trailing slash only says "a path": fuzzy matching
@@ -597,27 +607,23 @@ final class FilesStore {
             var score = 0
             if text.isEmpty {
                 positions = query.typePositions(in: name)
-            } else if matchesPaths {
-                guard let match = FuzzyMatch.match(text, in: path) else { return }
-                let nameStart = path.count - name.count
-                positions = match.positions.filter { $0 >= nameStart }.map { $0 - nameStart }
-                score = match.score
             } else {
-                guard let match = FuzzyMatch.match(text, in: name) else { return }
+                guard let match = FuzzyMatch.match(text, in: matchesPaths ? path : name) else { return }
                 positions = match.positions
                 score = match.score
             }
             guard ignored.contains(path) || isShown(path, visibility) else { return }
-            scored.append((path, score, positions))
+            if text.isEmpty || !matchesPaths {
+                let nameStart = path.count - name.count
+                positions = positions.map { $0 + nameStart }
+            }
+            scored.append((NameMatch(path: path, positions: positions, isDirectory: !isFile), score))
         }
         index.files.forEach { consider($0, isFile: true) }
         ignored.forEach { consider($0, isFile: true) }
         if !query.hasTypes { index.folders.forEach { consider($0, isFile: false) } }
-        scored.sort { $0.score != $1.score ? $0.score > $1.score : $0.path < $1.path }
-        var matches: [String: [Int]] = [:]
-        let limit = query.text.isEmpty ? typeFilterLimit : filterLimit
-        for item in scored.prefix(limit) { matches[item.path] = item.positions }
-        return FileTree.filteredRows(matches: matches, folders: index.folders, ignored: ignored)
+        scored.sort { $0.score != $1.score ? $0.score > $1.score : $0.match.path < $1.match.path }
+        return scored.prefix(nameMatchLimit).map(\.match)
     }
 
     /// Git-ignored files (of the query's types, if it has any) that the
@@ -647,7 +653,7 @@ final class FilesStore {
         if !parent.isEmpty { self.selection = parent }
     }
 
-    /// Collapses every folder in the tree (the root row's Collapse All).
+    /// Collapses every folder in the tree (the Explorer menu's Collapse All).
     /// Listings still in flight for folders other than the root are
     /// cancelled; the folders list again when next expanded.
     func collapseAll() {
@@ -660,7 +666,7 @@ final class FilesStore {
     }
 
     /// Lists every loaded folder again and re-reads git's ignore rules (the
-    /// root row's Refresh), for changes FSEvents missed, such as on a
+    /// Explorer menu's Refresh), for changes FSEvents missed, such as on a
     /// network volume.
     func refreshAll() {
         for folder in tree.listedFolders where loads[folder] == nil {
@@ -669,7 +675,7 @@ final class FilesStore {
         index = nil
         onChange?(nil, true)
         if isGitRepository == true { refreshIgnored() }
-        if filterRows != nil || textResult != nil { scheduleFilter(immediately: true) }
+        if isSearching { scheduleSearch(immediately: true, again: true) }
     }
 
     /// Lists `folder` again now, after a file operation, without waiting for

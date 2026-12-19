@@ -461,11 +461,11 @@ private struct JSONOutlineTable: NSViewRepresentable {
         }
 
         /// Values in the editor's syntax colours.
-        private static func color(for kind: JSONNode.Kind) -> NSColor {
+        @MainActor private static func color(for kind: JSONNode.Kind) -> NSColor {
             switch kind {
-            case .string: Ayu.string.color
-            case .number: Ayu.number.color
-            case .bool, .null: Ayu.keyword.color
+            case .string: SyntaxTheme.color(for: .string) ?? .labelColor
+            case .number: SyntaxTheme.color(for: .number) ?? .labelColor
+            case .bool, .null: SyntaxTheme.color(for: .keyword) ?? .labelColor
             case .object, .array: .secondaryLabelColor
             }
         }

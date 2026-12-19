@@ -3,11 +3,10 @@ import MeridianCore
 import SwiftUI
 
 /// The Files sidebar mode: the Favorites section over the file tree, and
-/// nothing else. The title bar's search field (`SearchField`, ADR 0015)
-/// filters the tree by name, or, in its Text scope, replaces the tree with
-/// the matching lines (`TextSearchResults`). Every file operation is a
-/// keyboard shortcut or a context-menu item; the only button is the
-/// root row's menu button (ADR 0006, ADR 0007).
+/// nothing else; searches list what they find in the Power Menu (ADR
+/// 0041). Every file operation is a keyboard shortcut or a context-menu
+/// item; the only button is the menu button in the pane's title row
+/// (`ExplorerMenuButton`, ADR 0040).
 ///
 /// The tree is an `NSTableView` of flat `FileRow`s (`FileTreeTable`, ADR
 /// 0005). Selection is by path, so it survives reloads; selecting previews,
@@ -34,7 +33,7 @@ struct FilesSidebar: View {
     }
 
     private var content: some View {
-        list
+        tree
             .onChange(of: files.selection) { _, selection in
                 if let selection { project.preview(selection) }
             }
@@ -110,46 +109,30 @@ struct FilesSidebar: View {
 
     // MARK: List
 
-    @ViewBuilder private var list: some View {
-        if files.showsTextSearch {
-            TextSearchResults(project: project, files: files)
-        } else if CommandPalette.stateQuery(files.palette) != nil {
-            StateSearchResults(tofu: project.tofu)
-        } else {
-            tree
-        }
-    }
-
     private var tree: some View {
         VStack(spacing: 0) {
-            if !project.state.favorites.isEmpty && files.filterRows == nil {
+            if !project.state.favorites.isEmpty {
                 favoritesList
                 Divider()
             }
-            RootFolderRow(name: project.ref.name, path: project.ref.displayPath, menu: menu(for: ""),
-                          context: context, moreMenu: rootMoreMenu)
             if let error = files.rootError {
                 ContentUnavailableView("Can’t Read Folder", systemImage: "exclamationmark.triangle",
                                        description: Text(error))
                 .frame(maxHeight: .infinity)
-            } else if files.filterRows?.isEmpty == true {
-                ContentUnavailableView(files.isIndexing ? "Searching…" : "No Matches",
-                                       systemImage: "line.3.horizontal.decrease")
-                .frame(maxHeight: .infinity)
             } else {
                 FileTreeTable(
-                    rows: files.displayedRows,
+                    rows: files.rows,
                     selection: $files.selection,
                     favorites: Set(project.state.favorites),
                     gitBadges: project.git.badges,
-                    focusRequest: files.treeFocusRequest,
+                    wantsFocus: $files.wantsTreeFocus,
                     actions: treeActions
                 )
             }
         }
         // Fill the pane and pin to its top: with no rows the empty-state
         // view alone would leave the stack short, and the pane would centre
-        // it, dropping the root row halfway down.
+        // it.
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
     }
 
@@ -190,29 +173,18 @@ struct FilesSidebar: View {
             fileURL: { url($0) },
             selectParent: { files.selectParent() },
             trash: { files.requestTrash($0) },
+            openPowerMenu: { files.openSearch($0) },
             menu: { menu(for: $0) }
         )
     }
 
     private func activate(_ path: String) {
-        if path.isEmpty { return }
-        if files.isDirectory(path) {
-            if files.entry(at: path) != nil { files.toggle(path) } else { Task { await files.reveal(path) } }
-        } else if files.entry(at: path) == nil {
-            // A filter result not loaded in the tree yet: reveal it first.
-            Task {
-                await files.reveal(path)
-                project.open(path)
-            }
-        } else {
-            project.open(path)
-        }
+        if !path.isEmpty { project.open(path) }
     }
 
     /// Right expands a folder; Left collapses it, or moves to the parent
     /// when it is already collapsed (or a file).
     private func setExpanded(_ path: String, _ expanded: Bool) {
-        guard files.filterRows == nil else { return }
         let isFolder = files.entry(at: path)?.isDirectory == true
         if isFolder && files.isExpanded(path) != expanded {
             files.setExpanded(path, expanded)
@@ -270,26 +242,6 @@ struct FilesSidebar: View {
             },
         ]
         return items
-    }
-
-    /// The root row's menu: New File and New Folder (the File
-    /// menu's actions, so they go in the selected folder, or the root when
-    /// nothing is selected), then whole-tree actions that have no place on
-    /// a single row.
-    private func rootMoreMenu() -> [StatusMenuSection] {
-        let reveal = MeridianCommands.revealInFinder
-        let create = [MeridianCommands.newFile, MeridianCommands.newFolder].map { action in
-            StatusMenuItem(title: action.title(context), detail: action.shortcutDescription,
-                           isEnabled: action.enabled(in: context)) { action.perform(context) }
-        }
-        return [StatusMenuSection(items: create), StatusMenuSection(items: [
-            StatusMenuItem(title: "Refresh") { files.refreshAll() },
-            StatusMenuItem(title: "Collapse All", isEnabled: files.filterRows == nil) { files.collapseAll() },
-        ]), StatusMenuSection(items: [
-            StatusMenuItem(title: reveal.title(context), isEnabled: reveal.enabled(in: context)) {
-                reveal.perform(context)
-            },
-        ])]
     }
 
     // MARK: Operations
@@ -367,81 +319,57 @@ struct FilesSidebar: View {
     }
 }
 
-// MARK: - Rows
+// MARK: - Explorer menu
 
-/// The folder the window opened, at the top of the tree: an open folder
-/// and its name, set like a tree row at depth zero so the tree reads as
-/// its contents (VS Code names the root the same way). It stays put while
-/// the tree scrolls under it. Its context menu is the one for the empty
-/// space below the rows, which acts on the project root.
-///
-/// At its right end a menu button (`ModeGlyph.alignLeft`) opens a menu of New File, New Folder,
-/// Refresh, Collapse All and Reveal in Finder, as in VS Code's explorer
-/// header. It always shows, in the name's colour, so the menu is easy to
-/// find.
-private struct RootFolderRow: View {
-    let name: String
-    /// The full path, for the tooltip.
-    let path: String
-    let menu: [FileMenuItem]
-    let context: ActionContext
-    /// Built when the menu opens, so its rows are current.
-    let moreMenu: @MainActor () -> [StatusMenuSection]
-
-    private static let menuIconSize: CGFloat = 16
-    /// Space after the menu button, so it sits centred under the panel
-    /// button at the pane's top right (`PaneHeader`), which is a larger
-    /// square set `TitleBar.controlsPadding` in from the edge.
-    private static let menuTrailingPadding = TitleBar.controlsPadding + (TitleBar.iconSize - menuIconSize) / 2
-
-    @State private var hovering = false
-
-    var body: some View {
-        HStack(spacing: 4) {
-            Image(nsImage: FileIcon.image(for: name, isDirectory: true, isExpanded: true))
-                .resizable()
-                .scaledToFit()
-                .frame(width: FileIcon.size, height: FileIcon.size)
-            Text(name)
-                .font(PaneStyle.chromeFont(size: 12, weight: .semibold))
-                .lineLimit(1)
-                .truncationMode(.middle)
-            Spacer(minLength: 0)
-            moreButton
+/// The menus of the Explorer's title row (ADR 0040), which took over from
+/// the tree's root folder row.
+@MainActor
+enum ExplorerMenu {
+    /// The menu button's: New File and New Folder (the File menu's
+    /// actions, so they go in the selected folder, or the root when
+    /// nothing is selected), then whole-tree actions that have no place on
+    /// a single row.
+    static func more(_ context: ActionContext) -> [StatusMenuSection] {
+        guard let files = context.project?.files else { return [] }
+        let reveal = MeridianCommands.revealInFinder
+        let create = [MeridianCommands.newFile, MeridianCommands.newFolder].map { action in
+            StatusMenuItem(title: action.title(context), detail: action.shortcutDescription,
+                           isEnabled: action.enabled(in: context)) { action.perform(context) }
         }
-        // Where a depth-zero row's chevron starts, so the icon sits over
-        // the top-level rows' chevrons.
-        .padding(.leading, FileCellView.inset)
-        .padding(.trailing, Self.menuTrailingPadding)
-        .frame(height: 24)
-        .frame(maxWidth: .infinity)
-        .background(hovering ? PaneStyle.hover : .clear)
-        .contentShape(Rectangle())
-        .onHover { hovering = $0 }
-        .help(path)
-        .popupContextMenu {
-            var sections: [StatusMenuSection] = []
-            var items: [StatusMenuItem] = []
-            for item in menu + [.separator] {
-                switch item {
-                case .separator:
-                    if !items.isEmpty { sections.append(StatusMenuSection(items: items)) }
-                    items = []
-                case .action(let title, let isEnabled, let isDestructive, _, let perform):
-                    items.append(StatusMenuItem(title: title, isEnabled: isEnabled, isDestructive: isDestructive,
-                                                key: "\(items.count):\(title)") { perform() })
-                }
-            }
-            return sections
-        }
-        .accessibilityElement(children: .contain)
-        .accessibilityAddTraits(.isHeader)
+        return [StatusMenuSection(items: create), StatusMenuSection(items: [
+            StatusMenuItem(title: "Refresh") { files.refreshAll() },
+            StatusMenuItem(title: "Collapse All") { files.collapseAll() },
+        ]), StatusMenuSection(items: [
+            StatusMenuItem(title: reveal.title(context), isEnabled: reveal.enabled(in: context)) {
+                reveal.perform(context)
+            },
+        ])]
     }
 
-    /// The menu button that opens `moreMenu` under it.
-    private var moreButton: some View {
-        StatusMenuButton(sections: moreMenu, dropsDown: true) {
-            ModeGlyph.alignLeft.icon(size: Self.menuIconSize)
+    /// The title row's right-click menu: what acts on the project's root
+    /// whatever is selected, also when the rows leave no empty space under
+    /// them to right-click.
+    static func root(_ context: ActionContext) -> [StatusMenuSection] {
+        guard let files = context.project?.files else { return [] }
+        let ignored = MeridianCommands.showIgnoredFiles
+        return [StatusMenuSection(items: [
+            StatusMenuItem(title: "New File in Project Root…") { files.requestNewFile(in: "") },
+            StatusMenuItem(title: "New Folder in Project Root…") { files.requestNewFolder(in: "") },
+        ]), StatusMenuSection(items: [
+            StatusMenuItem(title: ignored.title(context)) { ignored.perform(context) },
+        ])]
+    }
+}
+
+/// The button in the corner of the Explorer's title row that opens
+/// `ExplorerMenu.more` under it. It always shows, in the title's colour,
+/// so the menu is easy to find.
+struct ExplorerMenuButton: View {
+    let context: ActionContext
+
+    var body: some View {
+        StatusMenuButton(sections: { ExplorerMenu.more(context) }, dropsDown: true) {
+            ModeGlyph.alignLeft.icon(size: PaneText.menuIconSize)
                 .contentShape(Rectangle())
                 .accessibilityLabel("More Actions")
         }
@@ -450,6 +378,8 @@ private struct RootFolderRow: View {
         .help("More Actions")
     }
 }
+
+// MARK: - Rows
 
 /// A row in the Favorites section.
 private struct FavoriteRow: View {
@@ -612,233 +542,5 @@ private struct NamePromptPopup: View {
     private func confirm() {
         guard problem == nil else { return }
         commit(name)
-    }
-}
-
-// MARK: - Text search results
-
-/// The Text scope's results, in the tree's place: a summary line, then each
-/// file with its matching lines under it, the matches highlighted. Clicking
-/// a line opens the file with the caret on the match. While the replace
-/// row is open (ADR 0027) each match shows struck through with its
-/// replacement after it, and hovering a line or a file offers to replace
-/// just there. At most
-/// `TextSearch.matchLimit` lines, so a lazy SwiftUI stack is enough here;
-/// the 10k-row lists of ADR 0005 stay in AppKit.
-private struct TextSearchResults: View {
-    let project: ProjectModel
-    let files: FilesStore
-
-    var body: some View {
-        VStack(spacing: 0) {
-            if let notice = files.replaceNotice {
-                Text(notice)
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(.horizontal, 12)
-                    .padding(.top, 6)
-            }
-            results
-                .frame(maxHeight: .infinity)
-        }
-    }
-
-    @ViewBuilder private var results: some View {
-        if let error = files.textSearchError {
-            ContentUnavailableView(error, systemImage: "exclamationmark.magnifyingglass")
-        } else if let result = files.textResult {
-            if result.files.isEmpty {
-                ContentUnavailableView(files.isSearchingText ? "Searching…" : "No Matches",
-                                       systemImage: "text.magnifyingglass")
-            } else {
-                list(result)
-            }
-        } else {
-            ContentUnavailableView("Searching…", systemImage: "text.magnifyingglass")
-        }
-    }
-
-    /// The compiled query and replacement template while the replace row
-    /// is open, for the rows' previews.
-    private var replacing: MatchRow.Replacing? {
-        guard files.showsReplace, let search = files.lastTextSearch,
-              let expression = try? search.query.expression() else { return nil }
-        return MatchRow.Replacing(expression: expression, template: search.query.template(for: files.replacement))
-    }
-
-    private func list(_ result: TextSearch.Result) -> some View {
-        let replacing = replacing
-        return ScrollView {
-            LazyVStack(alignment: .leading, spacing: 0) {
-                Text(Self.summary(result))
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                    .padding(.horizontal, 12)
-                    .padding(.vertical, 6)
-                ForEach(result.files) { file in
-                    FileHeader(file: file, replace: replacing == nil ? nil : { project.replace(.file(file.path)) })
-                    ForEach(file.matches, id: \.line) { match in
-                        MatchRow(match: match, replacing: replacing,
-                                 open: { project.open(file.path, line: match.line, column: match.column) },
-                                 replace: { project.replace(.line(file.path, match.line)) })
-                    }
-                }
-            }
-            .padding(.bottom, 8)
-        }
-    }
-
-    private static func summary(_ result: TextSearch.Result) -> String {
-        let fileCount = result.files.count
-        let files = "\(fileCount) \(fileCount == 1 ? "file" : "files")"
-        if result.isTruncated { return "First \(result.matchCount.formatted()) matches, in \(files)" }
-        return "\(result.matchCount) \(result.matchCount == 1 ? "match" : "matches") in \(files)"
-    }
-}
-
-/// A file in the results: its icon and name, its folder dimmed, and how
-/// many lines matched.
-private struct FileHeader: View {
-    let file: TextSearch.FileMatches
-    /// Replaces the file's matches; nil while the replace row is closed.
-    let replace: (() -> Void)?
-
-    @State private var hovering = false
-
-    var body: some View {
-        let name = (file.path as NSString).lastPathComponent
-        let folder = (file.path as NSString).deletingLastPathComponent
-        HStack(spacing: 5) {
-            FileIconView(name: name)
-            Text(name).lineLimit(1)
-            if !folder.isEmpty {
-                Text(folder)
-                    .foregroundStyle(.secondary)
-                    .lineLimit(1)
-                    .truncationMode(.head)
-            }
-            Spacer(minLength: 4)
-            if hovering, let replace {
-                ReplaceButton(label: "Replace in File", action: replace)
-            } else {
-                Text("\(file.matches.count)")
-                    .foregroundStyle(.secondary)
-                    .monospacedDigit()
-            }
-        }
-        .font(PaneStyle.chromeFont(size: 11.5))
-        .padding(.horizontal, 12)
-        .frame(height: 24)
-        .contentShape(Rectangle())
-        .onHover { hovering = $0 }
-        .help(file.path)
-    }
-}
-
-/// One matching line: its number and the line, the matches on the
-/// selected-tab wash. Highlights on hover, as tree rows do.
-private struct MatchRow: View {
-    /// What the replace row would do to the line.
-    struct Replacing {
-        let expression: NSRegularExpression
-        let template: String
-    }
-
-    let match: TextSearch.Match
-    /// Set while the replace row is open.
-    let replacing: Replacing?
-    let open: () -> Void
-    /// Replaces the line's matches.
-    let replace: () -> Void
-
-    @State private var hovering = false
-
-    var body: some View {
-        Button(action: open) {
-            HStack(alignment: .firstTextBaseline, spacing: 8) {
-                Text("\(match.line)")
-                    .foregroundStyle(.tertiary)
-                    .monospacedDigit()
-                    .frame(minWidth: 28, alignment: .trailing)
-                Text(replacing.map { Self.replaced(match, $0) } ?? Self.highlighted(match))
-                    .lineLimit(1)
-                    .truncationMode(.tail)
-                Spacer(minLength: 0)
-            }
-            .font(PaneStyle.chromeFont(size: 11))
-            .padding(.leading, 18)
-            .padding(.trailing, hovering && replacing != nil ? 32 : 12)
-            .frame(height: 22)
-            .background(hovering ? PaneStyle.hover : .clear)
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .overlay(alignment: .trailing) {
-            if hovering, replacing != nil {
-                ReplaceButton(label: "Replace", action: replace)
-                    .padding(.trailing, 12)
-            }
-        }
-        .onHover { hovering = $0 }
-    }
-
-    /// The preview with each match struck through on the removed colour
-    /// and what it becomes after it on the added colour, as a diff shows.
-    private static func replaced(_ match: TextSearch.Match, _ replacing: Replacing) -> AttributedString {
-        var text = AttributedString()
-        for segment in TextSearch.replacementPreview(of: match.preview, expression: replacing.expression,
-                                                     template: replacing.template) {
-            guard let replacement = segment.replacement else {
-                text += AttributedString(segment.text)
-                continue
-            }
-            var removed = AttributedString(segment.text)
-            removed.strikethroughStyle = .single
-            removed.backgroundColor = Color(nsColor: Ayu.vcsRemoved.color).opacity(0.25)
-            text += removed
-            if !replacement.isEmpty {
-                var added = AttributedString(replacement)
-                added.backgroundColor = Color(nsColor: Ayu.vcsAdded.color).opacity(0.25)
-                added.foregroundColor = .primary
-                text += added
-            }
-        }
-        return text
-    }
-
-    /// The preview with each match on the accent wash.
-    private static func highlighted(_ match: TextSearch.Match) -> AttributedString {
-        var text = AttributedString(match.preview)
-        let utf16 = match.preview.utf16
-        for range in match.ranges {
-            guard let lower = utf16.index(utf16.startIndex, offsetBy: range.lowerBound, limitedBy: utf16.endIndex),
-                  let upper = utf16.index(utf16.startIndex, offsetBy: range.upperBound, limitedBy: utf16.endIndex),
-                  let start = AttributedString.Index(lower, within: text),
-                  let end = AttributedString.Index(upper, within: text) else { continue }
-            text[start..<end].backgroundColor = PaneStyle.accent.opacity(0.3)
-            text[start..<end].foregroundColor = .primary
-        }
-        return text
-    }
-}
-
-/// The small replace icon on a hovered result row or file header.
-private struct ReplaceButton: View {
-    let label: String
-    let action: () -> Void
-
-    var body: some View {
-        Button(action: action) {
-            Image(systemName: "arrow.2.squarepath")
-                .resizable()
-                .scaledToFit()
-                .frame(width: 12, height: 12)
-                .foregroundStyle(PaneStyle.accent)
-                .contentShape(Rectangle())
-        }
-        .buttonStyle(.borderless)
-        .help(label)
-        .accessibilityLabel(label)
     }
 }

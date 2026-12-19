@@ -328,11 +328,13 @@ struct HistoryTable: NSViewRepresentable {
 
 /// A table that tracks the row under the pointer, for the hover wash
 /// (`FileRowView`), the way the Files tree does, and opens the selected
-/// row on Return.
+/// row on Return. The OpenTofu pane's `StateTree` uses it too.
 final class HoverTableView: NSTableView {
     private(set) var hoveredRow = -1
     private var hoverArea: NSTrackingArea?
     var onReturn: (() -> Void)?
+    /// Takes a key before the table does; answers whether it was used.
+    var onKey: ((NSEvent) -> Bool)?
 
     override func updateTrackingAreas() {
         super.updateTrackingAreas()
@@ -378,6 +380,7 @@ final class HoverTableView: NSTableView {
     }
 
     override func keyDown(with event: NSEvent) {
+        if onKey?(event) == true { return }
         if event.keyCode == 36 || event.keyCode == 76 {
             onReturn?()
             return

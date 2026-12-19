@@ -137,6 +137,8 @@ final class StatusMenuPopup {
         /// Above the status bar at the window's trailing side: a popup with
         /// no item to hang from (the Plan popup; the side pane is there).
         case trailing
+        /// In the middle of the window: the Power Menu (ADR 0041).
+        case center
     }
 
     private static var current: StatusMenuPopup?
@@ -147,6 +149,7 @@ final class StatusMenuPopup {
     private weak var parent: NSWindow?
     private weak var anchor: NSView?
     private var onClose: (@MainActor () -> Void)?
+    private var onKey: (@MainActor (NSEvent) -> Bool)?
     private var monitor: Any?
     private var observers: [NSObjectProtocol] = []
 
@@ -192,15 +195,18 @@ final class StatusMenuPopup {
 
     /// Shows `content` in a popup of `size` (shrunk to fit the window),
     /// replacing any open one; it takes the keyboard, so it can hold text
-    /// fields. `onClose` runs when it closes by itself (outside click,
+    /// fields. `onKey` sees each key first, Escape included, and answers
+    /// whether it used it. `onClose` runs when it closes by itself (outside click,
     /// Escape) or through `dismiss`.
     static func present<Content: View>(id: String, in window: NSWindow, size: NSSize, placement: Placement = .trailing,
+                                       onKey: (@MainActor (NSEvent) -> Bool)? = nil,
                                        onClose: @escaping @MainActor () -> Void,
                                        @ViewBuilder content: () -> Content) {
         if current?.id == id { return }
         current?.close()
         current = StatusMenuPopup(window: window, placement: placement, size: size, id: id,
                                   content: AnyView(content()), onClose: onClose)
+        current?.onKey = onKey
     }
 
     /// Closes the popup `present` opened with `id`, if it is still open.
@@ -306,6 +312,9 @@ final class StatusMenuPopup {
         case .trailing:
             x = bounds.maxX - margin - width
             y = floor
+        case .center:
+            x = (bounds.midX - width / 2).rounded()
+            y = (bounds.midY - height / 2).rounded()
         }
         x = x.clamped(to: (bounds.minX + margin)...(bounds.maxX - margin - width))
         y = y.clamped(to: floor...max(floor, ceiling - height))
@@ -328,8 +337,11 @@ final class StatusMenuPopup {
         monitor = nil
         observers.forEach(NotificationCenter.default.removeObserver)
         observers = []
+        let hadKey = panel.isKeyWindow
         parent?.removeChildWindow(panel)
         panel.orderOut(nil)
+        // At once, so an action run next finds its window key.
+        if hadKey { parent?.makeKey() }
         if Self.current === self { Self.current = nil }
         let finish = onClose
         onClose = nil
@@ -391,6 +403,11 @@ final class StatusMenuPopup {
     /// and stop there, and any other key closes it and goes on; a custom
     /// popup gets its keys.
     private func passesKey(_ event: NSEvent) -> Bool {
+        if let onKey, event.window === panel {
+            // Keys that compose a character belong to the input method.
+            if (panel.firstResponder as? NSTextView)?.hasMarkedText() == true { return true }
+            if onKey(event) { return false }
+        }
         if event.keyCode == 53 {                           // Escape
             close()
             return false

@@ -174,7 +174,87 @@ enum LintReports {
         return diagnostics
     }
 
+    // MARK: Swift compiler
+
+    /// `swiftc -parse -diagnostic-style llvm`, on stderr: `<stdin>:2:9:
+    /// error: message`, each followed by the source line and a caret, which
+    /// are skipped. Output without one such line means it couldn't run.
+    static func swiftc(_ stderr: String, _ positions: LintPositions, source: String) throws -> [Diagnostic] {
+        let report = /^<stdin>:(\d+):(\d+): (error|warning): (.*)$/
+        let diagnostics = stderr.split(whereSeparator: \.isNewline).compactMap { line -> Diagnostic? in
+            guard let match = String(line).wholeMatch(of: report) else { return nil }
+            let (_, row, column, level, message) = match.output
+            return positions.diagnostic(
+                level == "error" ? .error : .warning, String(message), source: source,
+                line: Int(row) ?? 1, column: Int(column) ?? 1, unit: .utf8)
+        }
+        if diagnostics.isEmpty { try requireSilence(stderr, tool: "swiftc") }
+        return diagnostics
+    }
+
+    // MARK: Node.js
+
+    /// `node --check`, on stderr: `[stdin]:2`, the source line, carets
+    /// under the mistake (none at the end of the file), then `SyntaxError:
+    /// message` and a stack trace. Node stops at the first error.
+    ///
+    /// `Unexpected token '<'` is dropped: it is how JSX in a `.js` file
+    /// looks to Node, and that is a project's choice, not a mistake.
+    static func node(_ stderr: String, _ positions: LintPositions, source: String) throws -> [Diagnostic] {
+        let lines = stderr.split(omittingEmptySubsequences: false, whereSeparator: \.isNewline).map(String.init)
+        let prefix = "SyntaxError: "
+        guard let place = lines.firstIndex(where: { $0.hasPrefix("[stdin]:") }),
+              let row = Int(lines[place].dropFirst("[stdin]:".count)),
+              let error = lines[place...].first(where: { $0.hasPrefix(prefix) }) else {
+            try requireSilence(stderr, tool: "node")
+            return []
+        }
+        let message = String(error.dropFirst(prefix.count))
+        if message == "Unexpected token '<'" { return [] }
+        var column = 1
+        var length = 0
+        if place + 2 < lines.count {
+            let carets = lines[place + 2]
+            let indent = carets.prefix { $0 == " " || $0 == "\t" }.count
+            let width = carets.dropFirst(indent).prefix { $0 == "^" }.count
+            if width > 0 { (column, length) = (indent + 1, width) }
+        }
+        return [positions.diagnostic(.error, message, source: source, line: row, column: column,
+                                     endLine: row, endColumn: column + length, unit: .utf16)]
+    }
+
+    // MARK: bash
+
+    /// `bash -n`, on stderr: `bash: line 3: message`. Bash stops at the
+    /// first error, and the lines after it only repeat it. It gives no
+    /// column, so the line's code is underlined.
+    ///
+    /// macOS ships bash 3.2, which rejects operators bash 4 added; an error
+    /// on a line using one is dropped, since a newer bash accepts it.
+    static func bash(_ stderr: String, _ positions: LintPositions, source: String, text: String) throws -> [Diagnostic] {
+        let report = /^.*?: line (\d+): (.*)$/
+        for line in stderr.split(whereSeparator: \.isNewline) {
+            guard let match = String(line).wholeMatch(of: report), let row = Int(match.output.1) else { continue }
+            let lines = text.split(omittingEmptySubsequences: false, whereSeparator: \.isNewline)
+            let code = row >= 1 && row <= lines.count ? lines[row - 1] : ""
+            if ["|&", "&>>", ";&", ";;&"].contains(where: { code.contains($0) }) { return [] }
+            let indent = code.prefix(while: \.isWhitespace).utf16.count
+            return [positions.diagnostic(.error, String(match.output.2), source: source, line: row, column: indent + 1,
+                                         endLine: row, endColumn: code.utf16.count + 1, unit: .utf16)]
+        }
+        try requireSilence(stderr, tool: "bash")
+        return []
+    }
+
     // MARK: Helpers
+
+    /// Tools that print only problems say nothing about a good file, so
+    /// other output means the check itself failed.
+    private static func requireSilence(_ stderr: String, tool: String) throws {
+        guard stderr.allSatisfy(\.isWhitespace) else {
+            throw LintError.failed(tool: tool, detail: LintError.summary(stderr: stderr, stdout: Data()))
+        }
+    }
 
     /// "message (rule)", or the message alone.
     private static func labelled(_ message: String, _ rule: String?) -> String {

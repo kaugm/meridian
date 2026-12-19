@@ -3,7 +3,7 @@ import MeridianCore
 import MeridianGit
 import os
 
-/// One row of the Changes view: a path in one of its sections. The same
+/// One row of the Git pane's changes: a path in one of its sections. The same
 /// file can show twice (staged and with further unstaged changes), so the
 /// section is part of its identity.
 struct GitChange: Identifiable, Hashable {
@@ -50,7 +50,7 @@ struct GitChange: Identifiable, Hashable {
 /// status` current (refreshed from FSEvents in the work tree and the git
 /// folder, and after Meridian's own git calls, coalesced so no more than one
 /// runs at a time), and publishes what the Git pane, the Files tree's
-/// badges, the status bar and the editor's blame line and gutter show.
+/// badges, the status bar and the editor's gutter show.
 /// Every git call goes through `GitService` and so through `Exec` (ADR
 /// 0004); fetch, pull and push stream their progress into the pane (ADR
 /// 0025).
@@ -70,7 +70,7 @@ struct GitChange: Identifiable, Hashable {
     /// `HEAD` so the status bar follows a checkout in the terminal at once.
     private(set) var head: GitHead?
     /// Counts changes to the git folder (commits, checkouts, resets), so
-    /// views holding a blame know to ask again.
+    /// the branch list knows to load again.
     private(set) var revision = 0
 
     // MARK: Status
@@ -113,7 +113,9 @@ struct GitChange: Identifiable, Hashable {
 
     // MARK: Pane
 
-    /// What the Git pane shows under its branch line.
+    /// What the Git pane shows under its branch line: its page (staged
+    /// files, changes and recent commits, ADR 0040), or one of the longer
+    /// lists opened from menus, which have a way back to it.
     enum PaneView: String, CaseIterable {
         case changes
         case history
@@ -151,6 +153,11 @@ struct GitChange: Identifiable, Hashable {
 
     // MARK: History
 
+    /// The newest commits, for the pane's Recent Commits. Kept apart from
+    /// `history`, which the History view's filter narrows.
+    private(set) var recentCommits: [GitCommit] = []
+    /// How many `recentCommits` lists.
+    private static let recentCommitLimit = 15
     /// The History view's commits, newest first, a page at a time.
     private(set) var history: [GitCommit] = []
     /// The last page came back short: there is nothing older to load.
@@ -183,13 +190,23 @@ struct GitChange: Identifiable, Hashable {
     /// The message typed before Amend was turned on, put back when it is
     /// turned off.
     @ObservationIgnored private var draftBeforeAmend: (String, String)?
-    /// Asks the commit box to take keyboard focus (Commit… in the menu).
-    private(set) var commitFocusRequest = 0
+    /// The commit popup is up (`CommitPopup`).
+    var isCommitPromptPresented = false
 
     // MARK: Diff
 
     /// The diff shown in the editor area, if any.
     private(set) var diff: GitDiffModel?
+
+    // MARK: Commit search
+
+    /// What the Power Menu's `#` found for `query`, or why it couldn't look.
+    struct CommitSearch {
+        let query: String
+        var commits: [GitCommit] = []
+        var error: String?
+    }
+    private(set) var commitSearch: CommitSearch?
 
     // MARK: Prompts
 
@@ -220,6 +237,10 @@ struct GitChange: Identifiable, Hashable {
     @ObservationIgnored var isPaneVisible: () -> Bool = { false }
     /// Shows the Git pane.
     @ObservationIgnored var showPane: () -> Void = {}
+    /// Opens the Power Menu (`:` and `/` in the pane).
+    @ObservationIgnored var openPowerMenu: (PaletteMode) -> Void = { _ in }
+    /// Incremented when the pane's page should take the keyboard.
+    var pageFocusRequest = 0
     /// Opens a file (an absolute path) in the editor.
     @ObservationIgnored var openFile: (String) -> Void = { _ in }
     /// The window, for confirmation sheets.
@@ -233,6 +254,7 @@ struct GitChange: Identifiable, Hashable {
     @ObservationIgnored private var isRefreshing = false
     @ObservationIgnored private var refreshPending = false
     @ObservationIgnored private var remoteTask: Task<Void, Never>?
+    @ObservationIgnored private var commitSearchTask: Task<Void, Never>?
     /// What the remote list and tip commit were last read for: the tip's
     /// hash and the git config's modification date. Most refreshes follow
     /// a work tree edit, which changes neither, so they run `git status`
@@ -592,6 +614,7 @@ struct GitChange: Identifiable, Hashable {
             commitBody = ""
             self.amend = false
             draftBeforeAmend = nil
+            isCommitPromptPresented = false
         }
     }
 
@@ -616,10 +639,13 @@ struct GitChange: Identifiable, Hashable {
         }
     }
 
-    /// Commit… (Option-Command-C): shows the pane and focuses the message.
-    func focusCommitMessage() {
+    /// Commit… (Option-Command-C, or `c` in the pane): shows the pane, where
+    /// a failure reads, and opens the commit popup. A message typed before
+    /// is still there.
+    func promptCommit() {
+        paneView = .changes
         showPane()
-        commitFocusRequest += 1
+        isCommitPromptPresented = true
     }
 
     // MARK: Diffs
@@ -1023,6 +1049,55 @@ struct GitChange: Identifiable, Hashable {
         showPane()
     }
 
+    /// Reads the pane's Recent Commits again. A failed read keeps the last
+    /// list; the History view shows why history can't be read.
+    func loadRecentCommits() async {
+        guard let service, status?.branch.isUnborn == false else {
+            if !recentCommits.isEmpty { recentCommits = [] }
+            return
+        }
+        guard let commits = try? await service.log(limit: Self.recentCommitLimit, context: context()),
+              !Task.isCancelled else { return }
+        if commits != recentCommits { recentCommits = commits }
+    }
+
+    /// Finds commits by message or hash, on any branch, as the Power Menu's
+    /// text changes; the last results stay until the new ones are in.
+    /// Empty clears them.
+    func searchCommits(_ text: String) {
+        commitSearchTask?.cancel()
+        guard !text.isEmpty, let service else {
+            commitSearch = nil
+            return
+        }
+        commitSearchTask = Task {
+            try? await Task.sleep(for: .milliseconds(200))
+            guard !Task.isCancelled else { return }
+            var search = CommitSearch(query: text)
+            do throws(ExecError) {
+                search.commits = try await service.searchCommits(text, context: context())
+            } catch {
+                // A repository with no commits fails too: nothing to find.
+                if status?.branch.isUnborn != true { search.error = error.summary }
+            }
+            guard !Task.isCancelled else { return }
+            commitSearch = search
+        }
+    }
+
+    /// A click on a commit in the pane: opens it (its files under it in the
+    /// pane, its detail in the editor area), goes back to the commit from
+    /// a diff, or closes it when it is already on show.
+    func toggleCommit(_ commit: GitCommit) {
+        if commitDetail?.commit.hash != commit.hash {
+            openCommit(commit)
+        } else if diff != nil {
+            diff = nil
+        } else {
+            commitDetail = nil
+        }
+    }
+
     /// Shows `commit`'s detail in the editor area.
     func openCommit(_ commit: GitCommit) {
         guard let service else { return }
@@ -1035,7 +1110,7 @@ struct GitChange: Identifiable, Hashable {
 
     /// Opens the parent `hash` of the commit on show (a click in the header).
     func openCommit(hash: String) {
-        if let known = (history + incoming + outgoing).first(where: { $0.hash.hasPrefix(hash) || hash.hasPrefix($0.hash) }) {
+        if let known = (recentCommits + history + incoming + outgoing).first(where: { $0.hash.hasPrefix(hash) || hash.hasPrefix($0.hash) }) {
             openCommit(known)
         } else {
             openCommit(GitCommit(hash: hash))
@@ -1057,29 +1132,6 @@ struct GitChange: Identifiable, Hashable {
     func copyHash(_ commit: GitCommit) {
         NSPasteboard.general.clearContents()
         NSPasteboard.general.setString(commit.hash, forType: .string)
-    }
-
-    // MARK: Blame
-
-    /// Who last changed each line of the file at `url`: `git blame` through
-    /// `Exec` with the window's context. Given `contents` (the bytes an
-    /// unsaved buffer would save), git blames those instead of the file on
-    /// disk, so line numbers match the editor. Nil outside a repository,
-    /// for untracked files, or if git fails: the blame line then shows
-    /// nothing rather than an error.
-    func blame(_ url: URL, contents: Data?, context: ExecutionContext) async -> GitBlame? {
-        guard repository != nil || head != nil else { return nil }
-        let arguments = GitBlame.arguments(fileName: url.lastPathComponent, fromStandardInput: contents != nil)
-        let options = ExecOptions(timeout: .seconds(10), input: contents,
-                                  purpose: .gitBackgroundRead, throwsOnFailure: false)
-        guard let result = try? await Exec.shared.run("git", arguments, in: url.deletingLastPathComponent(),
-                                                      context: context, options: options),
-              result.exitCode == 0 else { return nil }
-        let output = result.stdout
-        // Parsing a long file's blame takes a moment; keep it off the main actor.
-        return await Task.detached(priority: .utility) {
-            GitBlame.parse(String(decoding: output, as: UTF8.self))
-        }.value
     }
 }
 

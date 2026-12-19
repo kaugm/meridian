@@ -10,15 +10,17 @@ Read with [REQUIREMENTS.md](REQUIREMENTS.md) and the ADRs in
                           │  application(_:open:) → openWindow(value: ProjectRef)
                           ▼
  ┌─ Project window ───────────────────────────────────────────────────────┐
- │ ● ● ●  ╭main.tf╮  values.yaml●                 │ Explorer            ⌕ │
+ │ ● ● ●   main.tf ×  values.yaml ●                                  ‹ + │
+ ├────────────────────────────────────────────────┬───────────────────────┤
+ │ main.tf                                        │ files  git  tofu    ▯ │
  │  12 │ …                                        │ ▸ modules             │
  │  13 │ …                                        │   main.tf             │
  │     │                                          │                       │
  ├────────────────────────────────────────────────┴───────────────────────┤
- │ ⎇ main ☁ dev  envs/dev/main.tf  Ln 12, Col 4      HCL  LF  ▤ ⎇ ◇ ☁ ▭ │
+ │ ⎇ main ☁ dev  envs/dev/main.tf  12:4              HCL  LF  ▤ ⎇ ◇ ☁ ▭ │
  └────────────────────────────────────────────────────────────────────────┘
-   editor tabs and the pane's title share the title bar; one side pane
-   (a mode or the terminal, filling it); controls in the status bar;
+   editor tabs span the title bar (ADR 0037); under it one side pane
+   (a view over the terminal, ADR 0039); controls in the status bar;
    1 pt draggable separators (ADR 0006, ADR 0007)
 ```
 
@@ -52,7 +54,7 @@ meridian/
 │   │   ├── Shell/                ProjectModel, window, side pane, separators, TitleBar, StatusBar, CommandFailure
 │   │   ├── Files/  Editor/  Git/  Tofu/  AWS/  Terminal/   feature UI (SwiftUI + representables)
 │   │   ├── Lint/                 LintStore: runs the linters on open files (ADR 0031)
-│   │   ├── Debug/                smoke test, exec check, benchmarks
+│   │   ├── Debug/                benchmarks
 │   ├── mrd/                      CLI launcher (tiny, Foundation only)
 │   ├── MeridianCore/             Exec, ExecutionContext, SearchPath, AppSettings, ProjectConfig (.meridian.toml),
 │   │                             FileTree, DirectoryReader, FileVisibility, FuzzyMatch, FileTypeQuery, FileOperations, FileIndex,
@@ -113,14 +115,16 @@ their shortcuts, in `File/Edit/View/Go/Window` menus. Git, OpenTofu and
 AWS have no menus (ADR 0017): each feature pane's context menu lists its
 actions (`MeridianCommands.actions(for:)`). Actions are also reachable
 from **context menus** and **inline buttons** in each view; the title
-bar carries the editor's tabs and the search field, the side pane's title
-row switches what the pane shows (Explorer, Source Control while it
-shows, OpenTofu, the terminal), and the status bar reports (ADR 0007,
-ADR 0015, ADR 0016). Icon-only buttons pass `iconSize` to
+bar carries the editor's tabs, the side pane's title
+row opens a menu of its views (Explorer, Git, OpenTofu), and the status
+bar reports, with the side pane's toggle as its last item (ADR 0007, ADR
+0016, ADR 0039, ADR 0042). Icon-only buttons pass `iconSize` to
 `ActionButton`, which fits SF Symbols and drawn `ModeGlyph`s to one square.
-The search field is also a **command palette** (ADR 0032): its prefix
+Everything is also in the **Power Menu** (ADR 0041), a `StatusMenuPopup`
+in the middle of the window. `PowerMenuModel` holds the chosen row and
+takes the keys before the text field; the line's prefix
 (`MeridianCore.PaletteInput`) picks a mode, and `CommandPalette` (app
-target) builds the rows under the field from the same definitions
+target) builds the rows from the same definitions
 (`MeridianCommands.paletteActions`) and from the git and tofu command
 lines that `MeridianGit.GitCommandLine` and `MeridianTofu.TofuCommandLine`
 read. One `MeridianCommands` type
@@ -142,8 +146,7 @@ the `project` focused value. Help › Search finds any menu item for free.
 One **FSEvents** stream per project (`DirectoryWatcher`), with a 150 ms
 latency as its debounce, reports changed *directories* (not files; `.git`
 is skipped) and drives the file tree (each changed folder that is listed is
-read again, keeping expansion and selection), git status refresh, the
-YAML/JSON problem scan of the changed folders, OpenTofu root detection
+read again, keeping expansion and selection), git status refresh, OpenTofu root detection
 when the change can affect roots, and reloads of unmodified open buffers.
 A second stream on the git folder catches commits, checkouts and fetches
 made outside Meridian. Becoming active re-reads nothing (ADR 0033). A single
@@ -190,22 +193,21 @@ to dirty buffers.
   the row under the pointer gets a lighter full-width wash, tracked by one
   tracking area on `FileTableView` (ADR 0019). A SwiftUI row for the
   opened folder sits above the table.
-- One search field, behind a caret button (‹) at the right end of the
-  editor's title bar (`SearchField`, ADR 0015), which is also the command
-  palette (ADR 0032); its two searches use the same index (built on first
-  use from `git ls-files -co --exclude-standard`, or a walk outside a
-  repo). Files (`/`, Command-P) fuzzy-matches names, or whole paths when
-  the query has a `/`, across the whole project and shows matches with
-  their folders in the tree. Text (no prefix, Shift-Command-F) runs
+- Search is the Power Menu's (ADR 0041), which lists the results and leaves
+  the tree alone; `FilesStore` runs it over one index (built on first use
+  from `git ls-files -co --exclude-standard`, or a walk outside a repo).
+  `/` (Command-P) fuzzy-matches names, or whole paths when the query has a
+  `/`, then searches text as no prefix (Command-F) does: with
   `MeridianCore.TextSearch` off the main actor (files over 2 MB and binary
-  files skipped, 1,000 matches at most) and lists matching lines in the
-  tree's place. `MeridianCore.FileTypeQuery` splits type words (`.tf`)
-  out of either search's query and narrows the files to those types
-  (ADR 0023). In Text, a replace row under the field (ADR 0027) runs
-  `TextSearch.replace` over every file the search read: open tabs as one
-  undoable edit in the editor, other files through `TextFile` off the
-  main actor (`ProjectModel.replace`, in `Files/SearchReplace.swift`).
-  The search reads unsaved tabs' text in place of their files. Favorites appear as a section above the tree, saved per
+  files skipped, 1,000 matches at most). `MeridianCore.FileTypeQuery`
+  splits type words (`.tf`) out of either query and narrows the files to
+  those types (ADR 0023). `PaletteReplacement` splits `old => new`, and
+  `ProjectModel.replace` (`Files/SearchReplace.swift`) runs
+  `TextSearch.replace` over a line, a file or every file the search read:
+  open tabs as one undoable edit in the editor, other files through
+  `TextFile` off the main actor. The search reads unsaved tabs' text in
+  place of their files. Commits are searched by `GitStore.searchCommits`
+  and state by `TofuStore.searchStates`. Favorites appear as a section above the tree, saved per
   project and reordered by dragging.
 - Git badges (M/A/D/R/U and conflicted) come from the cached status
   snapshot, and roll up to parent folders.
@@ -239,7 +241,7 @@ the saved text, a buffer keeps a `TextDigest` (length and SHA-256) of
 what was saved, not a copy of it. Closing a tab, a window
 (`WindowCloseGuard`) or the app with unsaved changes asks first. Editing
 commands (Toggle Comment, Shift Right/Left) are responder-chain actions on
-`CodeTextView`. Find is the title bar's search field (ADR 0027); Find
+`CodeTextView`. Find is the Power Menu's text search (ADR 0041); Find
 Next/Previous use `NSTextFinder` with the find pasteboard.
 
 **Highlighting** (ADR 0003). `MeridianSyntax.SyntaxHighlighter` keeps one
@@ -253,9 +255,9 @@ about tree-sitter: it asks a `TextColoring` (the app's `SyntaxColoring`)
 for colours through TextKit 2's `renderingAttributesValidator`, which runs
 only for laid-out (visible) lines and doesn't touch the text storage or
 undo. When the tree changes, the changed range is recoloured; the visible
-lines in it are redrawn at once. Colours are ayu's light and dark token
-colours (`SyntaxTheme` from the `Ayu` palette, ADR 0009), picked by the
-theme in Settings › General (ADR 0034). The languages
+lines in it are redrawn at once. Colours come from `SyntaxTheme`:
+Ayu Light's token colours (ADR 0009) or, in dark mode, Meridian's own
+Ember palette (ADR 0043), picked by the theme in Settings › General (ADR 0034). The languages
 are JSON, YAML, HCL, Bash, Markdown, Dockerfile, TOML, Python,
 JavaScript and Swift (ADR 0031).
 
@@ -265,8 +267,9 @@ JSON; Go › Go to Key… opens a popup of key paths with values. Buffers are
 checked off the main actor on load and 300 ms after typing, or three
 times the last check's duration if that is longer, one check at a time
 per buffer (`MeridianFormats`: `JSONParser`, `YAMLValidator`); the `Diagnostic`s
-show as coloured gutter numbers, squiggles, and in `ProblemsStore`, whose
-status bar counts open the Problems popup. JSON files from 8 MB open in
+show as coloured gutter numbers, squiggles, and in `ProblemsStore`. The
+status bar counts the focused file's and opens them in the Problems popup
+(ADR 0038). JSON files from 8 MB open in
 the JSON inspector (an outline over the lazy `JSONDocument`); multi-document
 YAML gets a document item in the status bar.
 
@@ -275,7 +278,9 @@ linters on open files through `MeridianLint.LintService` and `Exec`:
 ruff, ESLint, yamllint and SwiftLint read the live text on stdin when a
 file opens and 600 ms after typing stops; TFLint reads its module from
 disk on open and save. A project-local install (`node_modules/.bin`,
-`.venv/bin`) wins over the search path. Reports are parsed into
+`.venv/bin`) wins over the search path. Syntax checks run the same way
+(ADR 0038): `swiftc -parse`, `bash -n`, and `node --check` when ESLint
+gives no report. Reports are parsed into
 `Diagnostic`s with columns converted to UTF-16 and filed in
 `ProblemsStore` as `.lint`; the buffer shows them with the last `tofu
 validate`'s as its external problems. A missing linter is skipped, and
@@ -284,7 +289,7 @@ Tools turns each one on or off.
 
 ### Terminal
 
-- A pane right of the editor with tabs (`TerminalStore`), each a
+- Always under the side pane's view, with tabs (`TerminalStore`), each a
   `TerminalSession` owning a SwiftTerm `LocalProcessTerminalView` subclass
   ported from vtx's `TerminalPane` (no split tree). The session keeps its
   view while the tab is open, so hiding the pane or switching tabs keeps
@@ -294,7 +299,8 @@ Tools turns each one on or off.
 - `MeridianCore.ShellLaunch` (vtx's **shell integration**) builds the
   command line and environment: an OSC 7 working-directory hook loaded
   through `ZDOTDIR` (zsh), `--rcfile` (bash) or `XDG_DATA_DIRS` (fish),
-  never touching dotfiles; `TERM_PROGRAM=Meridian`; the captured login
+  never touching dotfiles; the prompt stays the user's, minus fixed text
+  colours in zsh (ADR 0044); `TERM_PROGRAM=Meridian`; the captured login
   `PATH`; and the window's AWS profile with credential variables removed.
   The viewed tofu workspace is *not* passed to shells, and git may prompt
   (`ExecutionContext.Purpose.interactive`).
@@ -307,14 +313,13 @@ Tools turns each one on or off.
   quoted) in a new tab and returns its exit status; the tab stays open.
 - A shell tab closes when its shell exits after reaching a prompt (or
   exits 0); one that fails earlier keeps its tab with the exit status.
-  Closing the last tab switches the pane back to the file tree; showing
-  the terminal again opens a shell.
+  Closing the last tab starts a fresh shell in its place (ADR 0039).
 - Colors are ayu's ANSI palette, text and cursor colours on the window's
   background (`TerminalProfile`, ADR 0009), following the app's theme (ADR 0034);
   the cursor shape and blink come from Terminal.app's default profile.
 - A profile change marks existing tabs as stale (ADR 0004): a banner
   offers a new terminal with the current profile.
-- Control-` toggles focus between the terminal and the editor; Escape is
+- Control-` moves focus between the terminal and the editor; Escape is
   never taken from the terminal.
 
 ### Git
@@ -324,17 +329,18 @@ Tools turns each one on or off.
   Meridian's own git calls, coalesced, so there is never more than one call
   in flight.
   `GitService` (an actor in MeridianGit, which depends on MeridianCore for
-  `Exec`) runs it; the same status feeds the Changes view, the Files
+  `Exec`) runs it; the same status feeds the pane's changes, the Files
   tree's badges and the status bar (ADR 0024).
 - **Status bar popups**: the branch item opens a popup with the branch,
   last commit, change counts, Show History, Switch Branch…, New Branch…
   and recent branches to switch to; the sync item opens Sync / Pull /
   Push / Fetch (ADR 0024, ADR 0025).
-- **Pane views**: under the branch line, Changes · History · Branches
-  switch what the Git pane shows (ADR 0025).
-- **Changes view**: Staged and Unstaged sections with checkboxes, plus
-  Stage / Unstage / Discard on hover and in context menus. The commit
-  message box (with amend) sits at the top, as in VS Code.
+- **Pane page** (ADR 0040): the branch line, then Staged Changes, Changes
+  and Recent Commits (`GitStore.recentCommits`) as bulleted lists, with
+  Stage / Unstage / Discard on hover, in context menus and on Vim-like
+  keys. The open commit is `GitStore.commitDetail`, whose files list under
+  it. The commit message (with amend) is a popup (`CommitPopup`). The full
+  History and Branches views (ADR 0025) replace the page from the menus.
 - **Diff view**: a read-only TextKit 2 view, shown in the editor area in
   place of the selected tab (ADR 0024). The unified diff is parsed into
   file, hunk and line records, and paired removed/added runs get a
@@ -364,8 +370,8 @@ Tools turns each one on or off.
 
 > **Built so far ([ADR 0030](decisions/0030-aws-profile-switcher-in-the-opentofu-pane.md)):**
 > `AWSProfiles` reads profile names (and `region`) from `~/.aws/config`
-> and section names from `credentials`; the OpenTofu pane's workspace
-> line has the profile switcher. The rest of this section is still the
+> and section names from `credentials`; the OpenTofu pane's AWS Profile
+> line is the profile switcher. The rest of this section is still the
 > plan.
 
 - An INI reader for `~/.aws/config` and section names in `credentials`.
@@ -394,12 +400,15 @@ Tools turns each one on or off.
   (ADR 0028).
 - **State**: `tofu show -json` (one process), parsed into a lazy DOM and
   indexed by module path (`TofuState`), cached per root and workspace in
-  memory. The tree (an `NSOutlineView`) groups resources by module, with
-  search/filter by address, type or `attr=value`. The resource shows in
+  memory. The tree (`StateTree`, an `NSTableView` of the flat rows
+  `TofuStateRows` makes) groups resources by module and expands a resource
+  to its main attributes, with the outputs after it (ADR 0040). The
+  selected resource shows in
   the editor area in the JSON inspector, with sensitive values masked
   (`SensitiveMask`) until revealed one by one. If `show -json` can't be
   used, it falls back to `tofu state list` plus `state show`. The title
-  bar's search has a State scope over every root's state (ADR 0028).
+  bar's search has a State scope over every root's state, by address,
+  type or `attr=value` (ADR 0028).
 - **Validate/fmt** (ADR 0029): `tofu validate -json` becomes
   `Diagnostic`s filed in `ProblemsStore` under the `.tofu` origin (kept
   apart from the editor's live checks), shown in the gutter of open

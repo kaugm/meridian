@@ -254,6 +254,64 @@ private func parse(_ linter: Linter, _ output: String, text: String, file: URL =
     }
 }
 
+// MARK: Syntax checks
+
+/// The languages' own tools report on stderr (ADR 0038).
+@Suite struct SyntaxCheckTests {
+    private func check(_ linter: Linter, _ stderr: String, text: String) throws -> [Diagnostic] {
+        try linter.diagnostics(stdout: Data(), stderr: stderr, text: text, file: file)
+    }
+
+    @Test func swiftCountsBytes() throws {
+        let stderr = """
+            <stdin>:1:28: error: expected initial value after '='
+            let s = "éé😀"; let x =
+                                   ^
+
+            """
+        let diagnostics = try check(.swiftc, stderr, text: "let s = \"éé😀\"; let x = \n")
+        // 27 bytes before it, of which the accents and the emoji take 8
+        // and only 4 UTF-16 units.
+        #expect(diagnostics == [Diagnostic(severity: .error, message: "expected initial value after '='",
+                                           line: 1, column: 24, length: 0, source: "Swift")])
+    }
+
+    @Test func nodeSyntaxError() throws {
+        let stderr = """
+            [stdin]:1
+            const a = ;
+                      ^
+
+            SyntaxError: Unexpected token ';'
+                at wrapSafe (node:internal/modules/cjs/loader:1713:18)
+            """
+        #expect(try check(.node, stderr, text: "const a = ;\n")
+            == [Diagnostic(severity: .error, message: "Unexpected token ';'", line: 1, column: 11, length: 1, source: "Node.js")])
+    }
+
+    @Test func nodeIgnoresJSX() throws {
+        let stderr = "[stdin]:1\nconst a = <div/>;\n          ^\n\nSyntaxError: Unexpected token '<'\n"
+        #expect(try check(.node, stderr, text: "const a = <div/>;\n").isEmpty)
+    }
+
+    @Test func bashReportsItsFirstError() throws {
+        let stderr = "/bin/bash: line 2: syntax error near unexpected token `fi'\n/bin/bash: line 2: `fi'\n"
+        #expect(try check(.bash, stderr, text: "echo hi\n  fi\n")
+            == [Diagnostic(severity: .error, message: "syntax error near unexpected token `fi'",
+                           line: 2, column: 3, length: 2, source: "bash")])
+    }
+
+    @Test func bash4OperatorsAreNotErrors() throws {
+        let stderr = "/bin/bash: line 1: syntax error near unexpected token `&'\n/bin/bash: line 1: `a |& b'\n"
+        #expect(try check(.bash, stderr, text: "a |& b\n").isEmpty)
+    }
+
+    @Test(arguments: [Linter.swiftc, .node, .bash]) func silenceIsClean(linter: Linter) throws {
+        #expect(try check(linter, "", text: "x").isEmpty)
+        #expect(throws: LintError.self) { try check(linter, "could not start\n", text: "x") }
+    }
+}
+
 // MARK: Choosing linters
 
 @Suite struct LinterTests {
@@ -262,6 +320,29 @@ private func parse(_ linter: Linter, _ output: String, text: String, file: URL =
         #expect(Linter.linters(for: .hcl, fileName: "main.tf") == [.tflint])
         #expect(Linter.linters(for: .hcl, fileName: "prod.tfvars").isEmpty)
         #expect(Linter.linters(for: .hcl, fileName: ".terraform.lock.hcl").isEmpty)
+        #expect(Linter.linters(for: .swift, fileName: "App.swift") == [.swiftlint, .swiftc])
+        #expect(Linter.linters(for: .javascript, fileName: "index.js") == [.eslint, .node])
+        #expect(Linter.linters(for: .javascript, fileName: "App.jsx") == [.eslint])
+        #expect(Linter.linters(for: .javascript, fileName: "app.ts") == [.eslint])
+        #expect(Linter.linters(for: .shell, fileName: "build.sh") == [.bash])
+        #expect(Linter.linters(for: .shell, fileName: ".zshrc").isEmpty)
+        #expect(Linter.linters(for: .shell, fileName: ".env.local").isEmpty)
+    }
+
+    @Test func shebangsRuleLintersOut() {
+        #expect(Linter.bash.accepts("#!/bin/bash\necho zsh\n"))
+        #expect(!Linter.bash.accepts("#!/usr/bin/env zsh\n"))
+        #expect(!Linter.node.accepts("#!/usr/bin/env bun\n"))
+        #expect(Linter.node.accepts("const bun = 1\n"))
+    }
+
+    @Test func nodeIsToldAboutModules() {
+        let module = "--input-type=module"
+        let js = URL(filePath: "/p/a.js")
+        #expect(Linter.node.arguments(for: js, text: "import x from 'y'\n").contains(module))
+        #expect(!Linter.node.arguments(for: js, text: "const x = require('y')\n").contains(module))
+        #expect(!Linter.node.arguments(for: js, text: "import('y')\n").contains(module))
+        #expect(Linter.node.arguments(for: URL(filePath: "/p/a.mjs"), text: "").contains(module))
     }
 
     @Test func stdinLintersNameTheFile() {

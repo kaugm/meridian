@@ -95,6 +95,30 @@ func largeState(count: Int) -> String {
         #expect(node.node(atPath: ["values", "input", "name"])?.stringValue == "worker-1")
     }
 
+    @Test func readsOutputsWithoutSensitiveValues() throws {
+        let state = try TofuState(showJSON: try JSONDocument(text: """
+        {"format_version":"1.0","values":{"outputs":{
+        "zone":{"sensitive":false,"type":"string","value":"eu-west-1a"},
+        "password":{"sensitive":true,"type":"string","value":"hunter2"},
+        "ids":{"sensitive":false,"type":["list","string"],"value":["a","b"]},
+        "count":{"sensitive":false,"type":"number","value":3}},"root_module":{}}}
+        """))
+        #expect(state.outputs == [
+            TofuStateOutput(name: "count", value: "3"),
+            TofuStateOutput(name: "ids", value: #"["a", "b"]"#),
+            TofuStateOutput(name: "password", value: nil),
+            TofuStateOutput(name: "zone", value: "eu-west-1a"),
+        ])
+        #expect(try TofuState(showJSON: try fixture("nested-state.json")).outputs
+                == [TofuStateOutput(name: "db_password", value: nil)])
+    }
+
+    @Test func countsManagedResourcesOnly() throws {
+        let state = try TofuState(showJSON: try fixture("nested-state.json"))
+        #expect(state.managedCount == state.resources.filter { $0.parts.mode == .managed }.count)
+        #expect(state.managedCount < state.resources.count)
+    }
+
     @Test func emptyStateHasNoResources() throws {
         let state = try TofuState(showJSON: try JSONDocument(text: #"{"format_version":"1.0"}"#))
         #expect(state.isEmpty)
@@ -196,6 +220,31 @@ func largeState(count: Int) -> String {
         #expect(try addresses("input.username=admin") == ["terraform_data.secret"])
     }
 
+    @Test func findsOutputsByNameOnly() throws {
+        let state = try TofuState(showJSON: try JSONDocument(text: """
+        {"format_version":"1.0","values":{"outputs":{
+        "vpc_id":{"sensitive":false,"type":"string","value":"vpc-123"},
+        "vpc_cidr":{"sensitive":false,"type":"string","value":"10.0.0.0/16"},
+        "db_password":{"sensitive":true,"type":"string","value":"hunter2"}},"root_module":{}}}
+        """))
+        func names(_ query: String) -> [String] {
+            TofuStateSearch.outputs(in: state, query: TofuStateQuery(query)).map(\.output.name)
+        }
+        #expect(names("VPC") == ["vpc_cidr", "vpc_id"])
+        #expect(names("vpc id") == ["vpc_cidr", "vpc_id"].filter { $0.contains("id") })
+        #expect(names("output.vpc_i") == ["vpc_id"])
+        #expect(names("output.") == ["db_password", "vpc_cidr", "vpc_id"])
+        #expect(names("password") == ["db_password"])
+        // Neither values nor the word "output" alone, nor attributes.
+        #expect(names("hunter2").isEmpty)
+        #expect(names("vpc-123").isEmpty)
+        #expect(names("output").isEmpty)
+        #expect(names("vpc cidr_block=10").isEmpty)
+        let match = try #require(TofuStateSearch.outputs(in: state, query: TofuStateQuery("_id")).first)
+        #expect(match.output.address == "output.vpc_id")
+        #expect(match.ranges == [10..<13])
+    }
+
     @Test func highlightsEveryOccurrence() {
         let ranges = TofuStateSearch.ranges(of: ["net", "et"], in: "module.net.aws_net")
         #expect(ranges == [7..<10, 15..<18])
@@ -238,5 +287,51 @@ func largeState(count: Int) -> String {
         let mask = SensitiveMask(resource: document.root)
         #expect(!mask.isSensitive([.key("l"), .index(0)]))
         #expect(mask.isSensitive([.key("l"), .index(1)]))
+    }
+}
+
+@Suite struct TofuStateRowsTests {
+    private static let json = """
+    {"format_version":"1.0","values":{"root_module":{"resources":[
+    {"address":"aws_s3_bucket.logs","mode":"managed","type":"aws_s3_bucket","name":"logs",
+    "provider_name":"registry.opentofu.org/hashicorp/aws",
+    "values":{"acl":"private","arn":"arn:aws:s3:::logs","bucket":"logs-1","force_destroy":false,"id":"logs-1",
+    "policy":"","secret":"hunter2","tags":{"env":"prod"}},"sensitive_values":{"secret":true}}],
+    "child_modules":[{"address":"module.net","resources":[
+    {"address":"module.net.aws_vpc.main","mode":"managed","type":"aws_vpc","name":"main",
+    "values":{"id":"vpc-1"},"sensitive_values":{}}]}]}}}
+    """
+
+    @Test func listsOnlyWhatIsExpanded() throws {
+        let state = try TofuState(showJSON: try JSONDocument(text: Self.json))
+        let closed = TofuStateRows.rows(of: state, expanded: [])
+        #expect(closed.map(\.id) == ["module.net", "aws_s3_bucket.logs"])
+        #expect(closed.allSatisfy { $0.isExpandable && !$0.isExpanded && $0.depth == 0 })
+
+        let open = TofuStateRows.rows(of: state, expanded: ["module.net", "module.net.aws_vpc.main"])
+        #expect(open.map(\.id) == ["module.net", "module.net.aws_vpc.main", "module.net.aws_vpc.main id",
+                                   "aws_s3_bucket.logs"])
+        #expect(open.map(\.depth) == [0, 1, 2, 0])
+    }
+
+    /// The id first, no empty, boolean or repeated values (the bucket is
+    /// the id), sensitive ones without their value, the provider last.
+    @Test func factsStartWithTheIDAndHideSecrets() throws {
+        let state = try TofuState(showJSON: try JSONDocument(text: Self.json))
+        let bucket = try #require(state.resource(at: "aws_s3_bucket.logs"))
+        #expect(TofuStateRows.facts(of: bucket, in: state) == [
+            TofuResourceFact(name: "id", value: "logs-1"),
+            TofuResourceFact(name: "arn", value: "arn:aws:s3:::logs"),
+            TofuResourceFact(name: "acl", value: "private"),
+            TofuResourceFact(name: "secret", value: nil),
+            TofuResourceFact(name: "provider", value: "hashicorp/aws"),
+        ])
+    }
+
+    @Test func resourcesFromAStateListDoNotExpand() {
+        let state = TofuState(addresses: ["aws_vpc.main"])
+        let rows = TofuStateRows.rows(of: state, expanded: ["aws_vpc.main"])
+        #expect(rows.map(\.isExpandable) == [false])
+        #expect(rows.count == 1)
     }
 }

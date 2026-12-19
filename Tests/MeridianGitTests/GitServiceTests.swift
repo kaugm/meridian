@@ -120,4 +120,34 @@ import Testing
             #expect(!error.details.isEmpty)
         }
     }
+
+    @Test func findsCommitsByMessageAndHashOnAnyBranch() async throws {
+        let (folder, git) = try await makeRepository()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        func commit(_ message: String) async throws -> GitCommit {
+            try write(message, to: "a.txt", in: folder)
+            try await git.stageAll(context: context)
+            try await git.commit(message: message, amend: false, context: context)
+            return try #require(try await git.log(limit: 1, context: context).first)
+        }
+        let first = try await commit("Add the VPC [module]")
+        let second = try await commit("Tune alarms\n\nThe vpc was too loud.")
+        let start = try #require(try await git.status(context: context).branch.head)
+        try await git.createBranch("other", context: context)
+        let elsewhere = try await commit("Widen the vpc range")
+        try await git.run(["switch", start], context: context)
+
+        func found(_ text: String) async throws -> Set<String> {
+            Set(try await git.searchCommits(text, context: context).map(\.hash))
+        }
+        // Any case, in the body too, on a branch that isn't checked out.
+        #expect(try await found("VPC") == [first.hash, second.hash, elsewhere.hash])
+        #expect(try await found("vpc [module]") == [first.hash])
+        #expect(try await found(first.hash) == [first.hash])
+        #expect(try await found(String(second.hash.prefix(10))) == [second.hash])
+        #expect(try await found(elsewhere.shortHash.uppercased()) == [elsewhere.hash])
+        // A hash nothing has is only text that isn't found.
+        #expect(try await found("deadbeefdeadbeef").isEmpty)
+        #expect(try await found("  ").isEmpty)
+    }
 }

@@ -29,7 +29,6 @@ public final class AppSettings {
         public static let terminalShell = "Terminal.Shell"
         public static let terminalFontName = "Terminal.FontName"
         public static let terminalFontSize = "Terminal.FontSize"
-        public static let terminalMinimalPrompt = "Terminal.MinimalPrompt"
         public static let gitPullRebase = "Git.PullRebase"
         public static let tofuValidateOnSave = "Tofu.ValidateOnSave"
         public static let tofuFormatOnSave = "Tofu.FormatOnSave"
@@ -105,12 +104,6 @@ public final class AppSettings {
     public var terminalFontSize: Double {
         didSet { clamp(\.terminalFontSize, Default.fontSizeRange, key: Key.terminalFontSize) }
     }
-    /// Replace the shell's prompt with a single `❯` in the accent colour
-    /// (ADR 0036). On by default; off leaves the user's own prompt. Applies
-    /// to new terminal tabs.
-    public var terminalMinimalPrompt: Bool {
-        didSet { defaults.set(terminalMinimalPrompt, forKey: Key.terminalMinimalPrompt) }
-    }
 
     // MARK: Tools
 
@@ -172,7 +165,6 @@ public final class AppSettings {
         terminalShell = defaults.string(forKey: Key.terminalShell) ?? ""
         terminalFontName = defaults.string(forKey: Key.terminalFontName) ?? ""
         terminalFontSize = defaults.object(forKey: Key.terminalFontSize) as? Double ?? Default.fontSize
-        terminalMinimalPrompt = defaults.object(forKey: Key.terminalMinimalPrompt) as? Bool ?? true
         var paths: [String: String] = [:]
         for tool in Tool.all {
             if let path = defaults.string(forKey: Key.toolPathPrefix + tool.name), !path.isEmpty {
@@ -198,7 +190,6 @@ public final class AppSettings {
         terminalShell = ""
         terminalFontName = ""
         terminalFontSize = Default.fontSize
-        terminalMinimalPrompt = true
     }
 
     /// Settings › Tools › Restore Defaults: search the path for every tool

@@ -2,12 +2,14 @@ import MeridianCore
 
 /// How a linter counts columns. `Diagnostic` wants UTF-16 units (what the
 /// editor works in), but only JavaScript tools count that way; Python and
-/// Go tools count Unicode characters. On ASCII lines they agree, which is
+/// Go tools count Unicode characters, and the Swift compiler bytes. On ASCII lines they agree, which is
 /// why getting this wrong shows up only on lines with accents or emoji.
 enum ColumnUnit {
     /// UTF-16 code units: ESLint (JavaScript string indices), SwiftLint
     /// (NSString offsets).
     case utf16
+    /// UTF-8 bytes: the Swift compiler.
+    case utf8
     /// Unicode scalars: ruff, yamllint (Python `str` indices), TFLint (HCL).
     case scalars
 }
@@ -67,11 +69,13 @@ struct LintPositions {
         switch unit {
         case .utf16:
             return min(column, limit)
-        case .scalars:
+        case .scalars, .utf8:
             guard line <= lines.count else { return 1 }
             var units = 0
-            for (index, scalar) in lines[line - 1].unicodeScalars.enumerated() {
-                if index >= column - 1 { break }
+            var position = 0
+            for scalar in lines[line - 1].unicodeScalars {
+                if position >= column - 1 { break }
+                position += unit == .utf8 ? scalar.utf8.count : 1
                 units += scalar.utf16.count
             }
             return min(units + 1, limit)

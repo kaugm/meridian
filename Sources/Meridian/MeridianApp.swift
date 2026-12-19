@@ -55,15 +55,6 @@ struct MeridianApp: App {
         .handlesExternalEvents(matching: [])
         .commands { MeridianMenus(app: model) }
 
-        Window("Exec Check", id: WindowID.execCheck) {
-            ExecCheckView(model: model)
-        }
-        .windowResizability(.contentSize)
-        .restorationBehavior(.disabled)
-        .handlesExternalEvents(matching: [])
-        // Opened from Debug › Run git --version, not the Window menu.
-        .commandsRemoved()
-
         Settings {
             SettingsView(app: model)
                 .tint(PaneStyle.accent)
@@ -75,5 +66,4 @@ struct MeridianApp: App {
 /// Identifiers of single-instance scenes.
 enum WindowID {
     static let welcome = "welcome"
-    static let execCheck = "exec-check"
 }

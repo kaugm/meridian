@@ -2,22 +2,19 @@ import AppKit
 import MeridianCore
 import Observation
 
-/// The errors and warnings found in the project's files, counted in the
-/// status bar as VS Code does, and listed in its Problems popup.
+/// The errors and warnings found in open files and by `tofu validate`.
+/// The status bar counts the focused file's and its Problems popup lists
+/// them (ADR 0038); Go › Next Problem also steps into the other files.
 ///
-/// Problems come from four places, kept apart so none overwrites the
+/// Problems come from three places, kept apart so none overwrites the
 /// others: each open YAML or JSON buffer's live check (`.editor`, dropped
-/// when its tab closes), a background check of every YAML and JSON file
-/// on disk (`.scan`, which an open buffer's live check replaces), the
-/// last `tofu validate` of each root (`.tofu`, Phase 11, kept until the
-/// next one, open or not), and the linters' reports on open files
-/// (`.lint`, ADR 0031, dropped when the tab closes). Counts are
-/// kept up to date on every change so the status bar reads them for free.
+/// when its tab closes), the last `tofu validate` of each root (`.tofu`,
+/// Phase 11, kept until the next one, open or not), and the linters'
+/// reports on open files (`.lint`, ADR 0031, dropped when the tab closes).
 @MainActor @Observable final class ProblemsStore {
     /// Where a file's problems came from.
     enum Origin: Hashable {
         case editor
-        case scan
         case tofu
         case lint
     }
@@ -30,8 +27,6 @@ import Observation
         var name: String { (path as NSString).lastPathComponent }
     }
 
-    private(set) var errorCount = 0
-    private(set) var warningCount = 0
     private var byPath: [String: [Origin: [Diagnostic]]] = [:]
 
     /// Where the Problems popup lines up: the status bar's counts. Menu
@@ -51,6 +46,15 @@ import Observation
         return origins.count == 1 ? origins.values.first! : Diagnostic.ordered(Array(origins.values.joined()))
     }
 
+    /// How many errors and warnings a file has, from every origin.
+    func counts(for path: String) -> (errors: Int, warnings: Int) {
+        var counts = (errors: 0, warnings: 0)
+        for diagnostic in (byPath[path] ?? [:]).values.joined() {
+            if diagnostic.severity == .error { counts.errors += 1 } else { counts.warnings += 1 }
+        }
+        return counts
+    }
+
     /// One origin's problems in a file.
     func diagnostics(for path: String, from origin: Origin) -> [Diagnostic] {
         byPath[path]?[origin] ?? []
@@ -68,7 +72,6 @@ import Observation
         var origins = byPath[path] ?? [:]
         origins[origin] = ordered.isEmpty ? nil : ordered
         byPath[path] = origins.isEmpty ? nil : origins
-        recount()
     }
 
     /// The file closed or stopped being checked: its editor problems go;
@@ -77,39 +80,10 @@ import Observation
         set([], for: path, from: .editor)
     }
 
-    /// Replaces every `.scan` problem with `byPath` in one go, so the
-    /// counts change once per scan. Paths in `skipping` (open buffers,
-    /// whose live check is newer than the disk) keep no scan problems.
-    func replaceScan(_ byPath: [String: [Diagnostic]], skipping: Set<String>) {
-        for path in paths(from: .scan) where byPath[path] == nil || skipping.contains(path) {
-            removeOrigin(.scan, of: path)
-        }
-        for (path, diagnostics) in byPath where !skipping.contains(path) {
-            let ordered = Diagnostic.ordered(diagnostics)
-            guard self.byPath[path]?[.scan] ?? [] != ordered else { continue }
-            var origins = self.byPath[path] ?? [:]
-            origins[.scan] = ordered.isEmpty ? nil : ordered
-            self.byPath[path] = origins.isEmpty ? nil : origins
-        }
-        recount()
-    }
-
-    private func removeOrigin(_ origin: Origin, of path: String) {
-        guard var origins = byPath[path], origins[origin] != nil else { return }
-        origins[origin] = nil
-        byPath[path] = origins.isEmpty ? nil : origins
-    }
-
     /// A file's tab followed a rename.
     func move(from old: String, to new: String) {
         guard let diagnostics = byPath.removeValue(forKey: old) else { return }
         byPath[new] = diagnostics
-    }
-
-    private func recount() {
-        let all = byPath.values.flatMap { $0.values.joined() }
-        errorCount = all.count { $0.severity == .error }
-        warningCount = all.count { $0.severity == .warning }
     }
 
     // MARK: Presentation

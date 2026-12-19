@@ -2,12 +2,13 @@ import AppKit
 import MeridianCore
 import SwiftUI
 
-/// The terminal, under the side pane's mode content or filling the pane
-/// (ADR 0036): a banner for a stale or finished tab, and the selected tab's
-/// terminal, with no header, tab row or scroller. The shell starts right
-/// under the line above it, inset 16 points on every side. With more than
-/// one tab, a small muted "2/3" in the top right margin opens the tab menu;
-/// New Terminal Tab is also in the View menu (Command-T).
+/// The terminal, always under the side pane's current view (ADR 0039): its
+/// title, TERMINAL, in the style of the view's above it (ADR 0040), a
+/// banner for a stale or finished tab, and the selected tab's terminal,
+/// with no tab row or scroller. The shell's text starts under the title.
+/// With more than one tab, a small muted "2/3" at the title's right end
+/// opens the tab menu; New Terminal Tab is also in the View menu
+/// (Command-T).
 struct TerminalPanel: View {
     let project: ProjectModel
     let app: AppModel
@@ -16,6 +17,17 @@ struct TerminalPanel: View {
 
     var body: some View {
         VStack(spacing: 0) {
+            PaneTitleRow {
+                Text("TERMINAL")
+                    .fontWeight(.semibold)
+                    .lineLimit(1)
+                    .accessibilityLabel("Terminal")
+                    .accessibilityAddTraits(.isHeader)
+                Spacer(minLength: 0)
+                if terminal.sessions.count > 1 {
+                    TerminalTabsButton(project: project, app: app)
+                }
+            }
             if let session = terminal.selected {
                 if let banner = SessionBanner(session: session, project: project) {
                     banner
@@ -26,27 +38,23 @@ struct TerminalPanel: View {
                     terminal.pendingFocus = nil
                 }
                 .id(session.id)
-                .overlay(alignment: .topTrailing) {
-                    if terminal.sessions.count > 1 {
-                        TerminalTabsButton(project: project, app: app)
-                    }
-                }
             } else {
                 Color(nsColor: TerminalProfile.current.background)
             }
         }
         .background(PaneStyle.background)
         .onAppear {
-            // Showing the pane with no tab starts one.
-            if terminal.sessions.isEmpty { terminal.newShell() }
+            // Showing the pane with no tab starts one. Focus stays where
+            // it is, since the pane shows whenever a window opens.
+            if terminal.sessions.isEmpty { terminal.newShell(focused: false) }
         }
         .onChange(of: app.settings.terminalFont) { _, font in terminal.applyFont(font) }
     }
 }
 
 /// The terminal's tab switcher (ADR 0011, ADR 0036): which tab of how many
-/// shows, as "2/3" in small muted SF Mono in the terminal's top right
-/// margin, orange when a tab is stale. Clicking it opens a menu of the
+/// shows, as "2/3" in small muted SF Mono at the right end of the
+/// terminal's title, orange when a tab is stale. Clicking it opens a menu of the
 /// tabs, with a checkmark on the current one, then Rename Tab, Close Tab
 /// and New Terminal Tab, in the status bar popups' look.
 struct TerminalTabsButton: View {
@@ -76,7 +84,6 @@ struct TerminalTabsButton: View {
             }
             .buttonStyle(.plain)
             .background(MenuAnchorView(anchor: anchor))
-            .padding(.trailing, 4)
             .help(stale ? "Terminal tabs. A tab started with a different AWS profile" : "Terminal tabs")
             .accessibilityLabel("Terminal tab \(index + 1) of \(terminal.sessions.count), \(session.title)")
             .accessibilityHint("Shows the terminal tabs")
@@ -218,13 +225,17 @@ private struct TerminalHost: NSViewRepresentable {
     }
 }
 
-/// Holds one terminal view inset by a 16-point margin on every side (ADR
-/// 0036), laid out on every resize. Setting the frame once from the container's bounds doesn't work:
+/// Holds one terminal view inset by a margin (ADR 0039; only a little at
+/// the top, where the title row has its own space, ADR 0040),
+/// laid out on every resize. Setting the frame once from the container's bounds doesn't work:
 /// the container starts out empty, and insetting an empty rect gives a null
 /// one whose infinite origin autoresizing never repairs, so the terminal
 /// never showed.
 private final class TerminalContainer: NSView {
-    private static let margin = NSEdgeInsets(top: 16, left: 16, bottom: 16, right: 16)
+    private static let margin = PaneStyle.terminalInset
+    /// The text starts under the title's.
+    private static let leading = PaneText.titleLeading
+    private static let top: CGFloat = 4
 
     // MARK: Background
 
@@ -266,9 +277,9 @@ private final class TerminalContainer: NSView {
         super.layout()
         guard let terminal, terminal.superview === self else { return }
         terminal.frame = NSRect(
-            x: Self.margin.left, y: Self.margin.bottom,
-            width: max(0, bounds.width - Self.margin.left - Self.margin.right),
-            height: max(0, bounds.height - Self.margin.top - Self.margin.bottom)
+            x: Self.leading, y: Self.margin,
+            width: max(0, bounds.width - Self.leading - Self.margin),
+            height: max(0, bounds.height - Self.top - Self.margin)
         )
     }
 }

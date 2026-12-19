@@ -69,7 +69,7 @@ enum BudgetBenchmark {
         let parse = milliseconds { state = try? TofuState(showJSON: try JSONDocument(text: text)) }
         guard let state else { return ["error": "state did not parse"] }
         var items = 0
-        let firstLevel = milliseconds { items = StateItem.items(of: state.root, in: state).count }
+        let firstLevel = milliseconds { items = StateTreeRow.rows(of: state, expanded: []).count }
         let search = milliseconds {
             _ = TofuStateSearch.matches(in: state, query: TofuStateQuery("aws_subnet tags.env=prod"))
         }

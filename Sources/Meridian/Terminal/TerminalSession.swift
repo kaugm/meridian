@@ -105,8 +105,8 @@ final class TerminalSession: Identifiable {
         view.terminate()
     }
 
-    /// Types `text` into the terminal as if the user had (the command
-    /// palette's `$`), then checks the foreground as a Return key would.
+    /// Types `text` into the terminal as if the user had (the Power
+    /// Menu's `$`), then checks the foreground as a Return key would.
     func send(_ text: String) {
         view.send(txt: text)
         commandKeySent()
